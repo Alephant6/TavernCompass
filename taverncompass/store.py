@@ -1,11 +1,15 @@
 """The player's own finished games in SQLite: one row per game seed."""
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
+import time
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
 from . import cards
+from .commons.logs import sound
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS games (
@@ -66,7 +70,24 @@ def lobby_record(bg) -> list:
 class Store:
     def __init__(self, path):
         self.db = sqlite3.connect(str(path))
+        if not sound(self.db):
+            self._renew(Path(path))
         self.db.executescript(SCHEMA)
+
+    def _renew(self, path: Path) -> None:
+        """A power cut or a bad disk spoilt the file: it is kept beside, and what can be read of it goes into a new one."""
+        self.db.close()
+        spoilt = path.with_suffix(f".broken-{int(time.time())}")
+        path.replace(spoilt)
+        self.db = sqlite3.connect(str(path))
+        self.db.executescript(SCHEMA)
+        with contextlib.closing(sqlite3.connect(str(spoilt))) as old:
+            old.row_factory = sqlite3.Row
+            for order in ("", " DESC"):  # up to the bad place, from either end
+                with contextlib.suppress(sqlite3.DatabaseError):
+                    for row in old.execute(f"SELECT * FROM games ORDER BY rowid{order}"):
+                        self.db.execute(f"INSERT OR IGNORE INTO games ({', '.join(row.keys())}) VALUES ({', '.join('?' * len(row))})", tuple(row))
+        self.db.commit()
 
     def record(self, bg) -> bool:
         """Save a finished game; returns True if it was new.

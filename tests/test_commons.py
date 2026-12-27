@@ -235,6 +235,7 @@ class ItemTest(unittest.TestCase):
 
 class StorePeer(sync.Peer):
     """A node served straight from a store, counting what was asked and noting what it was told."""
+    LINES = 1  # in the order they are asked
 
     def __init__(self, store: ItemStore, url="http://peer.test", guarded=False):
         super().__init__(url, guarded=guarded)
@@ -401,6 +402,139 @@ class LogTest(Stores):
         self.assertEqual([p for p in lame.asks if "/0-4" in p], [])  # not asked again for the same today
         self.assertEqual(sync.pull(b, StorePeer(a, "http://good.test"))["new"], 11)
         self.assertEqual(lobbies(b), lobbies(a))
+
+    def test_a_head_without_its_items_hides_nothing(self):
+        """A node back at a backup goes on in another history. Who shows its heads and keeps a part back must not make what others hold
+        look like that history: the node would never learn that there are two."""
+        rng = random.Random(5)
+        for i in range(50):
+            a, b, liar = self.store(), self.store(), self.store()
+
+            def more(most):
+                a.append("game", games(rng.randrange(most)))
+                a.append("post", [guide(next(_lobby)) for _ in range(rng.randrange(most))])
+
+            def hears_of_it():
+                sync.pull(liar, StorePeer(a))
+                peer = StorePeer(liar, "http://liar.test")
+                peer.change = lambda path, data: None if not path.startswith("/node") and rng.random() < 0.6 else data
+                sync.pull(b, peer)
+            a.append("game", games(1))
+            more(12)
+            copy = self.backup(a)
+            sync.pull(b, StorePeer(a))
+            for _ in range(rng.randrange(4)):
+                more(6)
+                rng.choice((hears_of_it, lambda: sync.pull(b, StorePeer(a))))()
+            held, old = lobbies(b) | {g["id"] for g in b.guides()}, a.key
+            a = self.again(a, copy)
+            lost = held - lobbies(a) - {g["id"] for g in a.guides()}
+            liar = self.store()
+            for _ in range(rng.randrange(4)):
+                more(6)
+                hears_of_it()
+            more(3)
+            for _ in range(3):
+                b._asked[1].clear()  # another day
+                sync.pull(b, peer := StorePeer(a))
+                sync.announce(b, peer)
+                a.decide(wait=0)
+                sync.pull(a, StorePeer(b, "http://b.test"))
+            with self.subTest(i, lost=len(lost), new=a.key != old):
+                self.assertTrue(lobbies(b) >= lobbies(a))
+                self.assertGreaterEqual({g["id"] for g in b.guides()}, {g["id"] for g in a.guides()})
+                self.assertGreaterEqual(lobbies(b) | {g["id"] for g in b.guides()}, held)
+            for s in (a, b, liar):
+                s.close()
+
+    def test_half_a_tile_stays_until_the_rest_is_here(self):
+        """A tile is known to be full before its items are here. When the line breaks between, and its node goes back to a backup,
+        what others have of it is all there is."""
+        a, b = self.store(), self.store()
+        a.append("game", games(6))
+        sync.pull(b, StorePeer(a))
+        half = lobbies(b)
+        a.append("game", games(2))
+        cut = StorePeer(a)
+        cut.change = lambda path, data: (_ for _ in ()).throw(OSError("cut")) if path.startswith("/items/") else data
+        with unittest.mock.patch.object(sync, "_whole", return_value=None), self.assertRaises(OSError):  # the first look at it fails as well
+            a.append("game", games(1))
+            sync.pull(b, cut)
+        self.assertEqual(b.full_tiles(a.key, "game")[0], 2)
+        b.prune()
+        self.assertEqual(lobbies(b), half)
+        self.assertEqual(sync.pull(b, StorePeer(a))["new"], 3)
+        self.assertEqual(lobbies(b), lobbies(a))
+        b.prune()
+        self.assertEqual(b.db.execute("SELECT COUNT(*) FROM tail").fetchone()[0], 1)
+
+    def rot(self, store, tile: int) -> None:
+        with store.write():
+            store.db.execute("UPDATE tiles SET data = ? WHERE stream = 'game' AND tile = ?", (it.pack(games(4)), tile))
+
+    def test_a_tile_gone_bad_holds_up_nothing_else(self):
+        """The only node there is has a bad tile on its disk: everything else of it still comes, and the tile once somebody has it."""
+        a, other, b, c = self.store(), self.store(), self.store(), self.store()
+        other.append("game", games(5))
+        a.append("game", games(14))
+        a.append("post", [guide(1)])
+        sync.pull(a, StorePeer(other, "http://other.test"))
+        sync.pull(c, StorePeer(a))
+        self.rot(a, 1)
+        peer = StorePeer(a)
+        self.assertEqual(sync.pull(b, peer)["new"], 14 - 4 + 5 + 1)
+        self.assertIn("items that are not what their log says", *peer.wrong)
+        a.append("game", games(3))  # and what comes after it
+        self.assertEqual(sync.pull(b, StorePeer(a))["new"], 3)
+        self.assertEqual(sync.pull(b, StorePeer(c, "http://c.test"))["new"], 4)
+        stranger = StorePeer(a, "https://stranger.test", guarded=True)  # of a node found others are asked instead
+        with self.assertRaisesRegex(ValueError, "not so"):
+            sync.pull(self.follower(a), stranger)
+        # The node finds out itself, and has the tile again from who copied it.
+        self.assertEqual(a.verify() + a.verify(), 1)  # it begins anywhere, and goes round
+        self.assertEqual(len(a.records()), 14 + 3 + 5 - 4)
+        self.assertEqual(sync.pull(a, StorePeer(c, "http://c.test"))["new"], 4)
+        self.assertEqual(lobbies(a), lobbies(b))
+
+    def follower(self, node) -> ItemStore:
+        """A store whose owner chose `node`, and that has nothing of it yet."""
+        s = self.store()
+        s.add_peer("http://chosen.test")
+        s.meet("http://chosen.test", node.key, [], [])
+        return s
+
+    def test_statistics_go_on_without_a_bad_tile(self):
+        a = self.store()
+        a.append("game", games(9))
+        with a.write():
+            a.db.execute("UPDATE tiles SET data = x'6A756E6B' WHERE tile = 1")
+        self.assertEqual(len(a.records()), 5)
+        self.assertEqual(a.db.execute("SELECT COUNT(*) FROM tiles WHERE data IS NULL").fetchone()[0], 1)
+
+    def test_a_backup_with_a_bad_tile_goes_on(self):
+        """Everything that reads what is stored takes a bad tile for one that is not there."""
+        a, b = self.store(), self.store()
+        a.append("game", games(9))
+        a.append("post", [guide(i) for i in range(5)])
+        copy = self.backup(a)
+        a.append("game", games(8))
+        sync.pull(b, StorePeer(a))
+        a = self.again(a, copy)
+        a.append("game", games(5))
+        for stream in ("game", "post"):
+            with a.write():
+                a.db.execute("UPDATE tiles SET data = ? WHERE stream = ? AND tile = 1 - (? = 'post')", (it.pack(games(4)), stream, stream))
+        old = a.key
+        self.assertFalse(a.witness(b.head(old)))
+        a.decide(wait=0)
+        self.assertNotEqual(a.key, old)
+        self.assertEqual((len(lobbies(a)), len(a.records())), (9 + 5 - 4, 9 + 5 - 4))
+        self.assertIsNone(a.items(old, "post", 0, 0, 4))
+        sync.pull(b, StorePeer(a))
+        self.visit(a, b, "http://b.test")
+        self.assertEqual((len(lobbies(a)), len(lobbies(b))), (22, 22))
+        self.assertEqual({g["id"] for g in a.guides()}, {g["id"] for g in b.guides()})
+        self.assertGreater(a.drop_log(old), 0)
 
     def test_a_node_that_signs_two_histories_is_found_out(self):
         for n, more in ((5, 1), (6, 6), (9, 0), (4, 4), (1, 0), (1, 1), (1, 9)):  # they part in the open tile, or in one full since
@@ -944,6 +1078,15 @@ class TrustTest(Stores):
                 self.assertLessEqual(len(logs()), 3)
             self.assertIn(honest.key, logs())
             self.assertIn(stranger.key, logs())
+            crowd = [self.store() for _ in range(9)]  # all at once, from a node the owner chose
+            relay = self.store()
+            for i, s in enumerate(crowd):
+                s.append("game", games(1))
+                with unittest.mock.patch.object(lg, "MAX_LOGS", 99):
+                    self.follow(relay, s, f"https://crowd{i}.test")
+            me.add_peer("https://relay.test")
+            sync.pull(me, StorePeer(relay, "https://relay.test"))
+            self.assertLessEqual(len(logs() - me.vouched()), 3)
         self.assertEqual(me.forget("https://honest.test"), 3)
         self.assertNotIn(honest.key, logs())
 
@@ -1236,6 +1379,43 @@ class SlowPeerTest(unittest.TestCase):
                 with self.assertRaises(OSError):
                     sync.Peer(url, guarded=True)._call("/node.bin")
 
+    def test_a_connection_is_kept(self):
+        """What is asked for ahead comes over a few connections, each answer to who asked for it; one the other side closed
+        without a word is made again."""
+        made, asked = [], []
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            def answer(c):
+                with c, contextlib.suppress(OSError):
+                    while head := c.recv(4096):
+                        path = head.split(b" ")[1].rpartition(b"/")[2]
+                        asked.append(path)
+                        body = b"" if path == b"none" else path
+                        c.sendall(b"HTTP/1.1 %d X\r\nContent-Length: %d\r\n\r\n%s" % (404 if path == b"none" else 200, len(body), body))
+                        if path == b"last":
+                            return
+
+            def serve():
+                with contextlib.suppress(OSError):
+                    while True:
+                        made.append(server.accept()[0])
+                        threading.Thread(target=answer, args=(made[-1],), daemon=True).start()
+            threading.Thread(target=serve, daemon=True).start()
+            with unittest.mock.patch.object(sync, "ALLOW_LOCAL", True), unittest.mock.patch.dict(os.environ, {"no_proxy": "*"}):
+                peer = sync.Peer(f"http://127.0.0.1:{server.getsockname()[1]}", guarded=True)
+                self.assertEqual([peer._call(f"/{x}") for x in ("a", "none", "b", "last")], [b"a", None, b"b", b"last"])
+                self.assertEqual(len(made), 1)
+                self.assertEqual(peer._call("/c"), b"c")
+                self.assertEqual(len(made), 2)
+                peer.ahead([(f"/{i}", 9) for i in range(40)] + [("/toolong", 3), ("/none", 9), ("/z", 9)])
+                self.assertEqual([peer._get(f"/{i}", 9) for i in range(0, 40, 3)], [b"%d" % i for i in range(0, 40, 3)])  # some are not wanted after all
+                self.assertEqual(peer._get("/other", 9), b"other")
+                with self.assertRaises(sync.TooLarge):
+                    peer._get("/toolong", 3)
+                self.assertEqual((peer._get("/none", 9), peer._get("/z", 9)), (None, b"z"))
+                self.assertLessEqual(len(made), 2 + 2 * sync.LINES)
+                self.assertEqual(len(asked), len(set(asked)) + 1)  # nothing twice ("none" was asked for twice)
+                peer.close()
+
     def test_public_addresses(self):
         for ip in ("64:ff9b::a00:1", "::10.0.0.1", "::ffff:10.0.0.1", "100.64.0.1", "169.254.169.254", "::1", "224.0.0.1", "::"):
             self.assertFalse(sync._public(ipaddress.ip_address(ip)), ip)
@@ -1327,6 +1507,30 @@ class OverlaySyncTest(unittest.TestCase):
                 for i in range(3):
                     s.round(games, commons, now=time.time() + 10 ** 6 + share.SEND_EVERY * i)
             self.assertEqual((node.totals()["games"], commons.unsent("http://node.test")), (2, {}))
+            # The thread itself: a file spoilt while it is in use is made anew.
+            commons.close()
+            (d / "commons.sqlite").write_bytes(b"\0" * 5000)
+            fresh = Sync(d, s._nodes, d / "community_stats.json", lambda: True, d / "社区", s.book, log=(said := []).append)
+            rounds = itertools.count()
+
+            def sleep(_):
+                n = next(rounds)
+                if n == 1:  # after a round that went well
+                    with sqlite3.connect(d / "commons.sqlite") as db:
+                        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                    db.close()
+                    with open(d / "commons.sqlite", "r+b") as f:
+                        f.seek(4096)
+                        f.write(b"\xff" * 4096 * 6)
+                if n == 4:
+                    raise KeyboardInterrupt
+            with unittest.mock.patch.object(sync, "Peer", lambda url, **kw: peer), unittest.mock.patch.object(share.time, "sleep", sleep), \
+                    self.assertRaises(KeyboardInterrupt):
+                fresh.run()
+            with contextlib.closing(OverlayStore(d / "commons.sqlite")) as commons:
+                self.assertTrue(lg.sound(commons.db))
+                self.assertEqual(lobbies(commons), lobbies(node))
+            self.assertTrue(any("malformed" in x or "not a database" in x for x in said), said)
             for x in (games, commons, node):
                 x.close()
 

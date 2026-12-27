@@ -58,4 +58,5 @@
 | 解析或状态 | 用改前改后的代码跑同一批日志，比对战斗输入、回合记录、名次、对手；补丁后跑 `tools/unread.py`，看日志里有什么会变而我们没有读 |
 | 界面 | `tools/preview.py` 出图，中英文（`--lang en`）都亲眼看一遍；网页在手机宽度也看一遍 |
 | 新情形（双人、投降、重随、观战） | 先用 `tools/make_fixture.py` 把那局做成匿名夹具，再加测试 |
+| 社区的账、同步、节点发现（`commons/`、`node/compassnode/`） | `tools/rehearse.py`，用法见 `docs/decentralization.md` 的“演练” |
 | 只在 Windows 上跑的（`IS_WIN` 分支、窗口句柄） | 让同一段 Python 逻辑在 Linux 上执行一遍；在 Windows 上跑起来后马上看 `%APPDATA%\TavernCompass\error.log` |

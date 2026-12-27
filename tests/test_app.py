@@ -1,4 +1,5 @@
 """Store, panels and the session that ties them together."""
+import contextlib
 import gzip
 import io
 import json
@@ -45,6 +46,26 @@ class StoreTest(unittest.TestCase):
         heroes = {name: (n, avg, first) for name, n, avg, _top4, first in self.store.per_hero()}
         self.assertEqual(heroes["TB_BaconShop_HERO_62"][:2], (1, 8.0))
         self.assertEqual(heroes["BG21_HERO_020"][1:], (1.0, 1.0))
+
+    def test_a_spoilt_file_is_set_aside(self):
+        """The overlay still starts, with the games that can be read, and nothing is thrown away."""
+        path = Path(self.dir.name) / "games.sqlite"
+        for n in range(60):
+            self.g1.game_seed = str(n)
+            self.store.record(self.g1)
+        self.store.close()
+        whole = path.read_bytes()
+        middle = len(whole) // 8192 * 4096
+        for spoilt, least in ((whole[:middle] + b"\xff" * 8192 + whole[middle + 8192:], 30), (b"\0" * len(whole), 0), (whole[:middle], 0)):
+            path.write_bytes(spoilt)
+            with self.subTest(least), contextlib.closing(Store(path)) as store:
+                self.assertTrue(least <= store.count() < 60, store.count())
+                self.assertTrue(store.record(self.g2))
+                kept, = path.parent.glob("*.broken-*")
+                self.assertEqual(kept.read_bytes(), spoilt)
+                kept.unlink()
+        self.store = Store(path)
+        self.assertGreater(self.store.count(), 0)  # a sound one is left alone
 
     def test_incomplete_games_are_not_recorded(self):
         self.g1.completed = False

@@ -526,7 +526,7 @@ class NodeTest(unittest.TestCase):
                     raise x
                 if x:  # a peer the owner chose has shown our log
                     db.decide(sure=True)
-            with mock.patch.object(self.app, "_round", one), mock.patch.object(self.app.traceback, "print_exc"), \
+            with mock.patch.object(self.app.finder, "round", one), mock.patch.object(self.app.traceback, "print_exc"), \
                     mock.patch.object(self.app._told, "wait", side_effect=[None, None, InterruptedError]) as slept:
                 with self.assertRaises(InterruptedError):
                     self.app._pull_loop()
@@ -562,9 +562,9 @@ class NodeTest(unittest.TestCase):
         self.assertTrue(db.alive(self.app.ALIVE))  # just made: its log is new to everybody
         db.alive()
         self.assertTrue(db.alive(self.app.ALIVE))
-        with mock.patch.object(self.app.time, "time", return_value=time.time() + self.app.ALIVE + 5):
+        with mock.patch.object(time, "time", return_value=time.time() + self.app.ALIVE + 5):
             self.assertFalse(db.alive(self.app.ALIVE))
-        with mock.patch.object(self.app.time, "time", return_value=time.time() - 60):  # the clock went back
+        with mock.patch.object(time, "time", return_value=time.time() - 60):  # the clock went back
             self.assertFalse(db.alive(self.app.ALIVE))
 
     def test_junk_costs_its_sender(self):
@@ -591,6 +591,12 @@ class NodeTest(unittest.TestCase):
             self.assertEqual(len(self.app.db.guides()), 2)
             many = [it.canonical({**self.records[0], "lobby": f"{i:016x}"}) for i in range(3)]
             self.assertEqual(self.push([many[0], many[0], *many[1:]]), ["new", "known", "new", "later"])  # what is known costs nothing
+            with mock.patch.object(self.app, "MAX_COUNTS", 40):  # so many senders that not all are kept in mind: who came last still is
+                for i in range(100):
+                    self.app._take(f"sender{i}", "game", 2)
+                self.assertFalse(self.app._take("sender99", "game"))
+                self.assertTrue(self.app._take("sender0", "game"))
+                self.assertLessEqual(len(self.app._counts), 42)
         finally:
             self.app.PER_ADDRESS_DAY.update(limits)
 
@@ -972,10 +978,14 @@ class AnnounceTest(unittest.TestCase):
                 self.assertEqual(self.announce(peers=["https://bad.example.com"], headers=elsewhere),
                                  {"peers": self.counts(refused=1)})
                 self.assertEqual(self.checked.count("https://bad.example.com"), 1)
-                # no more than MAX_PEERS found ones
+                # no more than MAX_PEERS found ones: one that says itself where it is gets the place of one that does not answer
                 with mock.patch.object(sync, "MAX_PEERS", 9):
-                    self.assertEqual(self.announce(url="https://n10.example.com", headers=elsewhere),
-                                     {"url": "this node follows as many nodes as it takes", "peers": self.counts()})
+                    self.assertEqual(self.announce(peers=["https://n11.example.com"], headers=elsewhere), {"peers": self.counts(refused=1)})
+                    down = self.b.db.peers()[4]["url"]
+                    self.b.db.peer_checked(down, "OSError: down")
+                    self.assertEqual(self.announce(url="https://n10.example.com", headers=elsewhere), {"url": "added", "peers": self.counts()})
+                    now = {p["url"] for p in self.b.db.peers()}
+                    self.assertEqual(("https://n10.example.com" in now, down in now), (True, False))
         self.assertEqual(len(self.b.db.peers()), 9)
 
     def test_never_itself(self):

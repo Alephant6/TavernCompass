@@ -23,6 +23,7 @@ from taverncompass.commons.logs import Logs
 
 CHECK_TIMEOUT = 5  # seconds for the answer of a node to be checked (Peer.about)
 CHECKS_PER_HOUR = 30  # checks of new addresses, announced or listed by peers, all together
+FOUND_EVERY = 600  # seconds of a round for the peers found automatically, all together
 LEARN_PER_PEER = 3  # new addresses checked from one list at a time (a peer's in a round, an announcement's)
 BACKOFF = (600, 6 * 3600)  # seconds before a peer that failed is tried again: doubling from the first to the second
 RESULTS = ("added", "known", "later", "refused")  # what became of the addresses of an announcement
@@ -65,11 +66,13 @@ class Finder:
         if token in self._probes:
             self._probes[token] = True
 
-    def admit(self, url: str, spend=None, alias: bool = False) -> tuple[str, dict | None]:
+    def admit(self, url: str, spend=None, alias: bool = False, itself: bool = False) -> tuple[str, dict | None]:
         """Check an address and follow it: ("added", its answer about itself), or ("known", None)
         when it already is. `spend`: takes one check from the sender's allowance, False when it is
         spent. A node that states an address of its own is followed there (`alias`: this is that one),
-        when it answers there too. Raises Refused, or Busy when no check is left."""
+        when it answers there too. With every place taken, one that says it is there `itself` gets that of another, a
+        node that does not answer or any: so however many nodes there are, each is copied again and again, and nobody can keep the
+        places. Raises Refused, or Busy when no check is left."""
         url = sync.public_url(url)
         if url is None:
             raise Refused("not the https address of a host on a public network")
@@ -78,7 +81,8 @@ class Finder:
         peers = self.db.peers()
         if any(p["url"] == url for p in peers):
             return "known", None
-        if sum(p["auto"] for p in peers) >= sync.MAX_PEERS:
+        full = sum(p["auto"] for p in peers) >= sync.MAX_PEERS
+        if full and not itself:
             raise Refused("this node follows as many nodes as it takes")
         with self._lock:  # neither allowance is taken when the other one is spent
             now = time.monotonic()
@@ -106,9 +110,12 @@ class Finder:
             if alias:
                 raise Refused("a node that goes by another address")
             try:
-                return self.admit(name, spend, alias=True)
+                return self.admit(name, spend, alias=True, itself=itself)
             except Refused:
                 pass
+        if full:
+            found = [p for p in self.db.peers() if p["auto"]]
+            self.db.unfollow(random.choice([p for p in found if p["error"]] or found)["url"])
         self.db.add_peer(url, auto=True)
         return "added", info
 
@@ -152,7 +159,7 @@ class Finder:
         out = {}
         if url is not None:
             try:
-                out["url"], info = self.admit(url, spend)
+                out["url"], info = self.admit(url, spend, itself=True)
             except Busy:
                 out["url"] = "later"
             except Refused as e:
@@ -162,6 +169,35 @@ class Finder:
                 listed = list(listed) + (more if isinstance(more, list) else [])
         out["peers"] = self.learn(listed, spend)
         return out
+
+    def round(self) -> None:
+        """Copy from every peer that is due, those the owner chose first."""
+        self.db.prune_peers()
+        peers, until = self.db.peers(), None
+        random.shuffle(peers)
+        for p in sorted(peers, key=lambda p: p["auto"]):
+            if not self.due(p["url"]):
+                continue
+            if p["auto"]:
+                until = until or time.monotonic() + FOUND_EVERY
+                if time.monotonic() > until:
+                    break
+            peer = sync.Peer(p["url"], guarded=p["auto"])
+            try:
+                sync.sync_with(self.db, peer)
+            except Exception:  # a peer that is down only delays its items (the error is in its row)
+                self.failed(p["url"])
+                continue
+            self.after_pull(peer)
+            self.db.decide(sure=peer.ours and not peer.guarded)
+        self.db.prune()
+        self.db.verify()
+
+    def about(self) -> dict:
+        """What this node says of itself to nodes and overlays (sync.Peer.about)."""
+        heads = self.db.heads()  # before the key: it may begin with this
+        return {"software": sync.USER_AGENT, "url": self.own, "peers": self.listed(), "key": self.db.key, "vouches": self.db.vouches(),
+                "was": self.db.former(), "logs": heads[:sync.MAX_HEADS]}
 
     def after_pull(self, peer: sync.Peer) -> None:
         """Once a peer has answered: tell it of the nodes this node knows and of this node's

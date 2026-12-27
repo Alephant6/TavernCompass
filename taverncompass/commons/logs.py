@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import random
 import sqlite3
 import threading
 import time
@@ -78,6 +79,14 @@ def _sql(keys) -> str:
     return "(" + ", ".join(f"'{k}'" for k in sorted(keys) if it.is_hex(k, 64)) + ")"
 
 
+def sound(db: sqlite3.Connection) -> bool:
+    """Whether the file is a database (a power cut or a bad disk may have ended that)."""
+    try:
+        return db.execute("PRAGMA quick_check(1)").fetchone()[0] == "ok"
+    except sqlite3.DatabaseError as e:
+        return isinstance(e, sqlite3.OperationalError)  # busy, or no room: it may still be one
+
+
 class Logs:
     CACHE = False  # whether the file can be made anew from the nodes (store.OverlayStore)
 
@@ -86,24 +95,29 @@ class Logs:
         self._local = threading.local()
         self._conns: dict[threading.Thread, sqlite3.Connection] = {}
         self.lock = threading.RLock()  # one writer at a time; readers use their own connections
+        self._keys: tuple[str | None, str | None] = (None, None)  # the secret of the own log, and the key that goes with it (key)
         self._signed: tuple = (None, 0.0, None)  # key and length of the own log, when its head was signed, the head
-        self._asked: set[tuple] = set()  # (day, peer, what): asked that day for what this store lacks of a tile
+        self._asked: tuple[date, set[tuple]] = (date.min, set())  # a day, and (peer, what) asked that day for what this store lacks of a tile
         self.ready = True  # whether the own log may grow and be shown (doubt)
         self._since = 0.0  # when it stopped being so
         self._shown: list[dict] = []  # heads of the own log, seen elsewhere, that it does not cover (witness)
+        self._verified: int | None = None  # the last tile looked over (verify)
         self._agreed: tuple[str | None, dict] = (None, {})  # the own log, and how much of it others had when this file was opened
         self._open()
 
     def _open(self) -> None:
         """Make the tables of a new file."""
-        had = self.db.execute("PRAGMA user_version").fetchone()[0]
+        try:
+            had = self.db.execute("PRAGMA user_version").fetchone()[0]
+        except sqlite3.DatabaseError as e:
+            if not self.CACHE or isinstance(e, sqlite3.OperationalError):
+                raise
+            had = None  # no database any more
         new = had != FORMAT
-        if new and self.db.execute("SELECT 1 FROM sqlite_master").fetchone():
+        if had is None or new and self.db.execute("SELECT 1 FROM sqlite_master").fetchone():
             if not self.CACHE:
                 raise ValueError(f"{self.path}: made by another version of this program (format {had}, not {FORMAT})")
-            self.close()
-            for end in ("", "-wal", "-shm"):
-                Path(self.path + end).unlink(missing_ok=True)
+            self.erase()
         self.db.execute("PRAGMA journal_mode = WAL")
         if new:
             self.db.executescript(f"BEGIN; {SCHEMA} PRAGMA user_version = {FORMAT}; COMMIT;")
@@ -144,6 +158,12 @@ class Logs:
         self._conns.clear()
         self._local = threading.local()
 
+    def erase(self) -> None:
+        """Take the file away."""
+        self.close()
+        for end in ("", "-wal", "-shm"):
+            Path(self.path + end).unlink(missing_ok=True)
+
     def meta(self, key: str, make=None) -> str | None:
         row = self.db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
         if row is None and make is not None:
@@ -160,11 +180,18 @@ class Logs:
     def _own(self) -> it.Identity:
         return it.Identity.from_hex(self.meta("log_secret", lambda: it.Identity.new().secret.hex()))
 
+    def _own_key(self) -> str:
+        """The key of the store's own log, which begins with this when there is none."""
+        self._own()
+        return self.key
+
     @property
     def key(self) -> str | None:
         """The key of the store's own log; None: it has none (an overlay, a copy)."""
-        secret = self.meta("log_secret")
-        return it.Identity.from_hex(secret).public if secret else None
+        secret, (last, key) = self.meta("log_secret"), self._keys  # another process may have gone on in another log
+        if secret != last:
+            self._keys = secret, key = secret, it.Identity.from_hex(secret).public if secret else None
+        return key
 
     def _find(self, key: str) -> int | None:
         row = self.db.execute("SELECT n FROM logs WHERE key = ?", (key,)).fetchone()
@@ -179,7 +206,7 @@ class Logs:
         long its log is, or what day it is), "refused" (its node takes none of these), or why it is invalid."""
         today, out = day or date.today().isoformat(), []
         with self.write():
-            log = self._log(self._own().public)
+            log = self._log(self._own_key())
             for line in lines:
                 if self._known(stream, line):  # byte for byte: nothing to check
                     out.append("known")
@@ -236,7 +263,7 @@ class Logs:
         """The open tile of the own log is full."""
         lines = self._tail(log, stream, tile)
         h = chain.tile_hash(map(it.line_id, lines))
-        tip = chain.link(tip or chain.genesis(self._own().public, stream), day, h)
+        tip = chain.link(tip or chain.genesis(self.key, stream), day, h)
         self.db.execute("INSERT INTO tiles (log, stream, tile, day, hash, tip, data) VALUES (?,?,?,?,?,?,?)",
                         (log, stream, tile, day, h, tip, it.pack(lines)))
         self.db.execute("DELETE FROM tail WHERE log = ? AND stream = ? AND tile = ?", (log, stream, tile))
@@ -280,9 +307,8 @@ class Logs:
         """Somebody vouches for a log now of which not all posts were read: read them."""
         for log in self._counting() & {n for (n,) in self.db.execute("SELECT n FROM logs WHERE unread")}:
             self.db.execute("UPDATE logs SET unread = 0 WHERE n = ?", (log,))
-            for tile, day, data in self.db.execute("SELECT tile, day, data FROM tiles WHERE log = ? AND stream = 'post' AND data IS NOT NULL"
-                                                   " ORDER BY tile", (log,)).fetchall():
-                self._learn(log, "post", day, it.unpack(data, "post"), tile)
+            for n, tile, day in self.db.execute("SELECT n, tile, day FROM tiles WHERE log = ? AND stream = 'post' ORDER BY tile", (log,)).fetchall():
+                self._learn(log, "post", day, self._stored(n), tile)
             for tile, pos, day, line in self.db.execute("SELECT tile, pos, day, line FROM tail WHERE log = ? AND stream = 'post' ORDER BY tile, pos",
                                                         (log,)).fetchall():
                 self._learn(log, "post", day, [line], tile, pos)
@@ -325,11 +351,30 @@ class Logs:
             return True
         if ours.hex() != tip:
             return False
-        full = self.db.execute("SELECT data FROM tiles WHERE log = ? AND stream = ? AND tile = ?", (log, stream, tiles)).fetchone()
-        if count == 0 or full is not None and full[0] is None:  # full since, and its items are not here
+        full = self.db.execute("SELECT n FROM tiles WHERE log = ? AND stream = ? AND tile = ?", (log, stream, tiles)).fetchone()
+        lines = full and count and self._stored(*full) or self._tail(log, stream, tiles)
+        if count == 0 or full and len(lines) < count:  # full since, and its items are not here, or not so many
             return True
-        ids = [it.line_id(x) for x in (it.unpack(full[0], stream) if full else self._tail(log, stream, tiles))[:count]]
+        ids = [it.line_id(x) for x in lines[:count]]
         return None if len(ids) < count else chain.tile_hash(ids).hex() == want
+
+    def _proves(self, head: dict, stream: str) -> bool:
+        """Whether a head of a log is of the history of what this store has of a stream of it (but for _half)."""
+        if (said := self.says(head, stream)) is not None:
+            return said
+        full = (self.full_tiles(head["key"], stream) or (0,))[0]
+        return full in (0, head[stream][0] // it.TILE[stream]) and not self.tail_ids(head["key"], stream, full)
+
+    def _length(self, key: str, stream: str) -> int:
+        """How many items of a stream of a log are known here."""
+        full = (self.full_tiles(key, stream) or (0,))[0]
+        return full * it.TILE[stream] + self.db.execute("SELECT COUNT(*) FROM tail WHERE log = ? AND stream = ? AND tile = ?",
+                                                        (self._find(key), stream, full)).fetchone()[0]
+
+    def _half(self, key: str, stream: str) -> int | None:
+        """The tile of which a part is here from before it was full: whether that is a part of it is not known yet."""
+        tile, = self.db.execute("SELECT MIN(tile) FROM tail WHERE log = ? AND stream = ?", (self._find(key), stream)).fetchone()
+        return tile if tile is not None and tile < (self.full_tiles(key, stream) or (0,))[0] else None
 
     def covers(self, head: dict) -> bool:
         return all(self.says(head, stream) for stream in it.TILE)
@@ -408,9 +453,9 @@ class Logs:
             old, key, ident, moved = self._log(self.key), self.key, self._own(), []
             for stream, size in it.TILE.items():
                 first = same[stream]
-                for day, data in self.db.execute("SELECT day, data FROM tiles WHERE log = ? AND stream = ? AND tile >= ? AND data IS NOT NULL"
-                                                       " ORDER BY tile", (old, stream, first)):
-                    moved += [(stream, day, x) for x in it.unpack(data, stream)]
+                for n, day in self.db.execute("SELECT n, day FROM tiles WHERE log = ? AND stream = ? AND tile >= ? ORDER BY tile",
+                                              (old, stream, first)).fetchall():
+                    moved += [(stream, day, x) for x in self._stored(n)]
                 moved += [(stream, day, x) for day, x in self.db.execute("SELECT day, line FROM tail WHERE log = ? AND stream = ? ORDER BY tile, pos",
                                                                          (old, stream))]
                 self.db.execute("DELETE FROM tiles WHERE log = ? AND stream = ? AND tile >= ?", (old, stream, first))
@@ -423,7 +468,7 @@ class Logs:
             self.db.execute("DELETE FROM meta WHERE key = 'log_secret'")
             keys = list(dict.fromkeys([*self.former(), *more, key]))
             self.db.execute("INSERT OR REPLACE INTO meta VALUES ('former', ?)", (json.dumps(keys[-MAX_FORMER:]),))
-            new = self._log(self._own().public)
+            new = self._log(self._own_key())
             for stream, day, line in moved:
                 if not it.is_hole(line):
                     self._add(new, stream, day, line)
@@ -432,9 +477,11 @@ class Logs:
 
     # --- the logs of others --------------------------------------------------------------------------
     def heads(self) -> list[dict]:
-        """The heads of the logs this store can pass on: its own first."""
-        own = self.own_head() if self.ready else None
+        """The heads of the logs this store can pass on: its own first, then those that count, and of the others the newest first (a
+        peer reads so many: sync.MAX_HEADS)."""
+        own, vouched = self.own_head() if self.ready else None, self.vouched()
         rest = [json.loads(h) for (h,) in self.db.execute("SELECT head FROM logs WHERE head IS NOT NULL AND key IS NOT ? ORDER BY n", (self.key,))]
+        rest.sort(key=lambda h: (0, 0) if h["key"] in vouched else (1, -h["time"]))
         return ([own] if own else []) + rest
 
     def head(self, key: str) -> dict | None:
@@ -466,7 +513,7 @@ class Logs:
                     self._drop(key)
                 return True
             found = [k for (k,) in self.db.execute("SELECT key FROM logs ORDER BY json_extract(head, '$.time')") if k not in vouched]
-            if len(found) < MAX_LOGS:
+            if len({*found, *pulling} - vouched) < MAX_LOGS:  # with those of this pull of which nothing is here yet
                 return True
             idle = next((k for k in found if k not in pulling and self._only(k)), None)
             if idle is not None:
@@ -543,20 +590,52 @@ class Logs:
         item."""
         with self.write():
             log = self._log(key)
-            n, day, had = self.db.execute("SELECT n, day, data FROM tiles WHERE log = ? AND stream = ? AND tile = ?",
+            n, day, had = self.db.execute("SELECT n, day, data IS NOT NULL FROM tiles WHERE log = ? AND stream = ? AND tile = ?",
                                           (log, stream, tile)).fetchone()
-            old = it.unpack(had, stream) if had else self._tail(log, stream, tile)
+            old = self._stored(n) if had else self._tail(log, stream, tile)
             merged = [o if it.is_hole(x) and not it.is_hole(o) else x for x, o in zip(lines, [*old, *lines[len(old):]])]
             self.db.execute("UPDATE tiles SET data = ?, holes = ? WHERE n = ?",
                             (packed if merged == lines else it.pack(merged), sum(map(it.is_hole, merged)), n))
             self.db.execute("DELETE FROM tail WHERE log = ? AND stream = ? AND tile = ?", (log, stream, tile))
             self._learn(log, stream, day, merged, tile)
 
-    def set_head(self, head: dict) -> None:
+    def set_head(self, head: dict, streams=tuple(it.TILE)) -> None:
+        """A peer has shown this head of a log and given what it would of `streams`. It is what this store passes on, when the chains
+        here lead to it. When it does not prove all that is here (the peer kept something back), what does is kept too (proofs)."""
+        key = head["key"]
+        if head == self.head(key):
+            return
         with self.write():
-            had = self.head(head["key"])
-            if head["key"] != self.key and (had is None or chain.length(head) > chain.length(had)):
-                self.db.execute("UPDATE logs SET head = ? WHERE n = ?", (json.dumps(head), self._log(head["key"])))
+            had = self.head(key)
+            if key == self.key or had is not None and chain.length(head) <= chain.length(had):
+                return
+            proofs = []
+            if not all(self._proves(head, stream) and self._half(key, stream) is None and head[stream][0] >= self._length(key, stream) for stream in streams):
+                heads = [head, *self.proofs(key)]
+                for stream in streams:
+                    if (half := self._half(key, stream)) is not None:
+                        ids = self.tail_ids(key, stream, half)
+                        proofs += sorted((h for h in heads for tile, n in [divmod(h[stream][0], it.TILE[stream])]
+                                          if tile == half and n <= len(ids) and chain.tile_hash(ids[:n]).hex() == h[stream][3]), key=lambda h: -h[stream][0])[:1]
+                    proofs += sorted((h for h in heads if self._proves(h, stream)), key=lambda h: -h[stream][0])[:1]
+            if all(self._joined(head, stream) for stream in streams):
+                self.db.execute("UPDATE logs SET head = ? WHERE n = ?", (json.dumps(head), self._log(key)))
+                had = head
+            self.db.execute("DELETE FROM meta WHERE key = ?", (f"proofs {key}",))
+            if proofs := [h for i, h in enumerate(proofs) if h != had and h not in proofs[:i]]:
+                self.db.execute("INSERT INTO meta VALUES (?, ?)", (f"proofs {key}", json.dumps(proofs)))
+
+    def _joined(self, head: dict, stream: str) -> bool:
+        """Whether the chain of a stream here leads to a head, or nothing of it is here."""
+        key, tiles, full = head["key"], head[stream][0] // it.TILE[stream], (self.full_tiles(head["key"], stream) or (0,))[0]
+        if full < tiles:
+            return full == 0 and not self.tail_ids(key, stream, 0)
+        return (self.tip(key, stream, tiles) or bytes.fromhex(head[stream][1])).hex() == head[stream][1]
+
+    def proofs(self, key: str) -> list[dict]:
+        """Signed heads of a log that prove what is here of it: the newest, and those that prove what that one does not. A node
+        that shows another history of its log is told of all of them: it would not learn from the newest alone that there are two."""
+        return [h for h in (self.head(key), *json.loads(self.meta(f"proofs {key}") or "[]")) if h]
 
     def set_forked(self, key: str, *heads) -> None:
         """Its node signed two histories: mostly it came back from a backup, and leaves the log once it is told (new_log). This
@@ -630,10 +709,12 @@ class Logs:
 
     def asked(self, peer: str, what: tuple) -> bool:
         """Whether `peer` gave today what it has of a tile."""
-        return (date.today(), peer, what) in self._asked
+        return self._asked[0] == date.today() and (peer, what) in self._asked[1]
 
     def ask(self, peer: str, what: tuple) -> None:
-        self._asked = {x for x in self._asked if x[0] == date.today()} | {(date.today(), peer, what)}
+        if self._asked[0] != date.today():
+            self._asked = date.today(), set()
+        self._asked[1].add((peer, what))
 
     def prune(self, today: date | None = None) -> int:
         """Drop the items this store no longer wants. The chain stays: it is what proves the rest (of a log nobody vouches
@@ -645,9 +726,14 @@ class Logs:
                 gone = [(n,) for n, day in self.db.execute("SELECT n, day FROM tiles WHERE stream = ? AND data IS NOT NULL", (stream,))
                         if n not in wanted and day <= last or day < cut]  # of a day to come: a clock was wrong
                 self.db.executemany("UPDATE tiles SET data = NULL, holes = 0 WHERE n = ?", gone)
-                self.db.execute("DELETE FROM tail WHERE stream = ?1 AND (?2 AND log IS NOT ?3 OR tile < (SELECT MAX(tile) + 1 FROM tiles t"
-                                " WHERE t.log = tail.log AND t.stream = ?1))",  # full since, and not wanted; the own log stays as long as it was
-                                (stream, self.keep_days(stream) == 0, self._find(self.key) if self.key else None))
+                if self.keep_days(stream) == 0:  # the own log stays as long as it was
+                    self.db.execute("DELETE FROM tail WHERE stream = ? AND log IS NOT ?", (stream, self._find(self.key) if self.key else None))
+                # Of a tile full since, what is here stays until all of it is: nobody may have the rest.
+                full = self.db.execute("SELECT DISTINCT t.log, t.tile, tiles.n, day FROM (SELECT DISTINCT log, stream, tile FROM tail WHERE stream = ?) t"
+                                       " LEFT JOIN tiles USING (log, stream, tile) WHERE tile <= (SELECT MAX(tile) FROM tiles x WHERE x.log = t.log"
+                                       " AND x.stream = t.stream)", (stream,)).fetchall()
+                self.db.executemany("DELETE FROM tail WHERE log = ? AND stream = ? AND tile = ?",
+                                    [(log, stream, tile) for log, tile, n, day in full if n not in wanted and (day or "") <= last])
                 dropped += len(gone)
                 self.db.execute("DELETE FROM known WHERE stream = ? AND day < ?", (stream, cut))
                 if gone:
@@ -655,6 +741,34 @@ class Logs:
                 self.db.execute(f"DELETE FROM tiles WHERE stream = ?1 AND log IN (SELECT n FROM logs WHERE key NOT IN {_sql(self.vouched())}) AND"
                                 " tile < (SELECT MAX(tile) FROM tiles t WHERE t.log = tiles.log AND t.stream = ?1) - ?2", (stream, MAX_TILES))
         return dropped
+
+    def verify(self, seconds: float = 1.0) -> int:
+        """Look the items of the full tiles over for so long, going on where the last look stopped: those a disk has failed go,
+        and come again from another node (missing). Returns how many tiles went."""
+        until, bad = time.monotonic() + seconds, 0
+        if self._verified is None:  # not always the same ones first, however often it starts
+            self._verified = random.randrange((self.db.execute("SELECT MAX(n) FROM tiles").fetchone()[0] or 0) + 1)
+        while row := self.db.execute("SELECT n FROM tiles WHERE n > ? AND data IS NOT NULL ORDER BY n LIMIT 1", (self._verified,)).fetchone():
+            self._verified, = row
+            bad += not self._stored(self._verified)
+            if time.monotonic() > until:
+                return bad
+        self._verified = 0
+        return bad
+
+    def _stored(self, n: int) -> list[bytes]:
+        """The items of a full tile; none when they are not here, or when the disk has failed them: then they are taken for not here."""
+        stream, want, data = self.db.execute("SELECT stream, hash, data FROM tiles WHERE n = ?", (n,)).fetchone()
+        if data is None:
+            return []
+        with contextlib.suppress(it.Rejected):
+            lines = it.unpack(data, stream)
+            if chain.tile_hash(map(it.line_id, lines)) == want:
+                return lines
+        with self.write():
+            self.db.execute("UPDATE tiles SET data = NULL, holes = 0 WHERE n = ?", (n,))
+            self._touch(stream)
+        return []
 
     # --- what it passes on ---------------------------------------------------------------------------------
     def links(self, key: str, stream: str, page: int, count: int) -> bytes | None:
@@ -674,13 +788,13 @@ class Logs:
         row = self.db.execute("SELECT n FROM logs WHERE key = ?", (key,)).fetchone()
         if row is None:
             return None
-        whole = self.db.execute("SELECT data FROM tiles WHERE log = ? AND stream = ? AND tile = ? AND data IS NOT NULL",
+        whole = self.db.execute("SELECT data, n FROM tiles WHERE log = ? AND stream = ? AND tile = ? AND data IS NOT NULL",
                                 (row[0], stream, tile)).fetchone()
         if whole and (a, b) != (0, it.TILE[stream]):
             return None
         if whole and stream != "post":
             return whole[0]
-        lines = (it.unpack(whole[0], stream) if whole else self._tail(row[0], stream, tile))[a:b]
+        lines = (self._stored(whole[1]) if whole else self._tail(row[0], stream, tile))[a:b]
         if len(lines) < b - a:
             return None
         passed = self._passed_on(lines) if stream == "post" else lines
@@ -705,7 +819,7 @@ class Logs:
         tiles = [n for (n,) in self.db.execute(
             f"SELECT n FROM tiles WHERE stream = ? AND data IS NOT NULL {only} ORDER BY day, log, tile", (stream,))]
         for n in tiles:
-            yield from self._once(seen, it.unpack(self.db.execute("SELECT data FROM tiles WHERE n = ?", (n,)).fetchone()[0], stream))
+            yield from self._once(seen, self._stored(n))
         yield from self._once(seen, [x for (x,) in self.db.execute(f"SELECT line FROM tail WHERE stream = ? {only} ORDER BY log, tile, pos", (stream,))])
 
     @staticmethod
@@ -836,8 +950,7 @@ class Logs:
         """Take a node's log out, with what only it brought; returns how many items it had here."""
         with self.write():
             log = self._log(key)
-            n = sum(len(it.unpack(d, s)) for s, d in self.db.execute(
-                "SELECT stream, data FROM tiles WHERE log = ? AND data IS NOT NULL", (log,)))
+            n = sum(it.TILE[s] for s, in self.db.execute("SELECT stream FROM tiles WHERE log = ? AND data IS NOT NULL", (log,)))
             n += self.db.execute("SELECT COUNT(*) FROM tail WHERE log = ?", (log,)).fetchone()[0]
             self._drop(key)
             for other, stream, day, data in self.db.execute("SELECT log, stream, day, data FROM tiles WHERE data IS NOT NULL AND stream != 'post'"):
@@ -853,4 +966,5 @@ class Logs:
         for table in ("tiles", "tail", "known", "posts"):
             self.db.execute(f"DELETE FROM {table} WHERE log = ?", (log,))
         self.db.execute("DELETE FROM logs WHERE n = ?", (log,))
+        self.db.execute("DELETE FROM meta WHERE key = ?", (f"proofs {key}",))
         self._touch(*KINDS)

@@ -175,9 +175,9 @@ class ItemStore(Logs):
             games: dict[bool, dict] = {True: {}, False: {}}
             parts = []
             for key, tile, n, sure in self.sample(RATE_GAMES, cut):
-                day, data = self.db.execute("SELECT day, data FROM tiles WHERE n = ?", (n,)).fetchone()
-                if data is not None:
-                    self._games[n] = part = had[n] if n in had else self._read(it.unpack(data, "game"))
+                day, here = self.db.execute("SELECT day, data IS NOT NULL FROM tiles WHERE n = ?", (n,)).fetchone()
+                if here and (part := had[n] if n in had else self._read(self._stored(n))):
+                    self._games[n] = part
                     parts.append(((day, key, tile, 0), sure, part))
             # An open tile is of the day of its last item, as when it is full: when this store came by each is its own affair.
             for key, tile, pos, day, line in self.db.execute(

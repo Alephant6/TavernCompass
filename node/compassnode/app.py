@@ -22,14 +22,13 @@ import asyncio
 import gzip
 import hashlib
 import ipaddress
+import itertools
 import json
 import os
-import random
 import re
 import sqlite3
 import sys
 import threading
-import time
 import traceback
 from datetime import date
 from pathlib import Path
@@ -64,7 +63,6 @@ _peers = os.environ.get("COMPASSNODE_PEERS")
 PEERS = [u.strip().rstrip("/") for u in (",".join(DEFAULT_NODES) if _peers is None else _peers).split(",")
          if u.strip() and u.strip().rstrip("/") != OWN_URL]
 PULL_EVERY = 600  # seconds between rounds of copying from peers
-FOUND_EVERY = 600  # seconds of a round for the peers found automatically, all together
 ALIVE = 3600  # seconds since this node last ran within which its database is surely no backup (Logs.doubt)
 FRESH = 60  # seconds the statistics and listings stand before they are made again (and caches may keep them)
 # What a sender's address may do a day (in memory only). It is what an invented game costs: a key or a node costs
@@ -126,37 +124,16 @@ if os.environ.get("COMPASSNODE_URL") and OWN_URL is None:
     print("COMPASSNODE_URL is not an https address of a public host: this node will not announce itself",
           file=sys.stderr)
 finder = Finder(db, OWN_URL)
-_counts: dict[tuple[str, str, str], int] = {}
-
-
-def _round() -> None:
-    """Copy from every peer that is due, those the owner chose first."""
-    db.prune_peers()
-    peers, until = db.peers(), None
-    random.shuffle(peers)
-    for p in sorted(peers, key=lambda p: p["auto"]):
-        if not finder.due(p["url"]):
-            continue
-        if p["auto"]:
-            until = until or time.monotonic() + FOUND_EVERY
-            if time.monotonic() > until:
-                break
-        peer = sync.Peer(p["url"], guarded=p["auto"])
-        try:
-            sync.sync_with(db, peer)
-        except Exception:  # a peer that is down only delays its items (the error is in its row)
-            finder.failed(p["url"])
-            continue
-        finder.after_pull(peer)
-        db.decide(sure=peer.ours and not peer.guarded)
-    db.prune()
+_counts: dict[tuple[str, str], int] = {}  # of _today
+_today = ""
+MAX_COUNTS = 100_000
 
 
 def _pull_loop():
     while True:
         try:
             _told.clear()
-            _round()
+            finder.round()
             if db.decide():
                 db.alive()
         except Exception:  # a full disk, a busy database: the next round may do
@@ -202,9 +179,14 @@ def _client_key(request: Request) -> str:
 
 def _take(client: str, what: str, n: int = 1) -> bool:
     """Take n from what the sender (`client`: _client_key) may still do today (0: only ask); False when it is spent."""
-    key = (date.today().isoformat(), client, what)
-    if len(_counts) > 100000:
+    global _today
+    key = client, what
+    if _today != (now := date.today().isoformat()):
+        _today = now
         _counts.clear()
+    if len(_counts) > MAX_COUNTS:  # those who came first today may go on: not everybody
+        for old in list(itertools.islice(_counts, MAX_COUNTS // 10)):
+            _counts.pop(old, None)
     if _counts.get(key, 0) + max(n, 1) > PER_ADDRESS_DAY[what]:
         return False
     _counts[key] = _counts.get(key, 0) + n
@@ -309,9 +291,7 @@ def api_node(response: Response, probe: str = ""):
     if probe:  # a node checking an address (peers.Finder.admit): perhaps this one's own
         finder.probed(probe)
         response.headers["Cache-Control"] = "no-store"
-    heads = db.heads()
-    return {"name": NAME, "software": sync.USER_AGENT, "version": VERSION, "url": OWN_URL, **db.totals(), "traces": db.traces,
-            "peers": finder.listed(), "key": db.key, "vouches": db.vouches(), "was": db.former(), "logs": heads}
+    return {"name": NAME, "version": VERSION, **db.totals(), "traces": db.traces, **finder.about()}
 
 
 @app.post(sync.API + "/announce")

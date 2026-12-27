@@ -17,10 +17,12 @@ which it may have lost (with uploads on: otherwise the overlay only pulls).
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import random
 import re
+import sqlite3
 import threading
 import time
 from datetime import date, datetime
@@ -31,6 +33,7 @@ from .config import LOGS_DIR
 from .gamelog import lobby_id
 from .commons import items as it
 from .commons import sync
+from .commons.logs import sound
 from .commons.store import SAMPLE_DAYS, OverlayStore
 
 RECORD_VERSION = 1
@@ -133,16 +136,18 @@ class Sync(threading.Thread):
 
     def run(self):
         from .store import Store
-        games = Store(self.app_dir / "games.sqlite")  # own connections: sqlite3 objects stay in their thread
-        commons = OverlayStore(self.app_dir / "commons.sqlite")
-        if commons.meta("sends") is None:  # the copy before this one may have held games not sent yet: sent again
-            games.unshare()
-            commons.meta("sends", lambda: "1")
+        games = commons = None  # own connections: sqlite3 objects stay in their thread
         while True:
             try:
+                games = games or Store(self.app_dir / "games.sqlite")
+                commons = commons or OverlayStore(self.app_dir / "commons.sqlite")
                 self.round(games, commons)
             except Exception as e:  # never let the thread die; try again next round
                 self.say(f"sync: {e!r}")
+                if type(e) is sqlite3.DatabaseError and commons is not None and not sound(commons.db):  # the nodes have it all: made anew
+                    with contextlib.suppress(OSError):
+                        commons.erase()
+                    commons = None
             time.sleep(ROUND_EVERY)
 
     def say(self, problem: str | None) -> None:
@@ -154,6 +159,9 @@ class Sync(threading.Thread):
     def round(self, games, commons: OverlayStore, now: float | None = None):
         now = time.time() if now is None else now
         made = 0
+        if commons.meta("sends") is None:  # the copy before this one may have held games not sent yet: sent again
+            games.unshare()
+            commons.meta("sends", lambda: "1")
         if self.enabled():
             for path, found in unshared_traces(games, self.app_dir / LOGS_DIR, now - SEND_WITHIN, self.log):
                 for lobby, t in found:

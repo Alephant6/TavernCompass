@@ -13,6 +13,7 @@ nodes they know (announce): what one side knows, the other learns.
 """
 from __future__ import annotations
 
+import contextlib
 import http.client
 import ipaddress
 import json
@@ -26,7 +27,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 import zlib
-from collections import Counter
+from collections import Counter, deque
 from pathlib import Path
 
 from . import chain
@@ -40,6 +41,7 @@ MAX_RESPONSE = 64 << 20  # bytes of one response, after decompression (a tile of
 MAX_ABOUT = 1 << 20  # bytes of a node's answer about itself (a head is about 700)
 PEER_TIME = 900  # seconds all the calls to one peer may take together (a pull goes on the next time)
 FOUND_TIME = 180  # and to one found automatically
+LINES = 6  # requests to one peer under way at once
 CALL_TIME = 120  # and one call, however steadily bytes come in: 1 MB at 9 KB/s
 MAX_PEERS = 64  # nodes a store follows or tries that it found itself (peer exchange, announcements)
 MAX_HEADS = 1000  # logs a node may say it carries
@@ -49,7 +51,8 @@ ALLOW_LOCAL = False  # tests: let found nodes be plain http on this machine or i
 
 class Peer:
     """One node's HTTP API. `guarded`: a node found automatically, reached only at public
-    addresses (public_url, check_addresses) and never through a redirect."""
+    addresses (public_url, check_addresses) and never through a redirect. Its connections are kept for the next request."""
+    LINES = LINES
 
     def __init__(self, url: str, timeout: float = 20, guarded: bool = False, budget: float | None = None):
         self.url = self.name = url.rstrip("/")
@@ -57,9 +60,13 @@ class Peer:
         self.guarded = guarded
         self.until = time.monotonic() + (budget or (FOUND_TIME if guarded else PEER_TIME))
         self.said: dict = {}  # its last answer about itself
+        self._idle: list[_Wire] = []  # connections open to it that wait for a request
+        self._next: deque[tuple[str, int]] = deque()  # what is to be asked for soon (ahead)
+        self._coming: dict[str, _Answer] = {}  # and what is on its way
         self.got: dict[tuple, tuple] = {}  # tiles fetched to be compared with what the store had of them (_links), for _tile
         self.newest = 0  # when the newest head it has of a log that counts was signed (pull)
         self.ours = False  # whether it has shown what it has of the store's own log
+        self.wrong: list[str] = []  # what it said of logs that count that is not so (_apart)
         self.astray = False  # whether it shows less of its own log than the store has, or something else: it is told so (announce)
 
     def spent(self) -> bool:
@@ -71,12 +78,10 @@ class Peer:
         left = min(self.until - time.monotonic(), CALL_TIME)
         if left <= 0:
             raise TimeoutError("peer took too long")
-        if self.guarded:
-            check_addresses(self.url)
         req = urllib.request.Request(self.url + API + path, data, {"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"})
         if data is not None:
             req.add_header("Content-Type", kind)
-        with _Line(req, left, self.guarded) as line:
+        with _Line(req, left, self.guarded, self._idle) as line:
             try:
                 with (_GUARDED if self.guarded else _OPENER).open(req, timeout=min(self.timeout, left)) as r:
                     got = _read(r, limit)
@@ -84,6 +89,8 @@ class Peer:
                     raise TimeoutError("peer took too long")
                 return got
             except urllib.error.HTTPError as e:
+                with contextlib.suppress(OSError, http.client.HTTPException):
+                    e.read(1 << 16)  # to its end, for the connection to go on
                 e.close()
                 if e.code == 404:
                     return None
@@ -92,6 +99,34 @@ class Peer:
                 if line.cut:
                     raise TimeoutError("peer took too long") from None
                 raise e if isinstance(e, (OSError, ValueError)) else OSError(f"{type(e).__name__}: {e}")
+
+    def close(self) -> None:
+        while self._idle:
+            self._idle.pop().close()
+    __del__ = close
+
+    def ahead(self, asks) -> None:
+        """What is going to be asked for next, (path, limit) in that order: it is fetched a few at a time, before it is asked for
+        (_get). Most of the time of a request is spent waiting."""
+        self._coming, self._next = {}, deque(asks if self.LINES > 1 else ())
+
+    def _get(self, path: str, limit: int) -> bytes | None:
+        """The same as _call, which may be under way already."""
+        if path in self._coming:
+            for before in list(self._coming):  # not asked for after all
+                if before == path:
+                    break
+                del self._coming[before]
+        elif any(path == p for p, _ in self._next):
+            self._coming.clear()
+            while self._next[0][0] != path:
+                self._next.popleft()
+        else:
+            return self._call(path, limit=limit)
+        while self._next and len(self._coming) < self.LINES:
+            ask = self._next.popleft()
+            self._coming[ask[0]] = _Answer(self._call, *ask)
+        return self._coming.pop(path).get()
 
     def about(self, probe: str | None = None) -> dict:
         """What it is, the nodes it knows and the heads of the logs it carries. `probe`: a one-time token in the query (a
@@ -107,13 +142,13 @@ class Peer:
 
     def links(self, key: str, stream: str, page: int, count: int) -> tuple[bytes, list[tuple[str, bytes]]] | None:
         """The first `count` tiles of a page of a log's chain: (the tip before them, [(day, hash)])."""
-        data = self._call(f"/chain/{key}/{stream}/{page}-{count}.bin", limit=PAGE * 64)
+        data = self._get(*_chain(key, stream, page, count))
         return None if data is None else chain.read_page(data, count)
 
     def items(self, key: str, stream: str, tile: int, a: int, b: int, sure: bool = True) -> tuple[list[bytes], bytes] | None:
         """Items a..b of a tile, and the same as they came, packed. Those of a log nobody vouches for (`sure` False) may be
         no larger than MAX_PART, and MAX_RAW unpacked."""
-        data = self._call(f"/items/{key}/{stream}/{tile}/{a}-{b}.bin", limit=MAX_RESPONSE if sure else MAX_PART)
+        data = self._get(*_items(key, stream, tile, a, b, sure))
         if data is None:
             return None
         lines = it.unpack(data, stream, b - a, None if sure else MAX_RAW)
@@ -134,8 +169,39 @@ class Peer:
                                      limit=MAX_ABOUT) or b"null")
 
 
+def _chain(key: str, stream: str, page: int, count: int) -> tuple[str, int]:
+    """Where the first `count` tiles of a page of a chain are, and how long that may be."""
+    return f"/chain/{key}/{stream}/{page}-{count}.bin", PAGE * 64
+
+
+def _items(key: str, stream: str, tile: int, a: int, b: int, sure: bool) -> tuple[str, int]:
+    return f"/items/{key}/{stream}/{tile}/{a}-{b}.bin", MAX_RESPONSE if sure else MAX_PART
+
+
+class _Answer:
+    """What a call returns or raises, made in a thread of its own."""
+
+    def __init__(self, call, path: str, limit: int):
+        self.value = self.error = None
+        self.thread = threading.Thread(target=self._make, args=(call, path, limit), daemon=True, name="taverncompass-fetch")
+        self.thread.start()
+
+    def _make(self, call, path, limit) -> None:
+        try:
+            self.value = call(path, limit=limit)
+        except Exception as e:
+            self.error = e
+
+    def get(self) -> bytes | None:
+        self.thread.join()
+        if self.error is not None:
+            raise self.error
+        return self.value
+
+
 class FilePeer(Peer):
     """The files of export_bundle in one zip: what a node would answer."""
+    LINES = 1
 
     def __init__(self, path):
         super().__init__("")  # no node to follow
@@ -171,13 +237,44 @@ class _Redirect(urllib.request.HTTPRedirectHandler):
         return new
 
 
-class _Line:
-    """The connection of one request, cut when its time is up, whatever it is at (a handshake, the headers, the body): the
-    timeout of a socket starts again with every byte. `guarded`: to no address of the node that is not public."""
+class _Wire:
+    """A connection to a node, or to the proxy that leads there. `place`: what it can be used for."""
 
-    def __init__(self, req, seconds: float, guarded: bool):
+    def __init__(self, place: tuple, http_class, host: str, line: "_Line", timeout: float, args: dict):
+        self.place, self.twin, self.answer = place, None, None
+        self.http = http_class(host, timeout=timeout, **args)
+        self.http._create_connection = lambda *a, **k: self._connect(line, *a, **k)
+
+    def _connect(self, line, *args, **kwargs) -> socket.socket:
+        s = line.connect(*args, **kwargs)
+        self.twin = s.dup()  # to cut it by: TLS takes the socket itself over
+        if line.cut:
+            raise TimeoutError("peer took too long")
+        return s
+
+    def usable(self) -> bool:
+        """Whether its last answer was read to the end, and the other side keeps it open."""
+        return self.http.sock is not None and self.answer is not None and self.answer.isclosed()
+
+    def cut(self) -> None:
+        if self.twin is not None:
+            with contextlib.suppress(OSError):  # it ended by itself
+                self.twin.shutdown(socket.SHUT_RDWR)
+
+    def close(self) -> None:
+        self.http.close()
+        if self.twin is not None:
+            self.twin.close()
+
+
+class _Line:
+    """What one request goes over, cut when its time is up, whatever it is at (a handshake, the headers, the body): the
+    timeout of a socket starts again with every byte. `guarded`: to no address of the node that is not public. `idle`: the
+    connections there are; it takes one, or makes one, and leaves it there."""
+
+    def __init__(self, req, seconds: float, guarded: bool, idle: list[_Wire]):
         self.until, self.guarded, self.host = time.monotonic() + seconds, guarded, req.host.rpartition("@")[2]
-        self.cut, self.sockets = False, []
+        self.cut, self.wires, self.idle = False, [], idle
         self.timer = threading.Timer(seconds, self._cut)
         self.timer.daemon = True
         req.line = self
@@ -188,16 +285,27 @@ class _Line:
 
     def __exit__(self, *_):
         self.timer.cancel()
-        for s in self.sockets:
-            s.close()
+        for w in self.wires:
+            if self.cut or not w.usable():
+                w.close()
+            else:
+                self.idle.append(w)
 
     def _cut(self) -> None:
         self.cut = True
-        for s in self.sockets:
-            try:
-                s.shutdown(socket.SHUT_RDWR)
-            except OSError:  # it ended by itself
-                pass
+        for w in self.wires:
+            w.cut()
+
+    def wire(self, place: tuple, make) -> tuple[_Wire, bool]:
+        """A connection to `place`, and whether it was open before: the other side may have closed it since."""
+        for w in list(self.idle):
+            if w.place == place:
+                with contextlib.suppress(ValueError):  # another thread took it
+                    self.idle.remove(w)
+                    self.wires.append(w)
+                    return w, True
+        self.wires.append(w := make())
+        return w, False
 
     def connect(self, address, timeout=None, source_address=None):
         """What http.client calls to connect (socket.create_connection). Through a proxy `address` is the proxy's."""
@@ -214,9 +322,6 @@ class _Line:
                 s.settimeout(min(timeout, left))
                 s.connect(to)
                 s.settimeout(timeout)
-                self.sockets.append(s.dup())  # TLS takes the socket itself over
-                if self.cut:
-                    raise TimeoutError("peer took too long")
                 return s
             except OSError as e:
                 s.close()
@@ -226,11 +331,34 @@ class _Line:
 
 class _Timed:
     def do_open(self, http_class, req, **args):
-        def make(*a, **k):
-            c = http_class(*a, **k)
-            c._create_connection = req.line.connect
-            return c
-        return super().do_open(make, req, **args)
+        """As urllib does it, but over a connection that stays."""
+        line, tunnel = req.line, req._tunnel_host
+        headers = {k.title(): v for k, v in {**req.headers, **req.unredirected_hdrs}.items()}
+        to_proxy = {k: headers.pop(k) for k in ("Proxy-Authorization",) if tunnel and k in headers}
+
+        def make():
+            if line.guarded:
+                check_addresses(req.full_url)
+            w = _Wire((http_class, req.host, tunnel), http_class, req.host, line, req.timeout, args)
+            if tunnel:
+                w.http.set_tunnel(tunnel, headers=to_proxy)
+            return w
+        while True:
+            w, kept = line.wire((http_class, req.host, tunnel), make)
+            try:
+                if kept:
+                    w.http.sock.settimeout(req.timeout)
+                w.answer = None
+                w.http.request(req.get_method(), req.selector, req.data, headers)
+                w.answer = r = w.http.getresponse()
+            except (OSError, http.client.HTTPException) as e:
+                w.close()
+                line.wires.remove(w)
+                if kept and not line.cut:
+                    continue
+                raise urllib.error.URLError(e) if isinstance(e, OSError) else e
+            r.url, r.msg = req.full_url, r.reason
+            return r
 
 
 class _Http(_Timed, urllib.request.HTTPHandler):
@@ -264,6 +392,7 @@ def _read(r, limit: int) -> bytes:
         out.append(chunk)
     if r.length:
         raise OSError("the response ends early")
+    r.read()  # nothing: it is at its end, and the connection free
     return b"".join(out)
 
 
@@ -332,8 +461,8 @@ def pull(store: Logs, peer: Peer, streams=tuple(it.TILE)) -> Counter:
     if peer.url:
         store.add_peer(peer.url, auto=peer.guarded)
         store.meet(peer.url, own, said.get("vouches"), said.get("was"))
-    kept = store.head(own) if it.is_hex(own, 64) and own != store.key else None  # of its own log
-    peer.astray = kept is not None
+    kept = store.proofs(own) if it.is_hex(own, 64) and own != store.key else []  # of its own log
+    peer.astray = bool(kept)
     vouched, got, heads, lacking = store.vouched(), Counter(), {}, set()
     logs = said.get("logs")
     for head in logs[:MAX_HEADS] if isinstance(logs, list) else ():
@@ -349,14 +478,16 @@ def pull(store: Logs, peer: Peer, streams=tuple(it.TILE)) -> Counter:
             continue
         if key in vouched:
             peer.newest = max(peer.newest, head["time"])
-        if key == own and kept:
-            peer.astray = any(head[stream][0] < kept[stream][0] for stream in it.TILE)
+        if key == own:
+            peer.astray = any(head[stream][0] < h[stream][0] for h in kept for stream in it.TILE)
         if key == store.key:
             peer.ours = True
             store.witness(head)
-        if store.asked(peer.name, (key, "bad")):
-            continue
-        heads[key] = head
+        if not store.asked(peer.name, (key, "bad")):
+            heads[key] = head
+    peer.ahead([_chain(key, stream, (tiles - 1) // PAGE, (tiles - 1) % PAGE + 1) for key, head in heads.items() for stream in streams
+                if (tiles := head[stream][0] // it.TILE[stream]) > (store.full_tiles(key, stream) or (0,))[0]])
+    for key, head in list(heads.items()):
         with _apart(store, peer, head, heads, key in vouched):
             for stream in streams:
                 if not _links(store, peer, head, stream, key in vouched):
@@ -364,28 +495,36 @@ def pull(store: Logs, peer: Peer, streams=tuple(it.TILE)) -> Counter:
                 if key in vouched:
                     _earlier(store, peer, key, stream)
     for stream in streams:
-        for key, tile in store.missing(stream, peer.name, heads):
+        missing = store.missing(stream, peer.name, heads)
+        peer.ahead([_items(key, stream, tile, 0, it.TILE[stream], key in vouched) for key, tile in missing if (key, stream, tile) not in peer.got])
+        for key, tile in missing:
             if key in heads:  # not found to have two histories meanwhile
                 if peer.spent():
                     return got
                 with _apart(store, peer, heads[key], heads, key in vouched):
                     got["new"] += _tile(store, peer, key, stream, tile, key in vouched)
-        for key, head in list(heads.items()):
+        tails = {key: _more(store, head, stream) for key, head in heads.items() if (key, stream) not in lacking and store.wants_tail(key, stream)}
+        peer.ahead([_items(key, stream, *more, key in vouched) for key, more in tails.items() if more])
+        for key in tails:
             if peer.spent():
                 return got
-            if (key, stream) in lacking or not store.wants_tail(key, stream):
+            if not store.wants_tail(key, stream):  # of the strangers' there may be enough now
                 continue
+            head = heads[key]
             with _apart(store, peer, head, heads, key in vouched):
                 got["new"] += _open_tile(store, peer, head, stream, key in vouched)
     for head in heads.values():
-        store.set_head(head)
+        store.set_head(head, streams)
+    if peer.wrong and peer.guarded:  # another node may do better; one the owner chose may be the only one there is
+        raise ValueError(f"not so: {peer.wrong[0]}")
     return +got
 
 
 class _apart:
-    """What is wrong with one log holds up no other. When a peer shows another history of it than the store has, nothing is
-    taken of that; one's own goes on in another log. What a log nobody vouches for has that is not taken (it may be too
-    large) ends that log for today: whoever passes it on may have it in smaller parts, and is no liar."""
+    """What is wrong with one log holds up no other: a tile gone bad on a node's disk would keep everything back that comes after it.
+    When a peer shows another history of it than the store has, nothing is taken of that; one's own goes on in another log. What
+    is not what its log says ends the log for this pull; what a log nobody vouches for has that is not taken (it may be too
+    large), for today: whoever passes it on may have it in smaller parts, and is no liar."""
 
     def __init__(self, store: Logs, peer: Peer, head: dict, heads: dict, sure: bool):
         self.store, self.peer, self.head, self.heads, self.sure = store, peer, head, heads, sure
@@ -395,9 +534,12 @@ class _apart:
 
     def __exit__(self, kind, e, tb):
         key = self.head["key"]
-        if kind is not None and issubclass(kind, ValueError) and not self.sure:
+        if kind is not None and issubclass(kind, ValueError):
             self.heads.pop(key, None)
-            self.store.ask(self.peer.name, (key, "bad"))
+            if self.sure:
+                self.peer.wrong.append(f"{key[:8]}: {e}")
+            else:
+                self.store.ask(self.peer.name, (key, "bad"))
             return True
         if kind is not Forked:
             return False
@@ -406,7 +548,7 @@ class _apart:
             self.store.new_log(self.store.agreed())
         else:
             self.peer.astray |= key == self.peer.said.get("key")
-            self.store.set_forked(key, self.head, *e.args)
+            self.store.set_forked(key, self.head, *self.store.proofs(key))
         return True
 
 
@@ -420,7 +562,7 @@ def _links(store: Logs, peer: Peer, head: dict, stream: str, sure: bool) -> bool
     if had is None and tiles == 0 or had and tiles <= had[0]:
         ours = store.tip(key, stream, tiles)
         if ours not in (None, tip):
-            raise Forked(store.head(key))
+            raise Forked
         return True
     cut, first, links, base = store.cut(stream), tiles, [], b""
     while first and (first > had[0] if had else not links or links[0][0] >= cut and (sure or len(links) < MAX_TILES)):  # the newest pages first
@@ -436,17 +578,14 @@ def _links(store: Logs, peer: Peer, head: dict, stream: str, sure: bool) -> bool
     if had:
         skip = had[0] - first
         if (chain.fold(base, links[:skip]) or [base])[-1] != had[1]:
-            raise Forked(store.head(key))
+            raise Forked
         first, base, links = had[0], had[1], links[skip:]
     # The tile open here is full there: is it the same? Before anything of another history is taken. (Of a log nobody vouches for
     # _tile finds it out: a peer may show many at once, each as large as may be.)
     at = had[0] if had else 0
-    if sure and first == at and (ids := store.tail_ids(key, stream, at)) and (got := _whole(peer, key, stream, at, sure)):
-        now = [it.line_id(x) for x in got[0]]
-        if chain.tile_hash(now) != links[0][1]:
-            raise ValueError("items that are not what their log says")
-        if now[:len(ids)] != ids:
-            raise Forked(store.head(key))
+    if sure and first == at and (ids := store.tail_ids(key, stream, at)) and (got := _whole(store, peer, key, stream, at, links[0][1], sure)):
+        if [it.line_id(x) for x in got[0][:len(ids)]] != ids:
+            raise Forked
         peer.got[key, stream, at] = got
     store.extend(key, stream, first, base, links)
     return True
@@ -472,31 +611,44 @@ def _earlier(store: Logs, peer: Peer, key: str, stream: str) -> None:
         store.extend(key, stream, first, base, links)
 
 
-def _whole(peer: Peer, key: str, stream: str, tile: int, sure: bool) -> tuple[list[bytes], bytes] | None:
-    """The items of a full tile; None: the peer has not got them, or more than is taken of a log nobody vouches for."""
+def _whole(store: Logs, peer: Peer, key: str, stream: str, tile: int, want: bytes, sure: bool) -> tuple[list[bytes], bytes] | None:
+    """The items of a full tile that hashes to `want`; None: the peer has not got them, or more than is taken (it is not asked for
+    that tile again today), or something else (its disk may have failed it, or what stands between: the next pull asks again)."""
     try:
-        return peer.items(key, stream, tile, 0, it.TILE[stream], sure)
-    except (it.Rejected, TooLarge):
-        if sure:
+        got = peer.items(key, stream, tile, 0, it.TILE[stream], sure)
+        if got is not None and chain.tile_hash(it.line_id(x) for x in got[0]) != want:
+            raise ValueError("items that are not what their log says")
+    except ValueError as e:
+        if not sure and not isinstance(e, (it.Rejected, TooLarge)):
             raise
-        return None
+        if sure:
+            peer.wrong.append(f"{key[:8]}/{stream}/{tile}: {e}")
+        if sure and not isinstance(e, TooLarge):
+            return None
+        got = None
+    if got is None:
+        store.ask(peer.name, (key, stream, tile))
+    return got
 
 
 def _tile(store: Logs, peer: Peer, key: str, stream: str, tile: int, sure: bool) -> int:
     """The items of a full tile."""
-    what = key, stream, tile
-    got = peer.got.pop(what, None) or _whole(peer, key, stream, tile, sure)
+    got = peer.got.pop((key, stream, tile), None) or _whole(store, peer, key, stream, tile, store.tile(key, stream, tile), sure)
     if got is None:
-        store.ask(peer.name, what)
         return 0
     ids, had = [it.line_id(x) for x in got[0]], store.tail_ids(key, stream, tile)
-    if chain.tile_hash(ids) != store.tile(key, stream, tile):
-        raise ValueError("items that are not what their log says")
     if had != ids[:len(had)]:
-        raise Forked(store.head(key))
+        raise Forked
     store.fill(key, stream, tile, *got)
-    store.ask(peer.name, what)
+    store.ask(peer.name, (key, stream, tile))
     return len(ids) - len(had)
+
+
+def _more(store: Logs, head: dict, stream: str) -> tuple[int, int, int] | None:
+    """(tile, a, b): what of the open tile of a log the store has not, by its head."""
+    (tile, count), full = divmod(head[stream][0], it.TILE[stream]), store.full_tiles(head["key"], stream)
+    had = len(store.tail_ids(head["key"], stream, tile))
+    return (tile, had, count) if (full or (0,))[0] == tile and had < count else None
 
 
 def _open_tile(store: Logs, peer: Peer, head: dict, stream: str, sure: bool) -> int:
@@ -505,12 +657,12 @@ def _open_tile(store: Logs, peer: Peer, head: dict, stream: str, sure: bool) -> 
     tile, count, want = n // it.TILE[stream], n % it.TILE[stream], bytes.fromhex(want)
     if (store.full_tiles(key, stream) or (0,))[0] != tile:  # our copy is ahead
         if store.says(head, stream) is False:
-            raise Forked(store.head(key))
+            raise Forked
         return 0
     ids, what = store.tail_ids(key, stream, tile), (key, stream, tile, "open")
     if len(ids) >= count:
         if chain.tile_hash(ids[:count]) != want:
-            raise Forked(store.head(key))
+            raise Forked
         if store.tail_holes(key, stream, tile) and not store.asked(peer.name, what):  # another peer may have those
             store.ask(peer.name, what)
             got = peer.items(key, stream, tile, 0, count, sure)
@@ -526,7 +678,7 @@ def _open_tile(store: Logs, peer: Peer, head: dict, stream: str, sure: bool) -> 
         if chain.tile_hash(now) != want:
             raise ValueError("items that are not what their log says")
         if ids != now[:len(ids)]:
-            raise Forked(store.head(key))
+            raise Forked
         got = got[0][len(ids):], b""
     store.append_tail(key, stream, tile, len(ids), day, got[0])
     return len(got[0])
@@ -575,8 +727,11 @@ def announce(store: Logs, peer: Peer, own: str | None = None) -> dict | None:
     if len(listed) > ANNOUNCE_PEERS:
         listed = random.sample(listed, ANNOUNCE_PEERS)
     key = peer.said.get("key")
-    head = store.head(key) if it.is_hex(key, 64) else None
-    return peer.announce(own, listed, head) if own or listed or head else None
+    head, *more = (store.proofs(key) if it.is_hex(key, 64) else None) or [None]
+    out = peer.announce(own, listed, head) if own or listed or head else None
+    for proof in more if peer.astray else ():
+        peer.announce(None, [], proof)
+    return out
 
 
 def sync_with(store: Logs, peer: Peer | str, streams=tuple(it.TILE)) -> Counter:
