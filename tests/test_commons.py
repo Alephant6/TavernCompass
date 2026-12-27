@@ -181,6 +181,19 @@ class ItemTest(unittest.TestCase):
             with self.assertRaisesRegex(it.Rejected, "bad.*" + bad):
                 it.check_record(good | change)
 
+    def test_a_field_nobody_wrote_down_is_not_taken_in(self):
+        """It would stand in public logs: the rating overlays once sent told a player's games from the others'. Records that hold
+        one already are still read."""
+        good = record()
+        it.check("game", it.canonical(good))
+        for at in (good, good["picks"][0], good["lobby_heroes"][0], good["turn_log"][0]):
+            at["rating_band"] = 5000
+            with self.assertRaisesRegex(it.Rejected, "a field no record has"):
+                it.check("game", it.canonical(good))
+            it.check_record(good)
+            del at["rating_band"]
+        it.check("game", it.canonical(good))
+
     def test_half_a_character_is_no_text(self):
         """Bytes that json reads and no file takes."""
         line = it.canonical(record(hero="X?")).replace(b"?", b"\xed\xa0\x80")
@@ -1276,7 +1289,8 @@ class OverlaySyncTest(unittest.TestCase):
                     games.record(e.game)
             (d / LOGS_DIR).mkdir()
             with gzip.open(FIXTURE) as f:  # a kept log: anonymized GameState lines
-                (d / LOGS_DIR / "kept.log.xz").write_bytes(lzma.compress(f.read(), preset=0))
+                kept = f.read()
+            (d / LOGS_DIR / "kept.log.xz").write_bytes(lzma.compress(kept, preset=0))
             node = ItemStore(d / "node.sqlite")
             node.append("post", [guide(1)])
             commons = OverlayStore(d / "commons.sqlite")
@@ -1299,6 +1313,9 @@ class OverlaySyncTest(unittest.TestCase):
             self.assertEqual((games.unshared(), commons.unsent("http://node.test")), ([], {}))
             self.assertEqual({it.read(x)["lobby"] for x in node.lines("trace")}, lobbies(node))  # each with its decision trace
             self.assertEqual(list(share.unshared_traces(games, d / LOGS_DIR, 0)), [])  # the log is done with
+            (d / LOGS_DIR / "older.log.gz").write_bytes(gzip.compress(kept, 1))  # as overlays up to 20261225.0858 kept it
+            (path, found), = share.unshared_traces(games, d / LOGS_DIR, 0)
+            self.assertEqual((path.name, {lobby for lobby, _ in found}), ("older.log.gz", lobbies(node)))
             self.assertEqual(list(commons.lines("trace")), [])  # only the trainer's: not kept here too
             self.assertEqual([p.name for p in (d / "社区").glob("*.txt")], [node.guides()[0]["id"] + ".txt"])
             self.assertIn("社区统计 2 局", (d / "community_stats.json").read_text(encoding="utf-8"))

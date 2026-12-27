@@ -197,7 +197,10 @@ def check(stream: str, line: bytes, day: str | None = None) -> None:
         if post.kind == "guide":
             check_guide(post.body)
     elif stream == "game":
-        check_record(read(line))
+        r = read(line)
+        check_record(r)
+        if not r.keys() <= RECORD.keys() | HEAD or not all(_only(r[k], shape) for k, shape in RECORD.items()):
+            raise Rejected("a field no record has")  # it would be public for good: what may tell a player apart is asked first
     else:
         # Only the frame: the trace's own format (taverncompass.trace) has its own version and is read by the
         # trainer, so it can change without changing what is valid here.
@@ -208,6 +211,7 @@ def check(stream: str, line: bytes, day: str | None = None) -> None:
             raise Rejected("bad trace")
 
 
+HEAD = {"v", "build", "day", "mode", "lobby", "hero", "place"}  # the fields of a game record that check_record asks one by one
 BOARDS = {"#": [str]}  # card ids by turn
 RECORD = {  # what each field of a game record holds: [of these], {"#": of these, by turn}, {field: ..}, or one value, perhaps not known
     "tribes": [str], "anomaly": int, "hero_options": [str], "hero_locked": [str], "turns": int, "tier_turns": {"#": int}, "comp": str,
@@ -237,6 +241,13 @@ def _fits(x, shape) -> bool:
                 and _all_fit(x.values(), shape["#"])
         return all(k in x and _fits(x[k], s) for k, s in shape.items())
     return x is None or type(x) is shape and (shape is str or -MAX_INT < x < MAX_INT)
+
+
+def _only(x, shape) -> bool:
+    """Whether a value that fits its shape has no field besides."""
+    if type(shape) is list:
+        return type(shape[0]) is not dict or all(_only(v, shape[0]) for v in x)
+    return type(shape) is not dict or "#" in shape or x.keys() == shape.keys()
 
 
 def is_hero(card_id: str) -> bool:

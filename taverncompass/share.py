@@ -96,8 +96,8 @@ def boards_of(combats) -> tuple[dict, dict]:
 def unshared_traces(games, folder: Path, since: float, log=print):
     """(kept log, [(lobby, decision trace)]) of the logs (gamelog.Keeper) written after a moment and not read with the
     present trace format yet, one that has grown or that an update reads better included: what the network in ai/ learns
-    from."""
-    paths = [p for p in sorted(folder.glob("*.log.xz")) if p.stat().st_mtime >= since and games.traced(p) != trace.VERSION]
+    from. Overlays up to 20261225.0858 kept them as .gz (docs/release.md)."""
+    paths = [p for p in sorted(folder.glob("*.log.?z")) if p.stat().st_mtime >= since and games.traced(p) != trace.VERSION]
     for path in paths:
         try:
             found = trace.from_log(path)

@@ -1,4 +1,5 @@
 import lzma
+import os
 import tempfile
 import threading
 import time
@@ -41,6 +42,17 @@ class KeeperTest(unittest.TestCase):
                 again = [e.game for e in replay(text.splitlines())[1] if isinstance(e, ev.GameEnded)]
                 self.assertEqual([(x.game_seed, x.placement, x.hero_card) for x in again][-1:],
                                  [(g.game_seed, g.placement, g.hero_card)])
+
+    def test_the_oldest_logs_go_first(self):
+        with tempfile.TemporaryDirectory() as d:
+            for i, name in enumerate(("oldest.log.gz", "older.log.xz", "newer.log.xz")):
+                p = Path(d) / name
+                p.write_bytes(b"x" * 1000)
+                os.utime(p, (i + 1, i + 1))
+            keeper = Keeper(Path(d))
+            keeper.CAP = 2500
+            keeper._write([], Path(d) / "now.log.xz")
+            self.assertEqual(sorted(p.name for p in Path(d).iterdir()), ["newer.log.xz", "now.log.xz", "older.log.xz"])
 
     def test_lines_wait_compressed(self):
         """A game's lines are 30 to 75 MB: kept compressed until it ends, and read back as they came."""
