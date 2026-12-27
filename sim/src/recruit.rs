@@ -494,7 +494,7 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
                 major: s.turn >= g.cfg.timewarp_turns[1],
             },
             _ if c.source != FLIGHT.0 && items.iter().all(|i| db().get(i.card()).kind == CardKind::HeroPower) => {
-                Pending::HeroPowerChoice { options: items.iter().map(|i| i.card()).collect(), slot: power_slot(&s.me.powers, &c.source) }
+                Pending::HeroPowerChoice { options: items.iter().map(|i| i.card()).collect(), slot: power_slot(&s.me.powers, &c.source), discover: !c.source.starts_with("BG20_HERO_202p") }
             }
             _ => Pending::Discover {
                 source: db().find(if c.source == "BG34_Giant_671t" { ZERUS } else { &c.source }).or_else(|| items.first().map(|i| i.card())).ok_or("empty choice")?,
@@ -616,6 +616,11 @@ fn opened(g: &mut Game, source: CardId, by: &By, doomed: bool, asks: usize, cast
             rest.push(Rest::AfterCard { card: c, hid: 0 });
         }
         ("buy", Some(c)) if spell(c) => rest.push(cast(c, None)),
+        // What it had grown to is not said.
+        ("sell", Some(c)) => {
+            let d = db().get(c);
+            rest.push(Rest::AfterSale { card: c, eid: 0, atk: d.atk, hp: d.hp, kw: d.kw });
+        }
         // A Zerus asks when all of its play is done.
         ("play", _) if db().get(source).id != ZERUS => {
             if let Some(eid) = actor {

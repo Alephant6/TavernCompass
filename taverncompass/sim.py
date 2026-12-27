@@ -57,7 +57,7 @@ def side_input(side: dict) -> dict:
             "deity": side.get("deity")}
 
 
-MINION_KEYS = ("card", "atk", "hp", "max_hp", "golden", "kw", "data", "parts", "ench", "ench_data", "ench_data2", "tier")
+MINION_KEYS = ("card", "atk", "hp", "max_hp", "golden", "kw", "data", "parts", "ench", "ench_data", "ench_data2", "ench_n", "tier")
 
 
 def spread(hist: list, cap: int | None) -> tuple | None:

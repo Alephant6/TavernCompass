@@ -528,6 +528,9 @@ pub struct PlayerStats {
     /// Current held Trinket aura, separate from permanent Tavern growth.
     pub tavern_trinket_bonus: i32,
     pub tavern_hp: i32,
+    /// "After the Tavern is Refreshed this game, give a random minion in it +a/+h": one minion takes the sum.
+    pub refresh_atk: i32,
+    pub refresh_hp: i32,
     pub tavern_elemental_atk: i32,
     pub tavern_elemental_hp: i32,
     /// "Minions of <type> in the Tavern have +a/+h this game": (types mask, a, h).
@@ -607,10 +610,11 @@ pub enum Pending {
         cont: Continuation,
     },
     /// Pick one of several Hero Powers for power slot `slot` (a slot past the last one adds
-    /// a new Hero Power).
+    /// a new Hero Power). `discover`: a Discover, which Power of the Storm's choice is not.
     HeroPowerChoice {
         options: Vec<CardId>,
         slot: u8,
+        discover: bool,
     },
     /// Trinket offer: must pick one and pay its cost before anything else. `free`: no cost;
     /// `replace`: the pick replaces that trinket (such offers can't be declined either).
@@ -732,6 +736,8 @@ pub enum Rest {
     AfterPlay { eid: EntityId, played: crate::event::PlayInfo },
     /// "After you play a card", for a spell.
     AfterCard { card: CardId, hid: EntityId },
+    /// "After you sell a minion" (2 logged Patient Scouts: the Discover first).
+    AfterSale { card: CardId, eid: EntityId, atk: i32, hp: i32, kw: Kw },
     /// The turn's start goes on: these minions still act, left to right, then what is due and the hand (logged
     /// 827e87: the Hero Power's Discover first, the Gold of an Accord-o-Tron on the board after the pick).
     TurnStart { eids: Vec<EntityId> },
@@ -903,7 +909,7 @@ pub struct Player {
     /// In the Timewarped Tavern before the turn has started: Gold, prices, the Tavern and "at the start of your
     /// turn" come once the visit is over (239 of 239 logged choices there: an empty Tavern, last turn's prices).
     pub turn_due: bool,
-    /// The minions wearing hats of Asher the Haberdasher, one entry per +1/+1 hat: a hat
+    /// The minions wearing hats (Dancin' Deryl's, Asher the Haberdasher's), one entry per +1/+1 hat: a hat
     /// passes to a friendly minion when its wearer is sold (`Ctx::pass_hats`).
     pub hats: Vec<EntityId>,
     /// A triple check was held back by an open target / Choose One menu

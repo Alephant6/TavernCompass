@@ -539,20 +539,20 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         // Deathly Striker: Avenge (4) get random Undead (golden 2); Deathrattle summons them
         // from hand for this combat only.
         // Waveling: Deathrattle: after the Tavern is Refreshed this game, give a random
-        // minion in it +6/+6 (golden: twice) -> persistent player effect.
+        // minion in it +6/+6 (golden: twice).
         (
             "BG34_856",
             Script {
-                deathrattle: Some(|c, me| c.add_player_effect(me.side, me.card, me.g())),
-                ..refresh_effect(|c, me, e| refresh_random_tavern_minion(c, me, e, me.num(0), me.num(1)))
+                deathrattle: Some(|c, me| on_each_refresh(c, me.side, me.num(0) * me.g(), me.num(1) * me.g())),
+                ..E
             },
         ),
         // En-Djinn Blazer: Battlecry: same, +10/+10 (golden: twice).
         (
             "BG34_865",
             Script {
-                battlecry: Some(|c, me, _| c.add_player_effect(me.side, me.card, me.g())),
-                ..refresh_effect(|c, me, e| refresh_random_tavern_minion(c, me, e, me.num(0), me.num(1)))
+                battlecry: Some(|c, me, _| on_each_refresh(c, me.side, me.num(0) * me.g(), me.num(1) * me.g())),
+                ..E
             },
         ),
         // Kelp Keeper: Activate (1): trigger a friendly minion's Battlecry (golden: twice).

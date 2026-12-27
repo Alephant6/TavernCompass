@@ -7,11 +7,12 @@ use crate::script::{Hook, minion_has};
 
 // ---------------------------------------------------------------------------- helpers
 
-/// The union of the types of the minions on the board (for "a type you don't control").
+/// The union of the types of the minions on the board (for "a type you don't control"). One of all types counts
+/// for none (3 logged Discovers beside an Amalgam, each of types nothing else on the board had).
 fn controlled_types(c: &Ctx, side: Side) -> Races {
     c.boards[side]
         .iter()
-        .filter(|m| m.alive())
+        .filter(|m| m.alive() && m.races != Races::ALL)
         .fold(Races::NONE, |a, m| a.union(m.races))
 }
 

@@ -118,7 +118,7 @@ fn tally(g: &Game, p: usize) -> Vec<i32> {
         st.elementals_played, st.golden_played, st.cards_discarded, st.magnetized,
         st.tavern_tier_atk, st.tavern_tier_hp, st.tavern_elemental_atk, st.tavern_elemental_hp, pl.tavern_turn_health,
         st.spell_discount_next, pl.next_battlecry_discount, pl.fodder_queue.first().copied().unwrap_or(0) as i32,
-        crate::side::REFRESH_GAINS.iter().map(|(id, n)| n * stacks(id)).sum(),
+        st.refresh_atk,
         due(crate::side::NEXT_TURN[0]),
     ];
     v.extend(crate::side::LASTING.iter().map(|id| stacks(id)));
@@ -225,15 +225,6 @@ mod tests {
         let of = |card: &str| json!({"tier": 5, "minions": [{"card": card, "atk": 4, "hp": 9, "tier": 5, "ench": ["BG37_312e2", "BG37_312e3"], "kw": {"REBORN": 1, "TAUNT": 1}}]});
         assert_eq!(seen(of("BG26_146")).1[GROWN_F - 1], 2.0);
         assert_eq!(seen(of("BG37_326")).1[GROWN_F - 1], if db().get(db().id("BG37_326")).kw.has(hsbg_engine::types::Kw::TAUNT) { 1.0 } else { 2.0 });
-    }
-
-    #[test]
-    fn a_refresh_gain_counts_whatever_gave_it() {
-        let mut g = seen(json!({"tier": 5, "player": {"REFRESH_ATK": 16}})).0;
-        let at = |g: &Game| tally(g, 0)[25];
-        assert_eq!(at(&g), 16);
-        g.players[0].effects.push(hsbg_engine::state::PlayerEffect { card: db().id("BG34_444"), stacks: 1 });
-        assert_eq!(at(&g), 26); // Easterly Winds, which only the arena's games name
     }
 
     #[test]

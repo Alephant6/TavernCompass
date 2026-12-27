@@ -198,36 +198,22 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             }),
         ),
-        // Dancin' Deryl: played minions get a +1/+1 hat that passes to a friendly minion when
-        // sold (values = eids wearing hats, one entry per hat).
+        // Dancin' Deryl: played minions get a +1/+1 hat that passes to a friendly minion when sold, also when the
+        // hero has another power by then (`Ctx::pass_hats`).
         (
             "TB_BaconShop_HP_042",
             passive(Script {
-                on_event: Some(|c, me, e| match e {
-                    Event::Played { side, eid, .. } if *side == me.side => {
+                on_event: Some(|c, me, e| {
+                    if let Event::Played { side, eid, .. } = e
+                        && *side == me.side
+                    {
                         c.buff(*eid, me.num(0), me.num(1));
-                        if let Some(h) = c.power_mut(me.side, me.card) {
-                            h.values.push(*eid as i32);
+                        if let Some(p) = c.player(me.side) {
+                            p.hats.push(*eid);
                         }
                     }
-                    Event::Sold { side, eid, .. } if *side == me.side => {
-                        let Some(h) = c.power_mut(me.side, me.card) else {
-                            return;
-                        };
-                        let hats = h.values.iter().filter(|x| **x == *eid as i32).count();
-                        h.values.retain(|x| *x != *eid as i32);
-                        for _ in 0..hats {
-                            if let Some(t) = c.random_friendly(me.side, |_| true) {
-                                c.buff(t, me.num(0), me.num(1));
-                                if let Some(h) = c.power_mut(me.side, me.card) {
-                                    h.values.push(t as i32);
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
                 }),
-                listens: ev::PLAYED | ev::SOLD,
+                listens: ev::PLAYED,
                 ..E
             }),
         ),

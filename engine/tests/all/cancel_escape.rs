@@ -103,6 +103,7 @@ fn choice_without_options_is_an_all_false_mask() {
             Pending::HeroPowerChoice {
                 options: vec![],
                 slot: 0,
+                discover: true,
             },
         ),
         (

@@ -38,6 +38,7 @@ class Entity:
     card_id: str = ""
     name: str = ""
     tags: dict = field(default_factory=dict)
+    merged: int = 0  # the enchantment of a Magnetic minion of ours: how many of them it stands for (game.py)
 
     def tag(self, name, default=None):
         return self.tags.get(name, default)
@@ -63,6 +64,7 @@ class Game:
         self.entities: dict[int, Entity] = {}
         self.in_play: dict[int, Entity] = {}  # entities with ZONE=PLAY: boards, players, heroes, enchantments
         self.in_secret: dict[int, Entity] = {}  # ZONE=SECRET: Secrets, quests, each player's hidden Deity
+        self.sold = 0  # our minion sold last: still in play while a choice its sale opened is unanswered
         self.game_entity_id: int | None = None
         self.players: dict[int, dict] = {}  # player_id -> {entity_id, account_hi, name}
         self.names: dict[str, int] = {}  # player name -> player entity id

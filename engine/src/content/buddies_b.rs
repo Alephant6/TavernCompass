@@ -647,7 +647,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         // Asher the Haberdasher: after you sell a minion, gain 2 (4) +1/+1 hats that pass to
         // a friendly minion when sold. The hats are on the wearer (`Player::hats`): each one
         // goes to a random friendly minion when its wearer is sold, Asher or a later wearer
-        // (`Ctx::pass_hats`, as Dancin' Deryl's hats do), and a triple keeps them.
+        // (`Ctx::pass_hats`), and a triple keeps them.
         (
             "TB_BaconShop_HERO_36_Buddy",
             Script {

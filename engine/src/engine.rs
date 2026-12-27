@@ -556,6 +556,8 @@ pub struct Ctx<'g> {
     /// What the Growing Oozes still in hand say while several cards are discarded together
     /// (`recruit::discard_together`): the Oozes discarded before, as far as it is known yet.
     pub ooze_shown: Option<i32>,
+    /// The minions whose "At the end of your turn, gain" was raised in what is under way (`content::give_gain`).
+    pub raised: Vec<EntityId>,
     /// The Spellcraft spell being cast is a permanent copy (Timewarped Lava Lurker).
     pub sc_forever: bool,
     /// Replaces cards of the Refresh in progress before "after Refresh" effects see the
@@ -571,12 +573,6 @@ pub struct Ctx<'g> {
     /// A gift offer that ignores the game state's gating (Tras'tath's start-of-game list: no
     /// Tavern Tier, trigger-count or turn conditions).
     pub gift_start: bool,
-    /// Number of the event being dispatched, and the random pick shared within that event by the
-    /// stacks and the cards of one kind of effect (every "after the Tavern is Refreshed, give a
-    /// random minion" buff lands on the same minion).
-    pub emit_seq: u32,
-    next_seq: u32,
-    pub event_picks: Vec<(u32, CardId, EntityId)>,
     /// While a hero damage event is dispatched: the card whose effect dealt it (None: a
     /// cost paid with Health, combat damage). Listeners run with `src` set to themselves.
     pub hero_hit_by: Option<CardId>,
@@ -654,6 +650,7 @@ impl<'g> Ctx<'g> {
             landing: None,
             gains: None,
             ooze_shown: None,
+            raised: vec![],
             sc_forever: false,
             shop_fixup: None,
             shop_prefill: None,
@@ -672,9 +669,6 @@ impl<'g> Ctx<'g> {
             triggered_battlecries: 0,
             ghost_of: [None, None],
             gift_start: false,
-            emit_seq: 0,
-            next_seq: 0,
-            event_picks: Vec::new(),
             hero_hit_by: None,
             storm_offer: false,
             stack_floor: crate::guard::floor(),
@@ -1336,7 +1330,7 @@ impl<'g> Ctx<'g> {
         }
     }
 
-    fn smuggle(&mut self, eid: EntityId) {
+    pub fn smuggle(&mut self, eid: EntityId) {
         let smuggler = crate::cardid!("BG34_Giant_064");
         let Some((s, _)) = self.locate(eid) else { return };
         let hp: i32 = self.boards[s]
@@ -2898,6 +2892,7 @@ impl<'g> Ctx<'g> {
             .push(crate::state::Pending::HeroPowerChoice {
                 options: options.clone(),
                 slot: slot as u8,
+                discover: !self.storm_offer,
             });
         options
     }
@@ -3596,22 +3591,15 @@ impl<'g> Ctx<'g> {
         if self.combat || self.no_triples || self.g.ending_turn || self.g.players[p].ended_turn {
             return;
         }
-        // Triples wait until every open Discover is answered: Brann's second Discover follows the
-        // first without a triple in between. An open target or Choose One menu holds them too: its
-        // source and targets must not be tripled away by a card arriving meanwhile (`Game::choose`
-        // checks again once the menu is answered or cancelled).
+        // An open Discover does not hold a triple up: a Golden Amalgam's first pick made one before the second
+        // was shown. An open target or Choose One menu does: its source and targets must not be tripled away
+        // by a card arriving meanwhile (`Game::choose` checks again once the menu is answered or cancelled).
         let pending = &self.g.players[p].pending;
         if pending
             .iter()
             .any(|x| matches!(x, Pending::Target { .. } | Pending::ChooseOne { .. }))
         {
             self.g.players[p].triples_held = true;
-            return;
-        }
-        if pending
-            .iter()
-            .any(|x| matches!(x, Pending::Discover { .. }))
-        {
             return;
         }
         loop {
@@ -3730,18 +3718,6 @@ impl<'g> Ctx<'g> {
             for h in self.g.players[p].hats.iter_mut() {
                 if parts.iter().any(|x| x.eid == *h) {
                     *h = golden.eid;
-                }
-            }
-            let hats = crate::cardid!("TB_BaconShop_HP_042");
-            for h in self.g.players[p]
-                .powers
-                .iter_mut()
-                .filter(|h| h.card == hats)
-            {
-                for v in h.values.iter_mut() {
-                    if parts.iter().any(|x| x.eid as i32 == *v) {
-                        *v = golden.eid as i32;
-                    }
                 }
             }
             let name = golden.name();
@@ -4372,6 +4348,7 @@ impl<'g> Ctx<'g> {
                 self.emit(Event::CardPlayed { side, card, eid: hid });
                 self.play_phase = prev;
             }
+            Rest::AfterSale { card, eid, atk, hp, kw } => self.emit(Event::Sold { side, card, eid, atk, hp, kw }),
             Rest::AfterCast { cast, on_friendly } => {
                 let prev = (self.cast_src, self.cast_from_hand, self.cast_card, self.cast_hid, self.cast_on_friendly, self.spell_phase, self.in_cast);
                 let prev_aimed = std::mem::replace(&mut self.cast_aimed, cast.aimed);
@@ -5064,9 +5041,6 @@ impl<'g> Ctx<'g> {
         }
         self.guard(crate::guard::Site::Event, e.kind());
         self.depth += 1;
-        self.next_seq = self.next_seq.wrapping_add(1);
-        let seq = self.next_seq;
-        let outer_seq = self.emit_seq;
         let bit = e.kind();
         let first = e.side();
         for s in [first, 1 - first] {
@@ -5132,13 +5106,11 @@ impl<'g> Ctx<'g> {
                 };
                 for _ in 0..times {
                     let prev_src = self.src.replace(me.card);
-                    self.emit_seq = seq;
                     fx(self, me, &e);
                     self.src = prev_src;
                 }
             }
         }
-        self.emit_seq = outer_seq;
         self.depth -= 1;
     }
 

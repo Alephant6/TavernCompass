@@ -35,6 +35,9 @@ pub struct MinionIn {
     pub ench_data: Vec<i32>,
     #[serde(default)]
     pub ench_data2: Vec<i32>,
+    /// How many Magnetic minions each enchantment stands for, as they were seen to come (0: not seen).
+    #[serde(default)]
+    pub ench_n: Vec<usize>,
     /// For a minion loaded into a hero power: that power (Tavish's Lock and Load).
     #[serde(default)]
     pub power: String,
@@ -174,14 +177,18 @@ fn attachment(ench: &str) -> Option<CardId> {
 
 /// How many copies of Magnetic minion `card` one enchantment stands for: the game merges a second
 /// copy magnetized onto the same minion into the first's enchantment, whose numbers are then the
-/// stats of both (Auto Assembler 2/2: +2/+2, then +4/+4, and its Deathrattle twice). One unless
-/// both numbers are the same multiple of the card's stats. Two cards' enchantments say what the text gives
+/// stats of both (Auto Assembler 2/2: +2/+2, then +4/+4, and its Deathrattle twice). `seen`: as many as the
+/// log saw come; of an opponent's, 0, it is one unless both numbers are the same multiple of the card's
+/// stats (a copy that was buffed first does not show). Two cards' enchantments say what the text gives
 /// instead: an Accord-o-Tron's first number is its Gold (three on one Mech: [3, 9]; read as one, a turn started
 /// 2 Gold short, 2026-12-25), an Enchanted Sentinel's the extra stats of spells.
-fn stacked(card: CardId, n1: i32, n2: i32) -> usize {
+fn stacked(card: CardId, n1: i32, n2: i32, seen: usize) -> usize {
     let d = db().get(card);
     if ["BG26_147", "BG35_341"].contains(&d.id.as_str()) {
         return (n1 / db().num(card, 0).max(1)).max(1) as usize;
+    }
+    if seen > 0 {
+        return seen;
     }
     if d.kind != CardKind::Minion || d.atk <= 0 || d.hp <= 0 || n1 <= 0 || n1 % d.atk != 0 || n2 % d.hp != 0
         || n1 / d.atk != n2 / d.hp
@@ -304,9 +311,6 @@ const WISDOMBALL: &str = "BG37_Giant_887";
 const SLAB: &str = "BG34_950";
 /// The mark of a Winner's Bread on its minion, with what a won fight adds.
 const BREAD: (&str, &str) = ("BG36_883", "BG36_883e");
-/// "After the Tavern is Refreshed this game, give a random minion in it +n/+n": the cards that add to it.
-/// The log has only their sum, read as the first two.
-pub const REFRESH_GAINS: [(&str, i32); 3] = [("BG34_865", 10), ("BG34_856", 6), ("BG34_444", 10)];
 /// The enchantments whose keyword leaves the minion at the start of the next turn: Temple Keeper's six, the
 /// Faceless Necromancer's, the Invocations', Reborn Rites'.
 const UNTIL_NEXT_TURN: [(&str, Kw); 12] = [
@@ -324,8 +328,8 @@ const UNTIL_NEXT_TURN: [(&str, Kw); 12] = [
     ("TB_BaconShop_HP_024e2", Kw::REBORN),
 ];
 
-/// Dancin' Deryl's power and the enchantment of each hat it gave.
-const HATS: (&str, &str) = ("TB_BaconShop_HP_042", "TB_BaconShop_HP_042e");
+/// The enchantment of the hats Dancin' Deryl's power gave.
+const HAT: &str = "TB_BaconShop_HP_042e";
 
 /// Search the counter that makes the card show the logged numbers (`data`). The engine's `shown`
 /// follows the card text, the log the card's own slots, which can differ (Sky Admiral Rogers logs
@@ -519,7 +523,7 @@ pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown:
                 let (seen, has) = (m.ench[..=i].iter().filter(|o| *o == e).count(), x.attached.iter().filter(|o| **o == a).count());
                 seen.saturating_sub(has)
             } else {
-                stacked(a, n.0, n.1)
+                stacked(a, n.0, n.1, m.ench_n.get(i).copied().unwrap_or(0))
             };
             for _ in 0..copies {
                 x.attach(a, 0);
@@ -743,19 +747,14 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
         pl.turn_data.push((db().id("BG32_873"), tag("TURN_TAVERN")));
         pl.tavern_turn_health = tag("TURN_TAVERN");
     }
+    (pl.stats.refresh_atk, pl.stats.refresh_hp) = (tag("REFRESH_ATK"), tag("REFRESH_HP"));
     let mut lasts = |id: &str, stacks: i32| {
         if let Some(card) = db().find(id).filter(|_| stacks > 0) {
             pl.effects.push(PlayerEffect { card, stacks });
         }
     };
     LASTING.iter().for_each(|id| lasts(id, tag(id)));
-    // The log has the sum: as many of the larger as leave a multiple of the smaller.
-    let sum = tag("REFRESH_ATK");
-    let (big, small) = (REFRESH_GAINS[0], REFRESH_GAINS[1]);
-    if let Some(n) = (0..=sum / big.1).rev().find(|n| (sum - n * big.1) % small.1 == 0) {
-        lasts(big.0, n);
-        lasts(small.0, (sum - n * big.1) / small.1);
-    }
+    lasts("BG34_444", i32::from(tag("REFRESH_ATK") > 0)); // Easterly Winds, whose script gives the sum
     for card in NEXT_TURN {
         let due = Scheduled { turns_left: 1, script: db().id(card), target: 0, a: 0, b: 0, if_won: false };
         pl.scheduled.extend((0..tag(card)).map(|_| due.clone()));
@@ -774,13 +773,11 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
             }
         }
     }
-    // Dancin' Deryl's hats: the power keeps one entry per hat, the minion wearing it (the log has one
-    // enchantment with their number).
-    if let Some(h) = db().find(HATS.0).and_then(|c| g.players[p].power_of_mut(c)) {
-        for (m, x) in &built {
-            let hats = m.ench.iter().zip(&m.ench_data).find(|(e, _)| *e == HATS.1).map_or(0, |(_, n)| *n);
-            h.values.extend((0..hats).map(|_| x.eid as i32));
-        }
+    // The hats: one entry each, the minion wearing it (the log has one enchantment with their number, a Golden
+    // minion that of each part).
+    for (m, x) in &built {
+        let hats: i32 = m.ench.iter().zip(&m.ench_data).filter(|(e, _)| *e == HAT).map(|(_, n)| *n).sum();
+        g.players[p].hats.extend((0..hats).map(|_| x.eid));
     }
     for (m, x) in &built {
         for (i, _) in m.ench.iter().enumerate().filter(|(_, e)| *e == BREAD.1) {
@@ -889,7 +886,7 @@ mod tests {
         let pl = &g.players[0];
         let mut e: Vec<_> = pl.effects.iter().map(|e| (db().get(e.card).id.as_str(), e.stacks)).collect();
         e.sort();
-        assert_eq!(e, [("BG34_856", 1), ("BG34_865", 2), ("BG34_Treasure_917", 1)]);
+        assert_eq!(e, [("BG34_444", 1), ("BG34_Treasure_917", 1)]);
         assert_eq!((pl.stats.growing_ooze_bonus, pl.stats.spell_discount_next, pl.next_battlecry_discount, pl.scheduled.len()), (3, 2, 4, 2));
         assert_eq!((pl.stats.tavern_elemental_atk, pl.stats.tavern_elemental_hp, pl.stats.minions_bought_turn), (2, 1, 3));
         assert_eq!((pl.stats.tavern_atk, pl.stats.tavern_hp), (2, 2));
@@ -909,6 +906,31 @@ mod tests {
         let s: SideIn = serde_json::from_value(json!({"tier": 5, "extras": ["BG36_MagicItem_414"], "extra_data": {"BG36_MagicItem_414": [112, 112, 0]}, "minions": []})).unwrap();
         set_side(&mut g, 0, &s, &mut vec![], &mut vec![]);
         assert_eq!(g.with_recruit(0, |c| c.card_data(0, db().id("BG36_MagicItem_414"))), 112);
+    }
+
+    /// Two Lullabots on one minion, the second of 5/5: their enchantment says 7/7, which only the count seen explains.
+    #[test]
+    fn as_many_magnetic_minions_as_were_seen_to_come() {
+        let lone = |n: serde_json::Value| {
+            let mut g = blank_game(&[], 1);
+            let mut m = json!({"card": "BG33_809", "atk": 20, "hp": 20, "ench": ["BG26_146e2"], "ench_data": [7], "ench_data2": [7]});
+            m["ench_n"] = n;
+            let m: MinionIn = serde_json::from_value(m).unwrap();
+            build_minion(&mut g, 0, &m, Place::Board, &mut vec![], &mut vec![]).unwrap().attached.len()
+        };
+        assert_eq!((lone(json!([2])), lone(json!([0]))), (2, 1));
+    }
+
+    /// Two hats of one part and one of the other pass on, with another Hero Power by now.
+    #[test]
+    fn hats_are_read_from_their_wearers() {
+        let mut g = blank_game(&[], 1);
+        let s: SideIn = serde_json::from_value(json!({"tier": 5, "powers": ["BG21_HERO_000p"], "minions": [
+            {"card": "BG37_400_G", "golden": true, "atk": 9, "hp": 9, "ench": ["TB_BaconShop_HP_042e", "TB_BaconShop_HP_042e"], "ench_data": [2, 1], "ench_data2": [2, 1]},
+            {"card": "BGS_004", "atk": 1, "hp": 3}]})).unwrap();
+        set_side(&mut g, 0, &s, &mut vec![], &mut vec![]);
+        g.apply(0, hsbg_engine::actions::Action::Sell(0)).unwrap();
+        assert_eq!((g.players[0].board[0].atk, g.players[0].board[0].hp), (4, 6));
     }
 
     #[test]

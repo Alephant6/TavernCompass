@@ -246,3 +246,115 @@ fn a_tavern_spell_counts_when_its_choice_is_made() {
     g.apply(0, Action::Choose(0)).unwrap();
     assert_eq!(g.players[0].stats.tavern_spells_cast, 1);
 }
+
+#[test]
+fn an_ooze_past_a_card_that_does_nothing_is_one_behind_too() {
+    // Shambling Horror discards the card aimed at, then the one left of it, then the one right of it. (2 of 2 real ones)
+    let mut g = game(514);
+    set_board(&mut g, 0, &["BG37_052"]);
+    for card in ["BG25_011", "BG36_305", "BG36_305"] {
+        give(&mut g, 0, card);
+    }
+    let was = stats(&g, 0)[0];
+    g.apply(0, Action::Activate(0)).unwrap();
+    let Some(Pending::Target { options, .. }) = g.players[0].pending.last() else { panic!("no target asked for") };
+    let ooze = g.players[0].hand[1].hid;
+    let i = options.iter().position(|e| *e == ooze).unwrap();
+    g.apply(0, Action::Choose(i)).unwrap();
+    assert!(g.players[0].hand.is_empty());
+    assert_eq!(stats(&g, 0)[0], (was.0 + 4, was.1 + 2), "+2/+1 each, not +4/+2 from the second");
+}
+
+#[test]
+fn a_lockbox_opens_as_the_turn_ends() {
+    // What comes out is a card added to the hand: Peggy Sturdybone gives her +2/+2 before the fight.
+    let mut g = game(515);
+    set_board(&mut g, 0, &["BG25_032", "BG36_521"]);
+    give(&mut g, 0, "BG36_520t");
+    let Item::Spell { data, .. } = &mut g.players[0].hand[0].item else { panic!() };
+    *data = 1;
+    let was = stats(&g, 0)[1];
+    g.end_turn(0).unwrap();
+    let m = &g.players[0].last_board[1];
+    assert_eq!((m.atk, m.hp), (was.0 + 2, was.1 + 2));
+    assert!(g.players[0].hand[0].item.as_minion().is_some_and(|m| m.golden));
+}
+
+#[test]
+fn a_hero_power_is_a_card_discovered() {
+    // Unmasked Identity with Hooktusk; Power of the Storm's choice is no Discover.
+    let mut g = game(516);
+    set_board(&mut g, 0, &["BG36_344"]);
+    let was = stats(&g, 0)[0];
+    g.with_recruit(0, |c| drop(c.offer_hero_powers(0, 3, 0, &[])));
+    g.apply(0, Action::Choose(0)).unwrap();
+    assert_eq!(stats(&g, 0)[0], (was.0 + 2, was.1 + 2));
+    g.with_recruit(0, |c| {
+        c.storm_offer = true;
+        c.offer_hero_powers(0, 2, 0, &[]);
+        c.storm_offer = false;
+    });
+    g.apply(0, Action::Choose(0)).unwrap();
+    assert_eq!(stats(&g, 0)[0], (was.0 + 2, was.1 + 2));
+}
+
+#[test]
+fn a_smuggler_answers_the_second_roar_of_one_action() {
+    // A Golden Reverb Whelp casts Echoing Roar twice: what the second adds to the first's counts as Attack gained.
+    let mut g = game(517);
+    set_board(&mut g, 0, &["BGS_115", "BG34_Giant_064"]);
+    let was = stats(&g, 0);
+    for _ in 0..2 {
+        give(&mut g, 0, "BG28_814"); // each its own action
+        cast_on(&mut g, 0, 0);
+    }
+    assert_eq!(stats(&g, 0), was);
+    give(&mut g, 0, "BG31_300_G");
+    g.apply(0, Action::Play { hand: 0, pos: 2 }).unwrap();
+    g.apply(0, Action::Choose(0)).unwrap();
+    assert_eq!(stats(&g, 0)[0], (was[0].0, was[0].1 + 3));
+    assert_eq!(stats(&g, 0)[1], was[1]);
+}
+
+#[test]
+fn after_you_sell_waits_for_the_discover() {
+    // Patient Scout beside a Twisted Wrathguard: after you sell a minion, a Fodder to the next Refresh.
+    let mut g = game(518);
+    set_board(&mut g, 0, &["BG35_155", "BG24_715"]);
+    let fodder = |g: &Game| g.players[0].fodder_queue.iter().map(|&n| n as i32).sum::<i32>();
+    g.apply(0, Action::Sell(1)).unwrap();
+    assert_eq!((g.players[0].pending.len(), fodder(&g)), (1, 0));
+    g.apply(0, Action::Choose(0)).unwrap();
+    assert_eq!(fodder(&g), 1);
+}
+
+#[test]
+fn a_tavern_kept_full_waits_for_the_discover() {
+    // Timewarped New Recruit: always 7 cards. The purchase that ends an Obsessive Artisan's Mission: Discover first.
+    let mut g = game(519);
+    set_board(&mut g, 0, &["BG37_001"]);
+    g.with_recruit(0, |c| c.add_player_effect(0, cid("BG34_Treasure_917"), 1));
+    g.players[0].gold = 40;
+    let shop = |g: &Game| g.players[0].shop.len();
+    for n in 1..=5 {
+        assert_eq!(shop(&g), 7);
+        g.apply(0, Action::Buy(0)).unwrap();
+        assert_eq!((g.players[0].pending.len(), shop(&g)), if n < 5 { (0, 7) } else { (1, 6) });
+    }
+    g.apply(0, Action::Choose(0)).unwrap();
+    assert_eq!(shop(&g), 7);
+}
+
+#[test]
+fn the_last_health_is_paid_only_where_the_damage_is_undone() {
+    // Desperate Dig, 3 Health with 3 left: refused, but not beside an Ashen Corruptor.
+    for (board, left) in [("BGS_115", None), ("BG32_873", Some(3))] {
+        let mut g = game(520);
+        set_board(&mut g, 0, &[board]);
+        (g.players[0].health, g.players[0].armor) = (3, 0);
+        let sid = g.alloc_eid();
+        g.players[0].shop = vec![hsbg_engine::state::ShopSlot::new(sid, Item::spell(cid("BG28_571")))];
+        assert_eq!(g.apply(0, Action::Buy(0)).is_ok(), left.is_some());
+        assert_eq!((g.players[0].health, g.players[0].alive), (left.unwrap_or(3), true));
+    }
+}

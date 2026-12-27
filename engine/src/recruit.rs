@@ -43,7 +43,8 @@ impl Ctx<'_> {
 
     /// "The Tavern always has 7 cards" (`always_seven`) and "always offers 1 extra Tavern spell" (Timewarped
     /// Lubber: two spells in every Tavern of a logged game, whichever was bought): what is missing is made up for
-    /// at once, the spells first. Called at the end of every recruit context.
+    /// at once, the spells first, or once the Discover is answered that the purchase opened (a logged Mission's).
+    /// Called at the end of every recruit context.
     pub fn keep_tavern_full(&mut self, side: Side) {
         let Some(p) = self.owner[side] else { return };
         let lubber = crate::cardid!("BG34_Giant_066");
@@ -54,7 +55,8 @@ impl Ctx<'_> {
             .sum();
         let pl = &self.g.players[p];
         let full = always_seven(pl);
-        if !full && more == 0 || self.g.phase != crate::engine::Phase::Recruit || !pl.alive || self.g.ending_turn || pl.turn_due {
+        let busy = self.g.phase != crate::engine::Phase::Recruit || self.g.ending_turn || pl.turn_due || !pl.pending.is_empty();
+        if !full && more == 0 || !pl.alive || busy {
             return;
         }
         let (tier, cap) = (pl.tier, self.g.cfg.shop_max_cards);
@@ -666,6 +668,7 @@ impl Ctx<'_> {
         }
         let value = self.g.cfg.sell_value;
         let who = self.who(side);
+        let open = self.choices_open(side);
         // Snapshot before removal: `on_sell` scripts have no Me.stats/keywords (Recyclebot).
         self.last_sold = self.boards[side].get(idx).cloned();
         let m = self.boards[side].remove(idx);
@@ -701,17 +704,13 @@ impl Ctx<'_> {
         let drake = crate::cardid!("BG34_Giant_675");
         self.add_turn_data(side, drake, m.atk.max(0));
         self.add_turn_data(side, db().golden_of(drake), m.max_hp.max(0));
-        self.emit(Event::Sold {
-            side,
-            card: m.card,
-            eid: m.eid,
-            atk: m.atk,
-            hp: m.max_hp,
-            kw: m.kw,
-        });
+        let then = Rest::AfterSale { card: m.card, eid: m.eid, atk: m.atk, hp: m.max_hp, kw: m.kw };
+        if !self.wait(side, open, then.clone()) {
+            self.go_on(side, then);
+        }
     }
 
-    /// Asher the Haberdasher's hats: each +1/+1 hat the sold minion `from` wore passes to a
+    /// Dancin' Deryl's and Asher the Haberdasher's hats: each +1/+1 hat the sold minion `from` wore passes to a
     /// random friendly minion, which wears it from then on.
     fn pass_hats(&mut self, side: Side, from: EntityId) {
         let Some(pl) = self.player(side) else { return };
@@ -1502,7 +1501,6 @@ impl Ctx<'_> {
             h.combined = true;
         }
         self.no_triples = prev_no_triples;
-        // No-op while another Discover is still open.
         self.check_triples(side);
         self.resolve_deaths();
     }
@@ -1613,10 +1611,16 @@ impl Game {
     }
 
     /// Whether the player can pay it, in Gold or in Health: never the last of that (at 3 left the client
-    /// refused Desperate Dig, at 4 it did not).
+    /// refused Desperate Dig, at 4 it did not), but with an Ashen Corruptor on the board, which undoes the damage
+    /// (bought at 3 left, 3 left after it).
     pub fn can_pay(&self, p: PlayerId, price: i32, health: bool) -> bool {
         let pl = &self.players[p];
-        if health { price == 0 || pl.health + pl.armor > price } else { pl.gold >= price }
+        if !health {
+            return pl.gold >= price;
+        }
+        let corruptor = crate::cardid!("BG32_873");
+        let undone = pl.board.iter().any(|m| db().normal_of(m.card) == corruptor);
+        price == 0 || pl.health + pl.armor + i32::from(undone) > price
     }
 
     pub fn minion_price(&self, p: PlayerId) -> i32 {
@@ -2548,8 +2552,12 @@ impl Game {
             Pending::HeroSelect { options } => {
                 self.select_hero(p, options[i]);
             }
-            Pending::HeroPowerChoice { options, slot } => {
+            Pending::HeroPowerChoice { options, slot, discover } => {
                 let card = options[i];
+                // A Hero Power is a card Discovered too: a Hooktusk gave its stats before Double Time made pairs Golden.
+                if discover {
+                    self.with_recruit(p, |ctx| ctx.emit(Event::Discovered { side: 0, card, hid: 0 }));
+                }
                 self.set_hero_power(p, slot as usize, card);
                 // King of Duality: a power picked from Genn's Turn 4 offer acts at once if it would
                 // have acted at this turn's start (Xavius / Tickatus fire on Turn 4). A power a
@@ -2885,7 +2893,8 @@ pub fn discard_card(ctx: &mut Ctx, side: Side, hid: EntityId) -> Option<CardId> 
 
 /// Discard several hand cards at once: all leave the hand, then their effects follow. How many were.
 /// A Growing Ooze says what the Oozes before it made of it only once something has acted on the last
-/// discard; else it is one behind (4, 4, 5 and not 4, 5, 6): so in all 38 real discards of several.
+/// discard; else it is one behind (4, 4, 5 and not 4, 5, 6), also past a card that does nothing when discarded:
+/// so in all 51 real discards of several.
 pub fn discard_together(ctx: &mut Ctx, side: Side, hids: &[EntityId]) -> i32 {
     let Some(p) = ctx.owner[side] else { return 0 };
     let mut gone = vec![];
@@ -2901,9 +2910,14 @@ pub fn discard_together(ctx: &mut Ctx, side: Side, hids: &[EntityId]) -> i32 {
     for h in gone {
         let now = oozes(ctx);
         let heard = ctx.discard_is_heard(side);
+        let acts = crate::content::acts_on_discard(h.item.card());
         ctx.ooze_shown = Some(shown);
         discard_effects(ctx, side, h);
-        shown = if heard { oozes(ctx) } else { now };
+        if heard {
+            shown = oozes(ctx);
+        } else if acts {
+            shown = now;
+        }
     }
     ctx.ooze_shown = None;
     n

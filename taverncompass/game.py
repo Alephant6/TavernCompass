@@ -45,11 +45,13 @@ SPELL_TYPES = ("BATTLEGROUND_SPELL", "SPELL")
 FREE_REFRESH = "Bacon_Free_Refresh_Player_Ench"  # holds the free refreshes left, also between turns
 TECH_UP = "TB_BaconShopTechUp0"  # the upgrade button, N the tier it goes to; its COST is the price now
 DRAG_SELL = "TB_BaconShop_DragSell"
+HUM = "BG26_805e"  # Humming Bird's "for the rest of this combat": still on during a visit to the Timewarp, gone after it
+RAISED = "3676"  # on an enchantment: how often what is under way raised its numbers (a Magnetic minion's: once for each magnetized, the first too)
 DRAG_BUY = "TB_BaconShop_DragBuy"  # one per Tavern card (_Spell for spells): tag 2442 is the card, COST its price
 
 
 def _play_minions(game: Game) -> list:
-    return sorted((e for e in game.in_play.values() if e.tag("CARDTYPE") == "MINION"),
+    return sorted((e for e in game.in_play.values() if e.tag("CARDTYPE") == "MINION" and e.id != game.sold),
                   key=lambda e: int(e.tag("ZONE_POSITION", "0") or 0))
 
 
@@ -135,8 +137,9 @@ def _own_effect(e) -> bool:
 
 def _minion_input(e, ench=()) -> dict:
     """A minion as the simulator takes it; `ench`: its enchantment entities."""
-    ench = [x for x in ench if not _own_effect(x)]
-    m = {"card": e.card_id, "atk": _num(e, "ATK"), "hp": _num(e, "HEALTH") - _num(e, "DAMAGE"),
+    hum = sum(_num(x, "TAG_SCRIPT_DATA_NUM_1") for x in ench if x.card_id == HUM)
+    ench = [x for x in ench if x.card_id != HUM and not _own_effect(x)]
+    m = {"card": e.card_id, "atk": _num(e, "ATK") - hum, "hp": _num(e, "HEALTH") - _num(e, "DAMAGE"),
          "max_hp": _num(e, "HEALTH"), "golden": _golden(e), "tier": _num(e, "TECH_LEVEL"),
          "kw": {k: int(v) for k in COMBAT_KEYWORDS if (v := e.tag(k, "0")).isdigit() and v != "0"}}
     data = [_num(e, f"TAG_SCRIPT_DATA_NUM_{i}") for i in (1, 2, 3, 4)]
@@ -155,6 +158,8 @@ def _minion_input(e, ench=()) -> dict:
         nums2 = [_num(x, "TAG_SCRIPT_DATA_NUM_2") for x in ench]
         if any(nums2):  # with the first: the stats of a Magnetic minion, of all its copies merged
             m["ench_data2"] = nums2
+        if any(x.merged for x in ench):  # how many Magnetic minions each stands for, 0: none, or not seen to come
+            m["ench_n"] = [x.merged for x in ench]
     return m
 
 
@@ -417,6 +422,8 @@ class Tracker:
                 "buy" if e.card_id.startswith(DRAG_BUY) else "sell" if e.card_id == DRAG_SELL else \
                 "refresh" if e.card_id.startswith(REROLL) else "upgrade" if e.card_id.startswith(TECH_UP) else "activate"
             self._used, self._used_offers = (bg.turn, kind, e.id, e.card_id, target or 0), len(bg.offers)
+            if kind == "sell":
+                game.sold = target or 0
             if kind == "power":
                 self._power_uses[e.id] += 1
             elif kind == "refresh":
@@ -575,8 +582,14 @@ class Tracker:
         bg = self.game
         if bg is None or bg.finished:  # a new game's header arrives before its GameType line
             return
-        if tag == "COPIED_FROM_ENTITY_ID" and new != "0" and self._load_into:  # 0: the copies are cleared after combat
-            self._fired_load(game, e)
+        if tag == "COPIED_FROM_ENTITY_ID" and new != "0":  # 0: the copies are cleared after combat
+            if self._load_into:
+                self._fired_load(game, e)
+            if (was := game.entities.get(int(new))) is not None and was.merged:  # last turn's, or a part's of a triple
+                e.merged = was.merged
+        elif tag == RAISED and new != "0" and e.tag("MAGNETIC") == "1" and e.tag("CARDTYPE") == "ENCHANTMENT" \
+                and e.tag("CONTROLLER") == str(game.local_player_id):
+            e.merged += 1
         if e.id == game.game_entity_id:
             # They come back next turn as new cards. Some effects freeze when the turn ends.
             if tag == "STEP" and new == "MAIN_CLEANUP" and self._shop_phase(game):

@@ -293,7 +293,8 @@ pub fn gain_data(a: i32, h: i32) -> i32 {
 /// Give a minion "At the end of your turn, gain +a/+h" by casting `me.card` on it (Dragonstorm,
 /// Echoing Roar). The spell's extra stats are part of the gain, and a later cast adds to the one
 /// the minion has: the game keeps one enchantment with the sum (cast at +1/+1 extra, Dragonstorm
-/// reads 3/3, 6/6, 9/9...).
+/// reads 3/3, 6/6, 9/9...). A Timewarped Whelp Smuggler takes the second raise of one action (a Golden Reverb
+/// Whelp's second Roar) for Attack gained, not the first: so in the one logged, and in none of 7 single casts.
 pub fn give_gain(c: &mut Ctx, me: Me, t: EntityId, a: i32, h: i32) {
     let (ea, eh) = c.spell_stats_extra(me);
     let (a, h) = (a.saturating_add(ea), h.saturating_add(eh));
@@ -302,6 +303,10 @@ pub fn give_gain(c: &mut Ctx, me: Me, t: EntityId, a: i32, h: i32) {
         Some(i) if m.attachment_data_at(i) != 0 && i < m.attachment_data.len() => {
             let d = m.attachment_data[i];
             m.attachment_data[i] = gain_data((d >> 16).saturating_add(a), (d & 0xFFFF).saturating_add(h));
+            if c.raised.contains(&t) {
+                c.smuggle(t);
+            }
+            c.raised.push(t);
         }
         _ => m.attach(me.card, gain_data(a, h)),
     }
@@ -382,6 +387,11 @@ pub fn take_transform_target(c: &mut Ctx, side: Side, source: CardId) -> Option<
     None
 }
 
+/// Whether `on_discard` does anything for `card`.
+pub fn acts_on_discard(card: CardId) -> bool {
+    ["BG36_301t", "BG36_371", "BG36_303", "BG36_305"].contains(&db().get(card).id.as_str())
+}
+
 /// Discard-specific effects ("if you discard this...").
 pub fn on_discard(c: &mut Ctx, side: Side, card: CardId) {
     let id = db().get(card).id.as_str();
@@ -442,12 +452,11 @@ pub fn schedule(c: &mut Ctx, side: Side, s: Scheduled) {
     }
 }
 
-/// Start-of-turn processing for cards in hand: Lockbox countdowns and minions whose
-/// `start_of_turn` also runs in hand (flag TURN_IN_HAND).
-pub fn hand_start_of_turn(c: &mut Ctx, side: Side) {
+/// Lockboxes count down as the turn ends, after the minions' end of turn effects, and open at 0: what comes out
+/// is a card added to the hand before the fight (18 of 18 logged counts; Peggy Sturdybone gave her stats for it).
+pub fn lockboxes(c: &mut Ctx, side: Side) {
     let Some(p) = c.owner[side] else { return };
     let lb = cid(LOCKBOX);
-    // Lockboxes: count down, open at 0.
     let mut opened = 0;
     let hand = &mut c.g.players[p].hand;
     let mut i = 0;
@@ -469,6 +478,12 @@ pub fn hand_start_of_turn(c: &mut Ctx, side: Side) {
     for _ in 0..opened {
         open_lockbox(c, side);
     }
+}
+
+/// Start-of-turn processing for cards in hand: minions whose `start_of_turn` also runs in hand
+/// (flag TURN_IN_HAND).
+pub fn hand_start_of_turn(c: &mut Ctx, side: Side) {
+    let Some(p) = c.owner[side] else { return };
     upg372_tw4::scrolls(c, side);
     // In-hand turn hooks.
     let cards: Vec<(EntityId, CardId, bool)> = c.g.players[p]
@@ -517,15 +532,16 @@ pub fn shown_spell_extra(c: &Ctx, sh: &crate::script::Shown) -> (i32, i32) {
 /// spell's effect / the Battlecry; false for "After you..." and all other listeners, which act
 /// after it. Read from the card's English text (Vicious Mindslasher and Hooktail act before the
 /// spell, Corrupted Baton after it; Dragonwing Glider and Dancin' Deryl's hat before the played minion's
-/// Battlecry).
+/// Battlecry; the Blood Gem that completes a Tenacious Thorn-witch's Mission has its extra, 2 of 2).
 pub fn acts_whenever(bit: u32, card: CardId) -> bool {
     static T: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     let t = T.get_or_init(|| {
         db().iter()
             .map(|c| {
                 let text = &db().get(db().normal_of(c.cid)).text;
-                let cast =
-                    text.contains("Whenever you cast") || text.contains("Whenever a spell is cast");
+                let cast = ["Whenever you cast", "Whenever a spell is cast", "spells are cast on this"]
+                    .iter()
+                    .any(|x| text.contains(x));
                 let play = ["Whenever you play", "Whenever you use", "When you play a"].iter().any(|x| text.contains(x));
                 u8::from(cast) | (u8::from(play) << 1)
             })
@@ -1337,33 +1353,27 @@ pub fn named_power(card: CardId) -> Option<CardId> {
 
 // ---------------------------------------------------------------------------- persistent
 
-/// "After the Tavern is Refreshed this game, give a random minion in it +X/+X" (per stack). One
-/// minion per Refresh takes all of it: every stack of the effect and every effect of this kind -
-/// Easterly Winds, Waveling, En-Djinn Blazer - add up on the same random minion.
-pub fn refresh_random_tavern_minion(c: &mut Ctx, me: Me, e: &Event, a: i32, h: i32) {
+/// "After the Tavern is Refreshed this game, give a random minion in it +a/+h": what Easterly Winds, Waveling and
+/// En-Djinn Blazer add is one sum, which one minion of each Refresh gets (417 logged ones). The Tavern spell has
+/// its extra as it is cast (logged: +1/+3 and later +3/+5 make 24/28, whatever the extra was by then).
+pub fn on_each_refresh(c: &mut Ctx, side: Side, atk: i32, hp: i32) {
+    let winds = crate::cardid!("BG34_444"); // whose script gives the sum
+    let Some(p) = c.player(side) else { return };
+    p.stats.refresh_atk = p.stats.refresh_atk.saturating_add(atk);
+    p.stats.refresh_hp = p.stats.refresh_hp.saturating_add(hp);
+    if !p.effects.iter().any(|x| x.card == winds) {
+        c.add_player_effect(side, winds, 1);
+    }
+}
+
+fn refresh_random_tavern_minion(c: &mut Ctx, me: Me, e: &Event) {
     if !matches!(e, Event::Refreshed { side, .. } if *side == me.side) {
         return;
     }
-    let seq = c.emit_seq;
-    c.event_picks.retain(|x| x.0 == seq);
-    let t = match c.event_picks.first() {
-        Some(x) => x.2,
-        None => {
-            let cands = c.tavern_minions(me.side);
-            let Some(&t) = c.g.rng.pick(&cands) else {
-                return;
-            };
-            c.event_picks.push((seq, me.card, t));
-            t
-        }
-    };
-    // A Tavern spell's effect (Easterly Winds) gets the Tavern-spell extra.
-    let (ea, eh) = if is_tavern_spell(me.card) {
-        c.spell_extra(me.side)
-    } else {
-        (0, 0)
-    };
-    c.buff(t, a.saturating_add(ea), h.saturating_add(eh));
+    let cands = c.tavern_minions(me.side);
+    let Some(&t) = c.g.rng.pick(&cands) else { return };
+    let Some((atk, hp)) = c.player_ref(me.side).map(|p| (p.stats.refresh_atk, p.stats.refresh_hp)) else { return };
+    c.buff(t, atk, hp);
 }
 
 /// Persistent refresh effect script: fires `f` per stack after each refresh.

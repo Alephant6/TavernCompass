@@ -21,6 +21,7 @@ from typing import NamedTuple
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from taverncompass import trace  # noqa: E402
+from taverncompass.game import HUM  # noqa: E402
 from taverncompass.rules import current, rules_of  # noqa: E402
 
 DATA = Path.home() / ".local/share/taverncompass"
@@ -36,9 +37,10 @@ class Game(NamedTuple):
 
     @property
     def today(self) -> bool:
-        """Its states hold all that is read now. Only these check the rules: what others' older traces
-        differ in and was looked at came from what their format did not hold yet (2026-12-25)."""
-        return self.rules is not None and self.trace["v"] == trace.VERSION
+        """Its states hold all that is read now (19: all but how many Magnetic minions, buffed before, one enchantment
+        stands for). Only these check the rules: what others' older traces differ in and was looked at came from what
+        their format did not hold yet (2026-12-25)."""
+        return self.rules is not None and self.trace["v"] >= 19
 
 
 def human() -> Path:
@@ -56,20 +58,41 @@ def read(path: Path) -> list[tuple[str, dict]]:
 
 def restated(t: dict) -> dict:
     """A trace as today's format writes it. What the nodes keep stays as it was sent:
-    before 18, `power_games` was the first power's number alone and the Fodders to come had a place of their own."""
-    if t["v"] >= 18:
+    before 18, `power_games` was the first power's number alone and the Fodders to come had a place of their own;
+    before 20, a minion that was sold stood on the board while the Discover of its sale was open, and a Humming
+    Bird's Attack was still on during a visit to the Timewarp."""
+    if t["v"] >= 20:
         return t
-    was, now, out = {}, {}, []
+    was, now, out, last = {}, {}, [], None
     for d in t["decisions"]:
         was = trace.patch(was, d["s"])
         new = {k: v for k, v in was.items() if k != "fodder"}
-        if "power_games" in was:
+        if "power_games" in was and t["v"] < 18:
             new["power_games"] = [was["power_games"]]
         if was.get("fodder"):
             new["me"] = {**was["me"], "player": {**was["me"].get("player", {}), "FODDER": was["fodder"]}}
+        board = was.get("me", {}).get("minions", [])
+        sale = (was.get("choice") or {}).get("by", {}).get("k") == "sell" and last is not None and last[0]["k"] == "sell"
+        if sale and last[1] == len(board):
+            new["me"] = {**new["me"], "minions": [m for i, m in enumerate(board) if i != last[0]["i"]]}
+        if any(HUM in m.get("ench", ()) for m in board):
+            new["me"] = {**new["me"], "minions": [_after_combat(m) for m in new["me"]["minions"]]}
         out.append({**d, "s": trace.delta(now, new)})
-        now = new
+        now, last = new, (d["a"], len(board))
     return {**t, "decisions": out}
+
+
+def _after_combat(m: dict) -> dict:
+    """`m` without what the last combat gave it for its own time."""
+    ench = m.get("ench", [])
+    hum = sum(n for e, n in zip(ench, m.get("ench_data", [])) if e == HUM)
+    m = {**m, "atk": m["atk"] - hum}
+    for k in ("ench_data2", "ench_data", "ench"):
+        if k in m:
+            m[k] = [x for e, x in zip(ench, m[k]) if e != HUM]
+            if not any(m[k]):
+                del m[k]
+    return m
 
 
 def logs(folder: Path = DATA / "games") -> list[Path]:

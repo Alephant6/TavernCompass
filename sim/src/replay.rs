@@ -238,8 +238,8 @@ fn show(v: &View) -> Value {
 
 /// {"was": total stats on the board before the action, "got": [[after it, the hero's Health and Armor then], ...]}:
 /// one outcome for each seed, a single one when chance has no part in it, so that the log's can be looked for among
-/// what the engine can give; empty when the engine cannot take the action. What tools/enginecheck.py compares with
-/// the log. Of two readings of the action the one that leaves as many minions as the log (`size`), else the first.
+/// what the engine can give (`real`, the total the log has then: more are tried until one gives it); empty when the
+/// engine cannot take the action. What tools/enginecheck.py compares with the log. Of two readings of the action the one that leaves as many minions as the log (`size`), else the first.
 fn audit(item: &Value, seed: u64) -> Value {
     let stats = |g: &Game| g.players[0].board.iter().map(|m| i64::from(m.atk) + i64::from(m.hp)).sum::<i64>();
     let Some(b) = serde_json::from_value::<Snapshot>(item["state"].clone()).ok().and_then(|s| build(&s, seed).ok()) else {
@@ -263,12 +263,17 @@ fn audit(item: &Value, seed: u64) -> Value {
     // did not tell).
     let first = end(x, 0);
     let chance = first.as_ref().is_some_and(|g| g.rng != Rng::new(nth(0)));
-    let got: Vec<_> = first.into_iter().chain((1..if chance { MANY } else { 1 }).filter_map(|k| end(x, k))).map(|g| of(&g)).collect();
+    let mut got: Vec<_> = first.into_iter().chain((1..if chance { MANY } else { 1 }).filter_map(|k| end(x, k))).map(|g| of(&g)).collect();
+    if let Some(real) = item["real"].as_i64().filter(|r| chance && got.iter().all(|x| x.0 != *r)) {
+        got.extend((MANY..MOST).filter_map(|k| end(x, k)).map(|g| of(&g)).find(|x| x.0 == real));
+    }
     json!({"was": stats(&b.game), "got": got})
 }
 /// Seeds that find the legal action the game had, and those that show what chance can do.
 const FEW: u64 = 4;
 const MANY: u64 = 256;
+/// So many are tried for an outcome the game had: of two random spells cast by a random card, one in 100000.
+const MOST: u64 = 1 << 18;
 
 /// What the engine lets the player do now, for tools/optioncheck.py to compare with what the game lists: the
 /// buttons, the snapshot's cards that can be bought, and per card in hand, Hero Power and minion on board, null (it

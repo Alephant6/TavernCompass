@@ -28,10 +28,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_444",
             Script {
-                spell: Some(|c, me, _| c.add_player_effect(me.side, me.card, 1)),
+                spell: Some(|c, me, _| {
+                    let (ea, eh) = c.spell_stats_extra(me);
+                    on_each_refresh(c, me.side, me.num(0).saturating_add(ea), me.num(1).saturating_add(eh));
+                }),
                 // "After the Tavern is Refreshed this game, give a random minion in it +10/+10."
                 shown: Some(|c, sh| shown_spell_stats(c, sh, sh.num(0), sh.num(1))),
-                ..refresh_effect(|c, me, e| refresh_random_tavern_minion(c, me, e, me.num(0), me.num(1)))
+                ..refresh_effect(refresh_random_tavern_minion)
             },
         ),
         // Blood Gem Barrage: after the Tavern is Refreshed this game, give its minions +2/+2 worth

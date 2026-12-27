@@ -986,8 +986,7 @@ fn this_game_refresh_effects_stack_and_fire_on_refresh() {
         c.destroy(e);
         c.resolve_deaths();
     });
-    assert_eq!(g.players[0].effects.len(), 1);
-    assert_eq!(g.players[0].effects[0].stacks, 2);
+    assert_eq!((g.players[0].stats.refresh_atk, g.players[0].stats.refresh_hp), (12, 12));
     g.players[0].gold = 10;
     g.players[0].free_refreshes = 0;
     let before_draw = g.players[0].shop.len();
@@ -1659,7 +1658,7 @@ fn power_ids(g: &Game, p: PlayerId) -> Vec<String> {
 fn finley_discovers_a_replacement_hero_power() {
     let mut g = game(100);
     g.set_hero_power(0, 0, cid("TB_BaconShop_HP_057"));
-    let Some(Pending::HeroPowerChoice { options, slot }) = g.players[0].pending.last().cloned()
+    let Some(Pending::HeroPowerChoice { options, slot, .. }) = g.players[0].pending.last().cloned()
     else {
         panic!("expected a Hero Power choice")
     };
@@ -4430,7 +4429,7 @@ fn m3_ties_are_random_and_m4_most_common_type() {
 #[test]
 fn m7_stacked_refresh_buffs_hit_one_minion() {
     let mut g = game(651);
-    g.with_recruit(0, |c| c.add_player_effect(0, cid("BG34_444"), 2));
+    g.with_recruit(0, |c| (0..2).for_each(|_| hsbg_engine::content::on_each_refresh(c, 0, 10, 10)));
     g.players[0].gold = 5;
     g.apply(0, Action::Refresh).unwrap();
     let gains: Vec<i32> = g.players[0]
@@ -8473,10 +8472,10 @@ fn spells_and_tavern_spells_are_told_apart() {
 }
 
 #[test]
-fn triples_wait_for_the_discovers_to_finish() {
+fn a_triple_does_not_wait_for_the_next_discover() {
     // Brann + Imposing Percussionist: two Discovers in a row. The first pick is the third Ashen
-    // Corruptor, but the triple (which takes the two rewinders off the board) only happens after
-    // both Discovers and their damage.
+    // Corruptor: once its damage is done the triple takes the two rewinders off the board, before the
+    // second pick (as a Golden Timewarped Amalgam's first pick did in a real game).
     let mut g = game(8501);
     g.players[0].tier = 5;
     g.players[0].health = 10;
@@ -8499,13 +8498,10 @@ fn triples_wait_for_the_discovers_to_finish() {
         g.players[0].health, 10,
         "the first pick's damage is rewound"
     );
-    assert_eq!(hand_ids(&g, 0), vec!["BG32_873"], "no triple yet");
-    assert_eq!(g.players[0].board.len(), 4);
+    assert_eq!(hand_ids(&g, 0), vec!["BG32_873_G"]);
+    assert_eq!((g.players[0].board.len(), discovers(&g)), (2, 1));
     g.apply(0, Action::Choose(0)).unwrap();
-    assert_eq!(g.players[0].health, 10, "and so is the second pick's");
-    assert!(g.players[0].alive);
-    // Now the triple.
-    assert!(hand_ids(&g, 0).contains(&"BG32_873_G".to_string()));
+    assert!(g.players[0].health < 10, "nothing rewinds the second pick's");
 }
 
 #[test]
@@ -10073,7 +10069,7 @@ fn power_of_the_storm_belongs_to_whoever_holds_it() {
     // offers two Hero Powers at the start of every turn; it only did so for Master Nguyen himself.
     let storm = cid("BG20_HERO_202p");
     let offer = |g: &Game| match g.players[0].pending.last() {
-        Some(Pending::HeroPowerChoice { options, slot }) => Some((options.len(), *slot)),
+        Some(Pending::HeroPowerChoice { options, slot, .. }) => Some((options.len(), *slot)),
         _ => None,
     };
     // As a second Hero Power (Reinvigorating Light), got on Turn 3: nothing this turn, then
@@ -10129,18 +10125,24 @@ fn lockbox_never_gives_aureate_laureate() {
 
 #[test]
 fn refresh_buffs_of_every_kind_land_on_one_minion() {
-    // "after the Tavern is Refreshed, give a random minion in it +X/+X" - Easterly Winds (+9/+9),
-    // Waveling (+4/+4) and En-Djinn Blazer (+10/+10) put their buffs on the same minion of a
-    // Refresh.
+    // "after the Tavern is Refreshed, give a random minion in it +X/+X" - Easterly Winds, two Wavelings and an
+    // En-Djinn Blazer give one minion of a Refresh the sum. The spell's extra is that of its cast.
     for seed in 9604..9610 {
         let mut g = game(seed);
         g.players[0].tier = 4;
+        set_board(&mut g, 0, &["BG34_856", "BG34_856", "BG34_865"]);
+        let blazer = g.players[0].board[2].eid;
+        (g.players[0].stats.spell_atk, g.players[0].stats.spell_hp) = (1, 3);
         g.with_recruit(0, |c| {
-            for id in ["BG34_444", "BG34_856", "BG34_865"] {
-                c.add_player_effect(0, cid(id), 1);
+            c.cast_spell(0, cid("BG34_444"), 0, 0, 0);
+            c.trigger_battlecry(0, blazer, 0, 0);
+            for i in 0..2 {
+                let e = c.boards[0][i].eid;
+                c.destroy(e);
             }
-            c.add_player_effect(0, cid("BG34_856"), 1); // a second Waveling
+            c.resolve_deaths();
         });
+        (g.players[0].stats.spell_atk, g.players[0].stats.spell_hp) = (5, 5);
         for _ in 0..3 {
             g.players[0].gold = 1;
             g.apply(0, Action::Refresh).unwrap();
@@ -10155,7 +10157,7 @@ fn refresh_buffs_of_every_kind_land_on_one_minion() {
                 .filter(|x| *x != (0, 0))
                 .collect();
             gains.sort();
-            assert_eq!(gains, vec![(10 + 6 + 6 + 10, 10 + 6 + 6 + 10)], "seed {seed}");
+            assert_eq!(gains, vec![(11 + 6 + 6 + 10, 13 + 6 + 6 + 10)], "seed {seed}");
         }
     }
 }

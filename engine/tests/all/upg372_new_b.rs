@@ -708,6 +708,14 @@ fn tenacious_thorn_witch_mission_improves_blood_gems() {
         (g.players[0].stats.gem_atk, g.players[0].stats.gem_hp),
         (2, 2)
     );
+    // The Blood Gem that completes it has the extra.
+    let mut g = game(4601);
+    set_board(&mut g, 0, &["BG37_037"]);
+    g.players[0].board[0].mission_progress = 7;
+    let before = stats(&g, 0)[0];
+    give(&mut g, 0, "BG20_GEM");
+    cast_on(&mut g, 0, 0);
+    assert_eq!(stats(&g, 0)[0], (before.0 + 3, before.1 + 3));
 
     let mut g = game(4602);
     g.players[0].gold = 40;

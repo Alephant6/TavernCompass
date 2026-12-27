@@ -133,7 +133,7 @@ fn mantid_queen_scales_with_minion_types() {
 #[test]
 fn reef_explorer_discovers_a_type_you_dont_control() {
     let mut g = game(110);
-    set_board(&mut g, 0, &["BG26_800"]); // only Beasts are controlled
+    set_board(&mut g, 0, &["BG26_800", "BG36_640"]); // only Beasts are controlled: an Amalgam counts for none
     let e = g.with_recruit(0, |c| {
         let m = c.new_minion(0, cid("BG23_016"));
         let e = m.eid;

@@ -117,7 +117,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // Lockbox: unplayable; counts down in hand (content::hand_start_of_turn).
+        // Lockbox: unplayable; counts down in hand (content::lockboxes).
         (
             LOCKBOX,
             Script {

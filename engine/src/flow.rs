@@ -701,6 +701,7 @@ impl Game {
             ctx.run_board_hook(0, |s| s.end_of_turn, mult, "end of turn");
             ctx.answer(outer);
             crate::content::upg372_tw4::hand_end_of_turn(ctx, 0);
+            crate::content::lockboxes(ctx, 0);
             ctx.resolve_deaths();
             if sindragosa {
                 ctx.player(0).unwrap().set_frozen(true);
