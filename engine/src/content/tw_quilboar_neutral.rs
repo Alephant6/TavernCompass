@@ -9,7 +9,7 @@ use crate::cards::CardDef;
 use crate::state::PlayerEffect;
 
 /// Minion counter value while a "choose a minion to transform into" choice is open.
-const WAIT: i32 = 100;
+pub const WAIT: i32 = 100;
 /// Data of a Blood Gem that "also counts as a Tavern spell" (Timewarped Bloodbinder). Values
 /// 1..3 are the Jewelry Box keyword gems.
 pub const TAVERN_GEM: i32 = 4;
@@ -70,12 +70,21 @@ fn offer_forms(c: &mut Ctx, me: Me, cards: Vec<CardId>) -> bool {
     true
 }
 
-/// The pick of `offer_forms`: the left-most waiting minion of the source card becomes it
+fn zerus_choice(c: &mut Ctx, me: Me) {
+    let own = db().normal_of(me.card);
+    let cands = minor_timewarp(c, |d| d.kind == crate::cards::CardKind::Minion && d.cid != own);
+    let picks = c.g.rng.sample_indices(cands.len(), me.num(0) as usize);
+    let form = |i: usize| if me.golden { db().golden_of(cands[i]) } else { cands[i] };
+    offer_forms(c, me, picks.into_iter().map(form).collect());
+}
+
+/// The pick of `offer_forms`: the left-most waiting minion with the source card's effect becomes it
 /// (the pick takes a pool copy when one is left).
 fn form_pick(c: &mut Ctx, side: Side, source: CardId, item: Item, keep: bool) -> Option<Item> {
     let mine = db().normal_of(source);
     let waiting = c.friendly_where(side, |m| {
-        m.counter == WAIT && db().normal_of(m.card) == mine
+        m.counter == WAIT
+            && std::iter::once(&m.card).chain(&m.attached).any(|x| db().normal_of(*x) == mine)
     });
     let (Some(&eid), Item::Minion(mut m)) = (waiting.first(), item) else {
         return None;
@@ -440,42 +449,24 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // Timewarped Zerus: once per turn, choose from 2 (Golden) Minor Timewarped minions to
-        // transform into; keep this minion's stats. Modelled as a free Activate (the client has a
-        // hidden "Timewarped Zerus Activation" spell). The options are any two other Minor Timewarp
-        // minions, uniform.
+        // Timewarped Zerus: when it is played and at the start of each of your turns, choose from 2 (Golden)
+        // Minor Timewarped minions to transform into; the stats stay, and so does this effect, on whatever
+        // it became (8 of 8 logged choices). The options are any two other ones, uniform.
         (
             "BG34_Giant_671",
             Script {
-                activate: Some((TargetSpec::None, |c, me, _| {
-                    // A choice already open (Efficiency's second run): nothing more.
-                    if c.minion(me.eid).is_none_or(|m| m.counter == WAIT) {
-                        return;
+                on_event: Some(|c, me, e| {
+                    if matches!(e, Event::Played { eid, .. } if *eid == me.eid) {
+                        zerus_choice(c, me);
                     }
-                    let own = db().normal_of(me.card);
-                    let cands = minor_timewarp(c, |d| {
-                        d.kind == crate::cards::CardKind::Minion && d.cid != own
-                    });
-                    let cards =
-                        c.g.rng
-                            .sample_indices(cands.len(), me.num(0) as usize)
-                            .into_iter()
-                            .map(|i| {
-                                if me.golden {
-                                    db().golden_of(cands[i])
-                                } else {
-                                    cands[i]
-                                }
-                            })
-                            .collect();
-                    offer_forms(c, me, cards);
-                })),
-                discover_pick: Some(|c, side, source, item| form_pick(c, side, source, item, true)),
-                // A choice that never resolved (its pick was merged into a triple).
-                start_of_turn: Some(|c, me| {
-                    if let Some(m) = c.minion_mut(me.eid) {
-                        m.counter = 0;
+                }),
+                listens: ev::PLAYED,
+                start_of_turn: Some(zerus_choice),
+                discover_pick: Some(|c, side, source, mut item| {
+                    if let Item::Minion(m) = &mut item {
+                        m.attach(source, 0);
                     }
+                    form_pick(c, side, source, item, true)
                 }),
                 ..E
             },

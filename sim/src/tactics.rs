@@ -7,7 +7,7 @@
 
 use hsbg_engine::Game;
 use hsbg_engine::cards::db;
-use hsbg_engine::actions::{A_BUY, A_CHOOSE, A_MOVE, A_PLAY, A_REFRESH, A_SELL, Action, N_BOARD, N_POS};
+use hsbg_engine::actions::{A_BUY, A_CHOOSE, A_MOVE, A_PLAY, A_REFRESH, Action, N_BOARD, N_POS};
 use hsbg_engine::rng::Rng;
 use hsbg_engine::state::{Item, Minion, Pending, Player};
 
@@ -32,22 +32,19 @@ pub struct Tactics {
     pub again: u32,
     /// `target`: the share of the board's stats a smaller buff is raised to (`grown`).
     pub raise: f32,
-    /// Against selling a minion the fights hang on, per unit of strength it costs more than the one the board
-    /// misses least (`hold`).
-    pub hold: f32,
 }
 
 #[allow(dead_code)] // the overlay's; the arena sets its own
 impl Tactics {
     /// What the overlay plays with.
-    pub const LIVE: Tactics = Tactics { gold: 8.0, hand: 2.0, target: 1000.0, save: 3.0, guess: 30.0, again: 11, raise: 0.12, hold: 0.0 };
+    pub const LIVE: Tactics = Tactics { gold: 8.0, hand: 2.0, target: 1000.0, save: 3.0, guess: 30.0, again: 11, raise: 0.12 };
 }
 
 /// What the network learnt with (tcai.lobbies TACTICS): where it plays on by itself, in the look-ahead of the advice and
 /// in the plan. Left alone it hardly tells one target from another: its first choice is the engine's in 27 of 100
 /// (2026-12-26).
 #[allow(dead_code)]
-pub const TRAINED: Tactics = Tactics { gold: 8.0, hand: 2.0, target: 100.0, save: 3.0, guess: 30.0, again: 0, raise: 0.25, hold: 0.0 };
+pub const TRAINED: Tactics = Tactics { gold: 8.0, hand: 2.0, target: 100.0, save: 3.0, guess: 30.0, again: 0, raise: 0.25 };
 
 /// How many of the opponents' boards a board is measured against.
 const FOES: usize = 3;
@@ -350,53 +347,6 @@ pub fn lean(t: &Tactics, g: &Game, p: usize, comp: Option<&Comp>, seed: u64, log
             }
         }
         None => recruit(t, g, p, comp, logits, legal),
-    }
-}
-
-/// How near the best move a sale has to be for its fights to be fought: they take as long as a target's.
-const NEAR: f32 = 4.0;
-/// So much strength is within what the fights leave open, or what a minion is worth to a board that changes.
-const SLACK: f32 = 0.12;
-
-/// When a sale is about to be chosen: takes `t.hold` off the `logits` of the sales that leave the board fighting
-/// worse than another sale would, of minions smaller than the board's average that sell for the usual Gold and
-/// nothing else. A large one's worth is in the stats the network reads, and some are there to be sold; that a small
-/// one carries the board it does not see (on turn 12 it sold the Titus Rivendare of seven Deathrattles, 93% to win
-/// with him and none without, 2026-12-27).
-pub fn hold(t: &Tactics, g: &Game, p: usize, seed: u64, logits: &mut [f32], legal: &[bool], pieces: impl Pieces) {
-    let n = g.players[p].board.len();
-    if t.hold == 0.0 || n < 2 || !g.players[p].pending.is_empty() {
-        return;
-    }
-    let best = (0..legal.len()).filter(|&a| legal[a]).map(|a| logits[a]).fold(f32::NEG_INFINITY, f32::max);
-    let sales: Vec<usize> = (0..n).filter(|&i| legal[A_SELL + i]).collect();
-    if sales.len() < 2 || !sales.iter().any(|&i| logits[A_SELL + i] > best - NEAR) {
-        return;
-    }
-    let foes = Foes::of(g, p, seed, pieces);
-    if foes.0.is_empty() {
-        return;
-    }
-    let me = &g.players[p];
-    let stats = |i: usize| i64::from(me.board[i].atk) + i64::from(me.board[i].hp);
-    let all: i64 = (0..n).map(stats).sum();
-    let games: Vec<Option<Game>> = sales
-        .iter()
-        .map(|&i| {
-            let mut c = g.clone();
-            c.apply(p, Action::Sell(i)).ok().map(|_| c)
-        })
-        .collect();
-    let s = foes.strength(&games, p, seed, t.again as usize, pieces);
-    let least = s.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    for ((&i, x), c) in sales.iter().zip(&s).zip(&games) {
-        let plain = c.as_ref().is_some_and(|c| {
-            let after = &c.players[p];
-            after.pending.is_empty() && after.hand.len() == me.hand.len() && after.gold <= me.gold + 1
-        });
-        if plain && stats(i) * (n as i64) < all {
-            logits[A_SELL + i] -= t.hold * (least - x - SLACK).max(0.0);
-        }
     }
 }
 

@@ -700,7 +700,7 @@ fn collector_needs_another_golden_minion() {
 }
 
 #[test]
-fn hooktusk_buffs_other_pirates_two_two() {
+fn hooktusk_buffs_pirates_two_two() {
     // "After you Discover a card, give your other Pirates +2/+2. (Improved by Golden minions
     // you played this game!)"
     for (card, base) in [("BG36_344", 2), ("BG36_344_G", 4)] {
@@ -718,7 +718,8 @@ fn hooktusk_buffs_other_pirates_two_two() {
             });
         });
         let after = stats(&g, 0);
-        assert_eq!(after[0], before[0], "{card}: Hooktusk itself is not buffed");
+        let gain = |i: usize| (after[i].0 - before[i].0, after[i].1 - before[i].1);
+        assert_eq!(gain(0), gain(1), "{card}: Hooktusk gets what the others get");
         assert_eq!(
             after[1],
             (before[1].0 + base, before[1].1 + base),

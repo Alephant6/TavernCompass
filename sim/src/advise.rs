@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use crate::comp::{Comp, choices, observe};
 use crate::net::{Input, Net};
 use crate::recruit::Built;
-use crate::tactics::{OneByOne, TRAINED, Tactics, hold, lean, order_board};
+use crate::tactics::{OneByOne, TRAINED, Tactics, lean, order_board};
 
 /// Weight of Q against the logits: 32 and 100 placed worse (the value head cannot tell close actions apart).
 const C_Q: f32 = 8.0;
@@ -336,7 +336,6 @@ fn search(net: &Net, g: &Game, budget: &Budget, ms: u64) -> Option<Found> {
         c.bias(g, 0, &mut root.logits, &mask);
     }
     lean(&budget.tactics, g, 0, budget.comp.as_ref(), budget.seed, &mut root.logits, &mask, OneByOne);
-    hold(&budget.tactics, g, 0, budget.seed, &mut root.logits, &mask, OneByOne);
     let mut evals = 1;
     let mut order: Vec<usize> = (0..mask.len()).filter(|&a| mask[a]).collect();
     if mask[A_FREEZE] && order.len() > 1 {
@@ -501,31 +500,6 @@ mod tests {
         let others = ["BG26_146", "BG24_003", "BG26_802", "BG35_883", "BG32_820", "BG37_051", "BG33_825"];
         let hand = |n: usize| added(&state(0, "W", &[], &[plain, "BGS_018"], &others[..n]), t, play);
         assert_eq!((hand(5), hand(6), hand(7)), (0.0, 1.0, 0.0));
-    }
-
-    #[test]
-    fn a_small_minion_that_carries_the_board_is_kept() {
-        let t = Tactics { hold: 60.0, ..Default::default() };
-        let m = |c: &str, atk: i32, hp: i32| json!({"card": c, "atk": atk, "hp": hp});
-        // A real turn 12 (2026-12-27): 93% to win, and none without Titus Rivendare (BG25_354).
-        let board = [m("BG25_022_G", 20, 16), m("BG35_883", 6, 6), m("BG34_Giant_331", 15, 4), m("BG25_010_G", 6, 2), m("BG37_871", 7, 4),
-                     m("BG25_354", 1, 7), m("BG30_124_G", 504, 510)];
-        let foe = [m("BGS_071", 180, 168), m("BGS_071", 178, 181), m("BG26_148", 101, 100), m("BG37_Giant_533", 139, 140), m("BG34_175", 155, 149),
-                   m("BG33_809", 158, 143)];
-        let off = |board: &[Value], foe: &[Value]| {
-            let s = json!({"turn": 9, "gold": 0, "tribes": ["DEMON", "UNDEAD"], "result": "W", "upgrade": 8, "refresh": 1, "shop": [], "hand": [],
-                           "opponents": [{"seat": 1, "hero": "TB_BaconShop_HERO_17", "tier": 4, "health": 30, "board_turn": 8, "board": foe}],
-                           "me": {"hero": "TB_BaconShop_HERO_17", "tier": 5, "health": 30, "minions": board, "player": {}}});
-            let g = crate::recruit::build(&serde_json::from_value(s).unwrap(), 1).unwrap().game;
-            let mut l = vec![0.0; hsbg_engine::actions::N_ACTIONS];
-            hold(&t, &g, 0, 1, &mut l, &choices(&g, 0), OneByOne);
-            let sell = hsbg_engine::actions::A_SELL;
-            l[sell..sell + board.len()].to_vec()
-        };
-        let x = off(&board, &foe);
-        assert!(x[5] < -1.0, "the board fights far worse without Titus: {x:?}");
-        assert_eq!((x[4], x[6]), (0.0, 0.0), "one that is not missed, and a large one, which the network sees");
-        assert_eq!(off(&board, &[]), [0.0; 7], "no opponent's board was seen");
     }
 
     #[test]

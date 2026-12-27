@@ -16,7 +16,6 @@ import os
 import sys
 import tempfile
 import unittest
-import zlib
 from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
@@ -31,7 +30,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from starlette.datastructures import Headers  # noqa: E402
 
 from taverncompass import events as ev  # noqa: E402
-from taverncompass import cards, share  # noqa: E402
+from taverncompass import share  # noqa: E402
 from compassnode import peers as finder_module  # noqa: E402
 from taverncompass.commons import chain  # noqa: E402
 from taverncompass.commons import items as it  # noqa: E402
@@ -559,7 +558,7 @@ class NodeTest(unittest.TestCase):
     def test_a_file_from_a_backup(self):
         """A node that ran a moment ago goes on at once, one whose file is older asks first."""
         db = self.app.db
-        self.assertTrue(db.alive(self.app.ALIVE))  # just made (compassnode.convert): its log is new to everybody
+        self.assertTrue(db.alive(self.app.ALIVE))  # just made: its log is new to everybody
         db.alive()
         self.assertTrue(db.alive(self.app.ALIVE))
         with mock.patch.object(self.app.time, "time", return_value=time.time() + self.app.ALIVE + 5):
@@ -781,39 +780,6 @@ class ReplicationTest(unittest.TestCase):
         self.assertIn("撤回过", r.json()["error"])
         sync.pull(self.b.db, ClientPeer(self.ca, "http://a"))
         self.assertEqual(listed(self.cb, None), [])  # nor does any other node show it
-
-    def test_convert(self):
-        """What a node of the format before had taken in itself goes into its log; what it copied comes from the others' logs."""
-        from compassnode import convert
-        old, new = Path(self.tmp.name) / "old.sqlite", Path(self.tmp.name) / "new.sqlite"
-        c, owner = sqlite3.connect(old), it.Identity.new()
-        c.executescript("""CREATE TABLE meta (key, value); CREATE TABLE peers (n, url, auto); CREATE TABLE refused (reason);
-            CREATE TABLE version_checks (day, version, n); CREATE TABLE items (n, kind, day, origin, data);
-            INSERT INTO peers VALUES (1, 'https://a.example', 0); INSERT INTO refused VALUES ('hidden:0123456789ab');
-            INSERT INTO version_checks VALUES ('2026-12-26', '20261226.1625', 7);""")
-        c.execute("INSERT INTO meta VALUES ('owner_secret', ?)", (owner.secret.hex(),))
-
-        def packed(kind, body):
-            z = zlib.compressobj(9, zlib.DEFLATED, -15, 9, zdict=convert.WORDS)
-            raw = json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
-            return convert.HEAD.pack(0, 1, 2, b"a" * 32, b"s" * 64) + (
-                lzma.compress(raw, lzma.FORMAT_RAW, filters=convert.LZMA) if kind == "trace" else z.compress(raw) + z.flush())
-        text = it.with_header(GUIDE, "测试", "CC0 1.0")
-        rows = [("game", self.records[0], 0), ("game", self.records[1], 1), ("trace", {"lobby": "0" * 16, "trace": {"v": 19}}, -1), ("guide", {"text": text}, 0),
-                # What the format before took and this one does not: it stops nothing.
-                ("trace", {"lobby": "1" * 16, "trace": {"v": 19, "x": float("nan")}}, 0), ("game", {**self.records[0], "lobby": 5}, 0), ("guide", {}, 0),
-                ("guide", {"text": text.replace("核心：", "核心：" + "、".join(n for _, n, *_ in cards.pool()[:20]) + "、")}, 0)]
-        for n, (kind, body, origin) in enumerate(rows):
-            c.execute("INSERT INTO items VALUES (?, ?, ?, ?, ?)", (n, kind, "2026-12-14", origin, packed(kind, body)))
-        c.commit()
-        c.close()
-        self.assertEqual(convert.convert(old, new), {"game": 1, "trace": 1, "guide": 1, "elsewhere": 1, "left out": 4})
-        db = type(self.b.db)(new)
-        self.assertEqual(list(db.lines("game")), [it.canonical(self.records[0])])
-        self.assertEqual([(g["key"], g["day"]) for g in db.guides()], [(owner.public, "2026-12-14")])
-        self.assertEqual((db.owner().public, [p["url"] for p in db.peers()]), (owner.public, ["https://a.example"]))
-        self.assertEqual(db.version_checks(400), [("2026-12-26", "20261226.1625", 7)])
-        db.close()
 
 
 class AnnounceTest(unittest.TestCase):

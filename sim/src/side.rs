@@ -168,7 +168,8 @@ fn attachment(ench: &str) -> Option<CardId> {
     let d = db().get(c);
     let deathrattle = d.kind == CardKind::TavernSpell && !base.starts_with("BG31_HERO_801pt")
         && script(c).is_some_and(|s| s.deathrattle.is_some());
-    (d.kind == CardKind::DarkGift || (d.kind == CardKind::Minion && d.kw.has(Kw::MAGNETIC)) || deathrattle).then_some(c)
+    // What was a Timewarped Zerus chooses another form every turn.
+    (base == "BG34_Giant_671" || d.kind == CardKind::DarkGift || (d.kind == CardKind::Minion && d.kw.has(Kw::MAGNETIC)) || deathrattle).then_some(c)
 }
 
 /// How many copies of Magnetic minion `card` one enchantment stands for: the game merges a second
@@ -238,7 +239,7 @@ pub const FLIGHT: (&str, &str) = ("BG20_HERO_283p", "BG20_HERO_283p_t");
 /// Hero Powers whose logged numbers (the first is what the power counts, game.POWER_COUNT) say something
 /// else than the count their text shows.
 type Read = fn(&mut hsbg_engine::engine::Ctx, CardId, &[i32]);
-const POWER_DATA: [(&str, Read); 9] = [
+const POWER_DATA: [(&str, Read); 10] = [
     // Broodmother: how big her Whelps are.
     ("BG22_HERO_305p", |c, card, d| with_power(c, card, |h| h.level = (d[0] - 1).max(0))),
     // Saurfang, Rakanishu: [left of 3, what it gives now].
@@ -254,6 +255,23 @@ const POWER_DATA: [(&str, Read); 9] = [
     // Snake Eyes: the turns before it can be used again, on the power's other form.
     ("BG28_HERO_400p", |c, card, d| with_power(c, card, |h| h.cooldown = d[0].clamp(0, 6) as u8)),
     ("BG21_HERO_020p", |_, _, _| {}), // Cookie: its pot is `power_memory`
+    // Cariel: [Attack, Health, minions] it gives now; the engine keeps what was added to 1 of each, minions first.
+    ("BG21_HERO_000p", |c, card, d| {
+        let more = |i: usize| d.get(i).map_or(0, |x| (x - 1).max(0));
+        with_power(c, card, |h| h.values = vec![more(2), more(0), more(1)])
+    }),
+];
+
+/// Rewards and trinkets whose logged numbers are not one count their text shows.
+const HELD_DATA: [(&str, Read); 2] = [
+    // Nether Pendant: [how often until the next improvement, what minions in the Tavern have now].
+    ("BG30_MagicItem_541", |c, card, d| {
+        let level = d.get(1).map_or(0, |n| (n / 2 - 1).max(0));
+        c.g.players[c.owner[0].unwrap()].levels.push((card, level));
+        c.set_card_data(0, card, 3 - d[0].clamp(1, 3));
+    }),
+    // Weighted Gauntlets: what they give at the end of this turn.
+    ("BG36_MagicItem_414", |c, card, d| c.set_card_data(0, card, d[0])),
 ];
 
 fn with_power(c: &mut hsbg_engine::engine::Ctx, card: CardId, f: impl FnOnce(&mut HeroPowerState)) {
@@ -550,8 +568,9 @@ pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown:
             let goal = g.with_recruit(p, |c| c.mission_goal_of(x.card));
             x.mission_progress = (goal - m.data[0]).clamp(0, goal);
             // A Patron Gatherer says whether the warband is full now; the buff it wears, that it is done (it
-            // was logged [1, 2, 1, 0] again after the seventh minion was sold).
-            x.mission_done = if m.card.starts_with("BG37_400") { m.ench.iter().any(|e| e.starts_with("BG37_400e")) } else { m.data[0] <= 0 };
+            // was logged [1, 2, 1, 0] again after the seventh minion was sold). A Golden one starts anew, still
+            // in the buffs of its parts.
+            x.mission_done = if m.card == "BG37_400" { m.ench.iter().any(|e| e.starts_with("BG37_400e")) } else { m.data[0] <= 0 };
         };
         counted(g, p, card, m.golden || x.golden, &m.data);
         match counter_for(g, p, &x, &m.data, |m, k| m.counter = k) {
@@ -632,8 +651,11 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
                 CardKind::QuestReward => g.players[p].rewards.push(c),
                 _ => {}
             }
-            if let Some(&d) = s.extra_data.get(x).and_then(|d| d.first()) {
-                held_counter(g, p, c, d);
+            if let Some(d) = s.extra_data.get(x).filter(|d| !d.is_empty()) {
+                match HELD_DATA.iter().find(|(k, _)| k == x) {
+                    Some((_, f)) => g.with_recruit(p, |r| f(r, c, d)),
+                    None => held_counter(g, p, c, d[0]),
+                }
             }
         }
     }
@@ -776,7 +798,10 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
     // stayed one behind a Sentinel that was attached by a Discover).
     let st = &mut g.players[p].stats;
     let sum = (std::mem::take(&mut st.spell_atk), std::mem::take(&mut st.spell_hp));
-    let auras = g.with_recruit(p, |c| c.spell_extra(0));
+    let auras = g.with_recruit(p, |c| {
+        hsbg_engine::content::sync_held_trinket_auras(c, 0); // what trinkets give the Tavern
+        c.spell_extra(0)
+    });
     let st = &mut g.players[p].stats;
     (st.spell_atk, st.spell_hp) = ((sum.0 - auras.0).max(0), (sum.1 - auras.1).max(0));
     recheck(g, p, &s.minions, unmatched);
@@ -872,6 +897,31 @@ mod tests {
         assert_eq!((pl.turn_data.as_slice(), pl.tavern_turn_health), ([(db().id("BG32_873"), 6)].as_slice(), 6));
     }
 
+    #[test]
+    fn what_a_trinket_gives_now_is_read_from_it() {
+        let mut g = blank_game(&[], 1);
+        let s: SideIn = serde_json::from_value(json!({"tier": 5, "extras": ["BG30_MagicItem_541"], "extra_data": {"BG30_MagicItem_541": [1, 4, 0]}, "minions": []})).unwrap();
+        set_side(&mut g, 0, &s, &mut vec![], &mut vec![]);
+        assert_eq!(g.players[0].stats.tavern_trinket_bonus, 4);
+        g.with_recruit(0, |c| c.hero_damage(0, 1));
+        assert_eq!(g.players[0].stats.tavern_trinket_bonus, 6, "one more time improves it");
+        let mut g = blank_game(&[], 1);
+        let s: SideIn = serde_json::from_value(json!({"tier": 5, "extras": ["BG36_MagicItem_414"], "extra_data": {"BG36_MagicItem_414": [112, 112, 0]}, "minions": []})).unwrap();
+        set_side(&mut g, 0, &s, &mut vec![], &mut vec![]);
+        assert_eq!(g.with_recruit(0, |c| c.card_data(0, db().id("BG36_MagicItem_414"))), 112);
+    }
+
+    #[test]
+    fn what_conviction_gives_now_is_read_from_the_power() {
+        let mut g = blank_game(&[], 1);
+        let s: SideIn = serde_json::from_value(json!({"hero": "BG21_HERO_000", "tier": 3, "powers": ["BG21_HERO_000p"],
+            "power_data": {"BG21_HERO_000p": [2, 1, 3, 0]}, "minions": [{"card": "BGS_004", "atk": 1, "hp": 3}, {"card": "BGS_004", "atk": 1, "hp": 3}]})).unwrap();
+        set_side(&mut g, 0, &s, &mut vec![], &mut vec![]);
+        g.players[0].powers[0].uses_turn = 0;
+        g.apply(0, hsbg_engine::actions::Action::HeroPower(0)).unwrap();
+        assert!(g.players[0].board.iter().all(|m| (m.atk, m.hp) == (3, 4)), "+2/+1 to three minions: both of them");
+    }
+
     /// What is still to come this turn and at the next Refreshes.
     #[test]
     fn what_is_due_is_read_from_the_player() {
@@ -920,5 +970,14 @@ mod tests {
         assert!(!g.players[0].board[0].mission_done && un.is_empty());
         let (g, un) = with("BG30_103", &[0, 0, 0, 0]);
         assert!(g.players[0].board[0].mission_done && un.is_empty());
+        // Made Golden after its Mission was done: a new one.
+        for (left, done) in [(1, false), (0, true)] {
+            let mut g = blank_game(&[], 1);
+            let s: SideIn = serde_json::from_value(json!({"tier": 5, "minions": [{"card": "BG37_400_G", "atk": 10, "hp": 10, "golden": true,
+                "data": [left, 4, 2, 0], "ench": ["BG37_400e", "BG37_400e"]}, {"card": "BGS_004", "atk": 6, "hp": 6, "ench": ["BG34_Giant_671e2"]}]})).unwrap();
+            set_side(&mut g, 0, &s, &mut vec![], &mut vec![]);
+            assert_eq!(g.players[0].board[0].mission_done, done);
+            assert!(g.players[0].board[1].has_attached("BG34_Giant_671"), "a Zerus once");
+        }
     }
 }

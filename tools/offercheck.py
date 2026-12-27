@@ -22,6 +22,7 @@ Spy Scouting); f1dac15c turn 9, a Timewarped Holmes that guessed wrong; one Refr
 turn 13 whose +3/+3 the log has twice until the next action begins; the Timewarped Amalgadon, in none of 107 Major
 visits (4 expected); BG37_Giant_911 and BG34_Giant_038, 24 and 22 times where 11 are expected, in 66 Minor visits:
 the 48 visits of older traces (--old) have 5 and 6 for 6, so it is chance.
+2026-12-27: a Friend of a Friend is still on the board in the log while the Discover of its sale is open.
 Needs sim/ built (cargo build --release).
 """
 from __future__ import annotations

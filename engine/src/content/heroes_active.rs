@@ -101,6 +101,21 @@ fn rat_king() -> Script {
     }
 }
 
+/// Two of a Refresh's minions make way for two of the next Tier (Tier 7 only in an unlocked Tier 7 Tavern).
+fn two_from_above(c: &mut Ctx, side: Side) {
+    let Some(p) = c.owner[side] else { return };
+    let top = if c.g.players[p].tier7 { 7 } else { 6 };
+    let tier = (c.tier(side) + 1).min(top);
+    for _ in 0..2 {
+        c.g.drop_filled_card(p);
+    }
+    for _ in 0..2 {
+        if let Some(sid) = c.add_shop_minion(side, tier, tier, Races::NONE) {
+            c.shop_priority.push(sid);
+        }
+    }
+}
+
 pub fn scripts() -> Vec<(&'static str, Script)> {
     let mut v = RAT_KING.map(|k| (k, rat_king())).to_vec();
     v.extend(vec![
@@ -443,23 +458,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 c.finish_refresh(me.side, false);
             }),
         ),
-        // Infinite Toki: Refresh the Tavern, including two minions from a Tier higher.
+        // Infinite Toki: Refresh the Tavern; two of its usual minions are from a Tier higher (9 of 9 logged).
         (
             "TB_BaconShop_HP_028",
             active(TargetSpec::None, |c, me, _| {
+                c.shop_fixup = Some(two_from_above);
                 c.refresh_shop(me.side);
-                // Tier 7 only in an unlocked Tier 7 Tavern.
-                let cap = if c.player_ref(me.side).is_some_and(|p| p.tier7) {
-                    7
-                } else {
-                    6
-                };
-                let tier = (c.tier(me.side) + 1).min(cap);
-                // Two more minions on top of the Refresh; in a full Tavern they take the place of
-                // default cards like every extra offer.
-                for _ in 0..2 {
-                    c.add_shop_minion(me.side, tier, tier, Races::NONE);
-                }
             }),
         ),
         // Time Twister Chromie: Refresh the Tavern with Tavern spells.

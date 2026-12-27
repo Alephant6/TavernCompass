@@ -978,7 +978,7 @@ impl Arena {
         let (seed, lam, keep, once, utility) = (self.seed, [self.lam, self.value_lam], self.learn, self.once, self.utility);
         let stray = if keep { self.stray } else { 0.0 };
         let rules = Rules { tracks: &self.tracks, starts: &self.starts, deals: &self.deals, deal_at: self.deal_at, marks: &self.marks, book: &self.book };
-        let (heed, tac) = (self.heed, self.tactics);
+        let heed = self.heed;
         let slots = &mut self.slots;
         let finished: Vec<(Vec<Done>, Option<[u8; SEATS]>, bool)> = py.detach(|| {
             self.pool.install(|| {
@@ -996,11 +996,7 @@ impl Arena {
                             if let Some(c) = &r.comp {
                                 c.bias(&s.game, r.seat, &mut r.bias, &r.mask);
                             }
-                            let mut l: Vec<f32> = logits[row * N_ACTIONS..(row + 1) * N_ACTIONS].iter().zip(&r.bias).map(|(l, b)| l + b).collect();
-                            if !keep { // it waits for the network's choice, and a policy that learns would have to keep it with its samples
-                                let k = mix(seed ^ 0x401D, s.episode << 32 ^ (s.game.turn as u64) << 8 ^ r.seat as u64);
-                                tactics::hold(&tac, &s.game, r.seat, k, &mut l, &r.mask, Spread);
-                            }
+                            let l: Vec<f32> = logits[row * N_ACTIONS..(row + 1) * N_ACTIONS].iter().zip(&r.bias).map(|(l, b)| l + b).collect();
                             let legal = (0..N_ACTIONS).filter(|&a| r.mask[a]);
                             let draw = keep || s.trial.is_some();
                             let mut action = best(legal.clone().map(|a| (a, l[a] + if draw { gumbel(&mut s.rng) } else { 0.0 })));
@@ -1164,9 +1160,9 @@ impl Arena {
     }
 
     /// The weights of sim/src/tactics.rs on the network seats' logits (all 0 at first).
-    #[pyo3(signature = (gold=0.0, hand=0.0, target=0.0, save=0.0, guess=0.0, again=0, r#raise=0.25, hold=0.0))]
-    fn set_tactics(&mut self, gold: f32, hand: f32, target: f32, save: f32, guess: f32, again: u32, r#raise: f32, hold: f32) {
-        self.tactics = tactics::Tactics { gold, hand, target, save, guess, again, raise: r#raise, hold };
+    #[pyo3(signature = (gold=0.0, hand=0.0, target=0.0, save=0.0, guess=0.0, again=0, r#raise=0.25))]
+    fn set_tactics(&mut self, gold: f32, hand: f32, target: f32, save: f32, guess: f32, again: u32, r#raise: f32) {
+        self.tactics = tactics::Tactics { gold, hand, target, save, guess, again, raise: r#raise };
     }
 
     /// The network's seats play as the overlay plays: `share` of them by a guide of `book` (any their lobby can play) picked on

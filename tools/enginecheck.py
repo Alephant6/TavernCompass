@@ -17,7 +17,11 @@ Looked at and left (2026-12-26, 6 of 9168 actions): 9496c03d turns 12 and 13, tw
 the trace names each kind once (1 Health); 9c49345a turn 6, chance; f1dac15c turn 7, a Smuggler that answered a
 Reverb Whelp once more (3 Health); a9c720b6 turn 11, a Golden Amalgam's first pick made its triple before the second
 Discover, with the same end; b6cc8672 turn 6, a combat's Attack still on as the Timewarp opens.
-Growth: c3ad9394 turn 7, +10/+10 that no fight gave: Incubation doubled its minion as the next turn began.
+Growth: c3ad9394 turn 7, +10/+10 that no fight gave: Incubation doubled its minion as the next turn began; the same
+of what chance gives then: 6f017114 (a Timewarped Acolyte's Wheel of Yogg-Saron), 9cf35f71 turn 13 (Puzzle Box).
+Actions: 89707835 turns 9 and 10, two Growing Oozes discarded behind another card: the second is one behind (as when
+nothing heard the discard).
+Life: 839a805a turn 11, a card for 3 Health bought with 3 left while an Ashen Corruptor undoes the damage.
 Needs sim/ and tools/complab built (cargo build --release).
 """
 from __future__ import annotations

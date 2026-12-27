@@ -73,6 +73,7 @@ pub use trinkets_p6::{
     resolve_eclipse, sync_held_trinket_auras,
 };
 pub use trinkets_p8::writhing_tentacles;
+pub use tw_quilboar_neutral::WAIT as FORM_WAIT;
 pub use yogg::wheel_of_yogg;
 pub mod helpful;
 mod p3_batch_a;
@@ -515,7 +516,8 @@ pub fn shown_spell_extra(c: &Ctx, sh: &crate::script::Shown) -> (i32, i32) {
 /// listener of `card` hears: true for "Whenever you cast / play..." cards, which act before the
 /// spell's effect / the Battlecry; false for "After you..." and all other listeners, which act
 /// after it. Read from the card's English text (Vicious Mindslasher and Hooktail act before the
-/// spell, Corrupted Baton after it; Dragonwing Glider before the played minion's Battlecry).
+/// spell, Corrupted Baton after it; Dragonwing Glider and Dancin' Deryl's hat before the played minion's
+/// Battlecry).
 pub fn acts_whenever(bit: u32, card: CardId) -> bool {
     static T: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     let t = T.get_or_init(|| {
@@ -524,7 +526,7 @@ pub fn acts_whenever(bit: u32, card: CardId) -> bool {
                 let text = &db().get(db().normal_of(c.cid)).text;
                 let cast =
                     text.contains("Whenever you cast") || text.contains("Whenever a spell is cast");
-                let play = text.contains("Whenever you play") || text.contains("Whenever you use");
+                let play = ["Whenever you play", "Whenever you use", "When you play a"].iter().any(|x| text.contains(x));
                 u8::from(cast) | (u8::from(play) << 1)
             })
             .collect()

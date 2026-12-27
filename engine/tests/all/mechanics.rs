@@ -2251,7 +2251,7 @@ fn greedy_conniver_and_hooktusk_discover() {
     assert!(options.iter().all(|o| db().get(o.card()).pools.tier7));
     let before = stats(&g, 0)[1];
     g.apply(0, Action::Choose(0)).unwrap();
-    // Hooktusk (37.2): other Pirates +2/+2 x (1 + Golden played = 0).
+    // Hooktusk (37.2): Pirates +2/+2 x (1 + Golden played = 0).
     assert_eq!(stats(&g, 0)[1], (before.0 + 2, before.1 + 2));
 }
 
@@ -7782,8 +7782,8 @@ fn tavern_cards_bob_blehead_tier_seven_spells_evolving_tavern() {
 }
 
 #[test]
-fn toki_adds_two_minions_and_tess_shows_only_the_warband() {
-    // Infinite Toki: the Refresh plus two minions of the next Tier.
+fn toki_reaches_a_tier_higher_and_tess_shows_only_the_warband() {
+    // Infinite Toki: two of the Refresh's minions are of the next Tier.
     let mut g = game(800);
     g.set_hero_power(0, 0, cid("TB_BaconShop_HP_028"));
     g.players[0].tier = 2;
@@ -7792,7 +7792,7 @@ fn toki_adds_two_minions_and_tess_shows_only_the_warband() {
     let plain = shop_tiers(&g).iter().filter(|x| x.0).count();
     g.apply(0, Action::HeroPower(0)).unwrap();
     let t = shop_tiers(&g);
-    assert_eq!(t.iter().filter(|x| x.0).count(), plain + 2, "{t:?}");
+    assert_eq!(t.iter().filter(|x| x.0).count(), plain, "{t:?}");
     assert_eq!(t.iter().filter(|x| x.0 && x.1 == 3).count(), 2, "{t:?}");
     // Tess: the last opponent's warband, the usual cards in the places it leaves.
     let mut g = game(801);
@@ -10458,9 +10458,9 @@ fn golden_minions_played_count_for_the_whole_game() {
     )
     .unwrap();
     g.apply(0, Action::Choose(0)).unwrap();
-    // Hooktusk (37.2): other Pirates +2/+2, improved by the two Golden minions played.
+    // Hooktusk (37.2): Pirates +2/+2, improved by the two Golden minions played.
     assert_eq!(stats(&g, 0)[1], (before.0 + 6, before.1 + 6));
-    assert_eq!(stats(&g, 0)[0], (8, 8), "Hooktusk includes itself");
+    assert_eq!(stats(&g, 0)[0], (14, 14), "Hooktusk includes itself");
 }
 
 #[test]

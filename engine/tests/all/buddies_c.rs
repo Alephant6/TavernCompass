@@ -2,7 +2,7 @@
 
 use hsbg_engine::actions::Action;
 use hsbg_engine::cards::{cid, db};
-use hsbg_engine::state::{Item, Minion};
+use hsbg_engine::state::{Item, Minion, Pending};
 use hsbg_engine::types::{Kw, PlayerId, Races};
 use hsbg_engine::{Game, RulesConfig};
 
@@ -84,6 +84,19 @@ fn maxwell_gives_the_hero_power_buddy() {
     g.apply(0, Action::Sell(0)).unwrap();
     let buddy = db().get(cid("TB_BaconShop_HERO_34")).buddy.unwrap();
     assert_eq!(g.players[0].hand[0].item.card(), buddy);
+}
+
+#[test]
+fn a_power_without_a_buddy_gives_a_friend_of_a_friend() {
+    let mut g = game(501);
+    g.set_hero_power(0, 0, cid("BG37_HERO_300p"));
+    g.players[0].powers.truncate(1);
+    set_board(&mut g, 0, &["TB_BaconShop_HERO_40_Buddy"]);
+    g.apply(0, Action::Sell(0)).unwrap();
+    assert_eq!(g.players[0].hand[0].item.card(), cid("BG22_404"));
+    play_last(&mut g, 0);
+    g.apply(0, Action::Sell(0)).unwrap();
+    assert!(matches!(g.players[0].pending.last(), Some(Pending::Discover { options, .. }) if options.len() == 3));
 }
 
 #[test]

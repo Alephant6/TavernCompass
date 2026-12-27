@@ -309,8 +309,7 @@ fn nellies_real_discover_buffs_hooktusk_itself_without_creating_a_hand_card() {
     g.lobby_races = Races(g.lobby_races.0 | Races::PIRATE.0);
     trinket(&mut g, "BG30_MagicItem_801");
     set_board(&mut g, 0, &["BG34_Giant_074t", "BG36_344"]);
-    // 37.2 Hooktusk gives *other* Pirates +2/+2 (improved by Golden minions played), so the
-    // Ship (a Pirate) grows and Hooktusk itself does not.
+    // Hooktusk gives Pirates +2/+2 (improved by Golden minions played): the Ship and itself.
     let before = (g.players[0].board[0].atk, g.players[0].board[0].hp);
     let hooktusk_before = (g.players[0].board[1].atk, g.players[0].board[1].hp);
     g.players[0].stats.golden_played = 2;
@@ -327,8 +326,8 @@ fn nellies_real_discover_buffs_hooktusk_itself_without_creating_a_hand_card() {
     );
     assert_eq!(
         (g.players[0].board[1].atk, g.players[0].board[1].hp),
-        hooktusk_before,
-        "Hooktusk's 'other Pirates' excludes itself"
+        (hooktusk_before.0 + 6, hooktusk_before.1 + 6),
+        "Hooktusk gets it too"
     );
     assert_eq!(
         g.with_recruit(0, |c| c.turn_data(0, cid("BG30_MagicItem_801"))),

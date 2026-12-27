@@ -112,7 +112,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // Hooktusk, Master Marauder (37.2): after you Discover a card, give your other Pirates
-        // +2/+2 (+4/+4), improved (by the base) by Golden minions you played this game.
+        // +2/+2 (+4/+4), improved (by the base) by Golden minions you played this game. Itself too, whatever
+        // the text says (in all 33 logged Discovers of 4 games).
         (
             "BG36_344",
             Script {
@@ -122,9 +123,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                     let n = c.player_ref(me.side).map_or(0, |p| p.stats.golden_played);
                     let k = me.g() * (1 + n);
-                    for t in c.friendly_where(me.side, |m| {
-                        m.is(Races::PIRATE) && m.eid != me.eid
-                    }) {
+                    for t in c.friendly_where(me.side, |m| m.is(Races::PIRATE)) {
                         c.buff(t, me.num(0) * k, me.num(1) * k);
                     }
                 }),

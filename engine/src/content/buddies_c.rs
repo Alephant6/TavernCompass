@@ -39,6 +39,7 @@ const PRIZES: [(&str, u8); 32] = [
     ("BGS_Treasures_110", 1),
 ];
 
+pub(super) const FRIEND: &str = "BG22_404";
 const TITANIC_GUARDIAN: &str = "TB_BaconShop_HERO_39_Buddy";
 const SINESTRA: &str = "TB_BaconShop_HERO_52_Buddy";
 
@@ -214,11 +215,12 @@ pub(super) fn hero_buddy(c: &Ctx, player: PlayerId) -> Option<CardId> {
         .filter(|b| script(*b).is_some())
 }
 
+/// "The Buddy of your Hero Power". One that has none gives a Friend of a Friend (Vanessa's, 4 of 4 logged).
 pub(super) fn power_buddy(c: &Ctx, player: PlayerId) -> Option<CardId> {
     let power = super::base_power(c.g.players[player].powers.first()?.card);
     db().iter()
-        .find(|d| d.hero_power == Some(power) && d.buddy.is_some())?
-        .buddy
+        .find(|d| d.hero_power == Some(power) && d.buddy.is_some())
+        .map_or(Some(cid(FRIEND)), |d| d.buddy)
         .filter(|b| db().get(*b).id != "TB_BaconShop_HERO_56_Buddy")
         .filter(|b| script(*b).is_some())
 }
@@ -233,6 +235,18 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         // Titanic Guardian / Sinestra: `on_stat_gain`.
         (TITANIC_GUARDIAN, E),
         (SINESTRA, E),
+        // Friend of a Friend: when sold, Discover 1 (2) Buddies.
+        (
+            FRIEND,
+            Script {
+                on_sell: Some(|c, me| {
+                    for _ in 0..me.g() {
+                        super::discover_buddy(c, me.side, me.card);
+                    }
+                }),
+                ..E
+            },
+        ),
         // Maxwell, Mighty Steed: when sold, get 1 (2) Buddies of your Hero Power.
         (
             "TB_BaconShop_HERO_40_Buddy",

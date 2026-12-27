@@ -357,6 +357,9 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
             let sid = match &mut item {
                 Item::Minion(m) => {
                     take_copies(&mut g, std::slice::from_mut(m));
+                    // Its stats were read with what a trinket gives the Tavern.
+                    let held = g.players[0].stats.tavern_trinket_bonus;
+                    (m.tavern_held_atk, m.tavern_held_hp) = (held, held);
                     m.eid
                 }
                 Item::Spell { .. } => g.alloc_eid(),
@@ -494,7 +497,7 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
                 Pending::HeroPowerChoice { options: items.iter().map(|i| i.card()).collect(), slot: power_slot(&s.me.powers, &c.source) }
             }
             _ => Pending::Discover {
-                source: db().find(&c.source).or_else(|| items.first().map(|i| i.card())).ok_or("empty choice")?,
+                source: db().find(if c.source == "BG34_Giant_671t" { ZERUS } else { &c.source }).or_else(|| items.first().map(|i| i.card())).ok_or("empty choice")?,
                 options: items,
             },
         };
@@ -537,9 +540,17 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
             } else {
                 // Nothing the player did: a minion asks at the start of the turn (a Zerg, what to morph into).
                 let pl = &mut *g.players[0];
-                let eid = pl.board.iter().find(|m| m.card == source).map(|m| m.eid);
+                let eid = asker(&pl.board, source).map(|m| m.eid);
                 pl.discover_targets.extend(eid.into_iter().flat_map(|e| std::iter::repeat_n((source, e), asks)));
                 turn_start(&mut g, eid);
+            }
+            // The minion that waits for what it becomes.
+            if [ZERUS, "BG34_Giant_683"].contains(&db().get(db().normal_of(source)).id.as_str()) {
+                let pl = &mut *g.players[0];
+                let played = c.by.as_ref().and_then(|b| b.i).and_then(|i| pl.board.get(i));
+                if let Some(eid) = played.or_else(|| asker(&pl.board, source)).map(|m| m.eid) {
+                    pl.board.iter_mut().filter(|m| m.eid == eid).for_each(|m| m.counter = hsbg_engine::content::FORM_WAIT);
+                }
             }
         }
         // [left, due, N, 0]: "After you spend N Gold" came due, and the choice holds it up.
@@ -553,6 +564,14 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
     }
     g.ending_turn = false;
     Ok(Built { game: g, unknown, unmatched, seats, board_ix, hand_ix, shop_ix, board_len: s.me.minions.len() })
+}
+
+/// Chooses another form when played and every turn after, whatever it has become.
+const ZERUS: &str = "BG34_Giant_671";
+
+/// The minion of ours that asks, by its card or by an effect it carries.
+fn asker(board: &[Minion], source: CardId) -> Option<&Minion> {
+    board.iter().find(|m| m.card == source || m.attached.contains(&source))
 }
 
 /// A choice at the start of the turn holds up the rest of it: the minions right of `asks`, all of them when a
@@ -597,7 +616,8 @@ fn opened(g: &mut Game, source: CardId, by: &By, doomed: bool, asks: usize, cast
             rest.push(Rest::AfterCard { card: c, hid: 0 });
         }
         ("buy", Some(c)) if spell(c) => rest.push(cast(c, None)),
-        ("play", _) => {
+        // A Zerus asks when all of its play is done.
+        ("play", _) if db().get(source).id != ZERUS => {
             if let Some(eid) = actor {
                 if doomed {
                     g.with_recruit(0, |c| {
@@ -636,7 +656,7 @@ fn later(g: &Game, source: CardId, by: Option<&By>, nth: usize, tier: u8) -> (Ve
         _ => pl.shop.get(t.i).map(|s| s.sid),
     });
     let target = target.unwrap_or(0);
-    let asking = pl.board.iter().find(|m| m.card == source).map(|m| (m.eid, m.golden));
+    let asking = asker(&pl.board, source).map(|m| (m.eid, m.golden));
     let slot = pl.powers.iter().position(|h| h.card == source);
     let card = by.and_then(|b| db().find(&b.card));
     let turn = g.turn;
@@ -718,6 +738,28 @@ mod tests {
         let me = serde_json::json!({"hero": "TB_BaconShop_HERO_34", "tier": 3, "minions": [{"card": "BG25_011", "atk": 1, "hp": 4}]});
         let s: Snapshot = serde_json::from_value(serde_json::json!({"turn": 6, "me": me, "hand": hand, "gold": 10})).unwrap();
         build(&s, 1).unwrap().game
+    }
+
+    /// What was a Zerus asks at the start of the turn, a Zerus when it is played: the pick is what it becomes.
+    #[test]
+    fn the_open_choice_of_a_zerus_becomes_the_minion() {
+        let was = serde_json::json!({"card": "BG34_Giant_001", "atk": 9, "hp": 9, "ench": ["BG34_Giant_671e2"], "ench_data": [0]});
+        let played = serde_json::json!({"card": "BG34_Giant_671", "atk": 9, "hp": 9});
+        for (minion, by) in [(was, Value::Null), (played, serde_json::json!({"card": "BG34_Giant_671", "i": 1, "k": "play"}))] {
+            let other = serde_json::json!({"card": "BG25_011", "atk": 1, "hp": 4});
+            let mut choice = serde_json::json!({"kind": "discover", "source": "BG34_Giant_671t",
+                "options": [{"card": "BG34_Giant_041", "atk": 5, "hp": 9}, {"card": "BG34_Giant_002", "atk": 2, "hp": 2}]});
+            if !by.is_null() {
+                choice["by"] = by;
+            }
+            let s: Snapshot = serde_json::from_value(serde_json::json!({"turn": 7, "gold": 10, "choice": choice,
+                "me": {"hero": "TB_BaconShop_HERO_34", "tier": 3, "minions": [other, minion]}})).unwrap();
+            let mut g = build(&s, 1).unwrap().game;
+            g.apply(0, Action::Choose(0)).unwrap();
+            let pl = &g.players[0];
+            assert!(pl.pending.is_empty() && pl.hand.is_empty());
+            assert_eq!((db().get(pl.board[1].card).id.as_str(), pl.board[1].atk, pl.board[1].hp), ("BG34_Giant_041", 9, 9));
+        }
     }
 
     #[test]

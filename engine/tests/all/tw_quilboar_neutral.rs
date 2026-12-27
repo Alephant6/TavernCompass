@@ -351,17 +351,21 @@ fn traveler_gets_a_minor_timewarp_card() {
     assert!(d.pools.timewarp && d.tier == 3 && d.cost == 1, "{}", d.name);
 }
 
-#[test]
-fn zerus_transforms_and_keeps_its_stats() {
-    let mut g = game(12);
-    set_board(&mut g, 0, &[ZERUS]);
-    g.players[0].board[0].atk = 9;
-    let zerus = eid(&g, 0, 0);
-    g.apply(0, Action::Activate(0)).unwrap();
+fn choice(g: &Game) -> Vec<CardId> {
     let Some(Pending::Discover { options, .. }) = g.players[0].pending.last() else {
         panic!("expected a choice")
     };
-    let options: Vec<CardId> = options.iter().map(|o| o.card()).collect();
+    options.iter().map(|o| o.card()).collect()
+}
+
+#[test]
+fn zerus_chooses_a_form_when_played_and_every_turn_after() {
+    let mut g = game(12);
+    set_board(&mut g, 0, &[]);
+    let zerus = give(&mut g, 0, ZERUS);
+    g.with_recruit(0, |c| c.buff(zerus, 3, 0));
+    play_last(&mut g, 0);
+    let options = choice(&g);
     assert_eq!(options.len(), 2);
     assert_ne!(options[0], options[1]);
     for o in &options {
@@ -370,11 +374,21 @@ fn zerus_transforms_and_keeps_its_stats() {
         assert!(!d.is_golden() && *o != cid(ZERUS));
     }
     g.apply(0, Action::Choose(1)).unwrap();
-    assert!(g.players[0].pending.is_empty());
-    assert!(g.players[0].hand.is_empty());
+    assert!(g.players[0].pending.is_empty() && g.players[0].hand.is_empty());
     let m = &g.players[0].board[0];
-    assert_eq!((m.card, m.eid), (options[1], zerus));
-    assert_eq!((m.atk, m.hp, m.max_hp), (9, 6, 6));
+    assert_eq!((m.card, m.atk, m.hp, m.max_hp), (options[1], 9, 6, 6));
+    assert!(!g.can_activate(0, 0) || db().get(m.card).text.contains("Activate"));
+
+    // The next turn what it became chooses again; a second one waits for its own choice.
+    set_board(&mut g, 0, &[ZERUS, ZERUS]);
+    end_turn_all(&mut g);
+    for _ in 0..2 {
+        g.apply(0, Action::Choose(0)).unwrap();
+    }
+    let first: Vec<CardId> = g.players[0].board.iter().map(|m| m.card).collect();
+    assert!(g.players[0].pending.is_empty() && !first.contains(&cid(ZERUS)));
+    end_turn_all(&mut g);
+    assert_eq!(choice(&g).len(), 2);
 
     // Golden Zerus with a full hand: the choice still opens (the pick never enters the hand).
     let mut g = game(12);
@@ -382,7 +396,7 @@ fn zerus_transforms_and_keeps_its_stats() {
     for _ in 0..10 {
         give(&mut g, 0, GEM);
     }
-    g.apply(0, Action::Activate(0)).unwrap();
+    end_turn_all(&mut g);
     g.apply(0, Action::Choose(0)).unwrap();
     assert!(g.players[0].pending.is_empty());
     assert_eq!(g.players[0].hand.len(), 10);
@@ -390,19 +404,6 @@ fn zerus_transforms_and_keeps_its_stats() {
     let d = db().get(m.card);
     assert!(d.is_golden() && d.pools.timewarp && d.name != "Timewarped Zerus");
     assert_eq!((m.atk, m.hp), (12, 12));
-}
-
-#[test]
-fn zerus_activates_once_per_turn() {
-    let mut g = game(13);
-    set_board(&mut g, 0, &[ZERUS, ZERUS]);
-    assert!(g.can_activate(0, 0));
-    g.apply(0, Action::Activate(0)).unwrap();
-    g.apply(0, Action::Choose(0)).unwrap();
-    // The first one is another minion now; the second can still be used.
-    assert_ne!(g.players[0].board[0].card, cid(ZERUS));
-    assert_eq!(g.players[0].board[1].card, cid(ZERUS));
-    assert!(g.can_activate(0, 1));
 }
 
 #[test]

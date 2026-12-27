@@ -57,10 +57,10 @@ fn card_ok(c: &Ctx, side: Side, d: &CardDef) -> bool {
             "TB_BaconShop_HERO_60",
         ]
         .contains(&hero),
-        // Timewarped Lei: the hero needs a Buddy.
+        // Timewarped Lei: the hero needs a Buddy of its own (4 in 103 visits; 15 expected if any would do).
         "BG34_Giant_602" => c.owner[side]
             .and_then(|p| super::buddies_c::power_buddy(c, p))
-            .is_some(),
+            .is_some_and(|b| b != cid(super::buddies_c::FRIEND)),
         // Timewarped Saurolisk: not for N'Zoth.
         "BG34_Giant_202" => hero != "TB_BaconShop_HERO_93",
         // Timewarped Murk-Eye: needs a Battlecry minion.
