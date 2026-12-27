@@ -325,5 +325,5 @@ export const en = {
 	'账里的一包数据（压缩好的二进制），永远不变': 'A batch of a log (packed binary); it never changes',
 	'提交对局、操作记录或签了名的攻略和赞（压缩好的二进制）': 'Submit games, traces, or signed guides and likes (packed binary)',
 	'介绍知道的社区站（社区站也报上自己的网址），核对后加入同步': 'Introduce known sites (a site also gives its own address): checked, then synced',
-	'浮窗最新版本的镜像': 'Mirror of the newest overlay release'
+	'浮窗最新发布的镜像：签了名的清单，里面写着压缩包的文件名': 'Mirror of the newest overlay release: a signed manifest, which names the zips'
 };

@@ -9,7 +9,7 @@ const APP = `app-${version}`; // one build's shell and script, together
 const DATA = `data-${version}`;
 const KEPT = 200; // answers; the oldest go
 
-const isData = (path: string) => path.startsWith('/api/web/') || path === '/api/v2/release/latest.json';
+const isData = (path: string) => path.startsWith('/api/web/') || path === '/release/latest.json';
 const isPage = (path: string) => !path.startsWith('/api/') && !/\.\w+$/.test(path);
 
 async function install() {

@@ -186,7 +186,7 @@ python -m compassnode load 社区.zip
 | `GET /api/v4/items/{账}/{流}/{包}/{a}-{b}.bin` | 一包里第 a 到 b 条（不含 b），打包好的。满了的包只整包给：缓存才答得了 |
 | `POST /api/v4/push/{流}` | 打包好的条目，最多一包，解开最多 8 MB → `{"results": [...]}`，每条一个：`new`、`known`（算数的账里有了）、`later`（今天这个地址的份额满了，或者节点刚启动）、`refused`（本站不收），或者哪里不对 |
 | `POST /api/v4/announce` | `{"url": "https://本站", "peers": ["https://...", ...], "head": 链头}`，各自可省，不能都省。`head` 是自己手里对方那本账的链头：对方缺了一段时，靠它知道（见“账”）→ `{"url": 结果, "peers": {"added": 个数, "known": 个数, "later": 个数, "refused": 个数}}`（没给 `url` 就没有那一项）。`url` 的结果是 `added`（核对通过，已关注）、`known`（已经关注）、`later`（到了限额，以后再报）或没通过的原因；`peers` 按这四种计数，同一个地址只算一次，核对过的 `url` 列出的节点也算在里面 |
-| `GET /api/v2/release/latest.json`、`GET /api/v2/release/<文件>` | 路径固定，不跟接口版本走：已经装好的浮窗只认得它。浮窗最新发布的镜像：签名的清单和它指的三个压缩包（已装浮窗用的更新包，新玩家下载的带 Python 运行环境的完整包，节点自己的程序），节点每小时从关注的节点和 GitHub 取一次。浮窗先问节点再问 GitHub，自己核对签名和哈希，所以节点只能不给某个版本，改不了它。没有镜像时是 404。浮窗取 `latest.json` 时在 `User-Agent` 里写自己的版本（`TavernCompass/20261224.1942`），节点按天累计各版本来查的次数（见“管理和隐私”） |
+| `GET /release/latest.json`、`GET /release/<文件>` | 浮窗最新发布的镜像：签名的清单和它指的四个压缩包（已装浮窗用的更新包，新玩家下载的带 Python 运行环境的完整包，节点自己的程序，出牌网络），节点每小时从关注的节点和 GitHub 取一次。不在 `/api/` 下面，因为它不跟接口版本走：装好的浮窗一直到这里来查更新（旧地址 `/api/v2/release/` 只留给旧浮窗，见 [release.md](release.md)）。浮窗先问节点再问 GitHub，自己核对签名和哈希，所以节点只能不给某个版本，改不了它。没有镜像时是 404。浮窗取 `latest.json` 时在 `User-Agent` 里写自己的版本（`TavernCompass/20261224.1942`），节点按天累计各版本来查的次数（见“管理和隐私”） |
 
 没有的是 404，格式不对是 422，太大是 413（提交 1 MB，其余 64 KB）。接口里没有统计和攻略排名：浮窗用自己那份算，不必相信任何一个节点算的数。
 
@@ -200,8 +200,8 @@ python -m compassnode load 社区.zip
 | `node.bin`（不带 `probe`）、`/api/web/*`、页面外壳，状态 200 | `public, max-age=60` |
 | `GET /api/web/guides/{id}`（带这位访问者赞没赞过） | `private, no-cache` |
 | `GET /healthz`（节点好不好，给 Docker 和监控用，不跟接口版本走） | `no-store` |
-| `/_app/immutable/*`、`GET /api/v2/release/<压缩包>`（文件名里有哈希或版本号） | `public, max-age=31536000, immutable` |
-| `GET /api/v2/release/latest.json`（CDN 不缓存，节点要数各版本来查的次数） | `private, max-age=300` |
+| `/_app/immutable/*`、`GET /release/<压缩包>`（文件名里有哈希或版本号） | `public, max-age=31536000, immutable` |
+| `GET /release/latest.json`（CDN 不缓存，节点要数各版本来查的次数） | `private, max-age=300` |
 | 所有 `POST`、出错的响应 | `no-store` |
 
 节点自己算的统计和排名：用到的那几种条目变了才重算，最多 10 分钟一次，在后台重算，期间照旧返回上一份；本站网页上发布、点赞和撤回立即生效，站长在命令行里下架和屏蔽最迟十分钟后不再列出。

@@ -17,7 +17,7 @@
 	<a
 		class="btn"
 		class:btn-gold={gold}
-		href="/api/v2/release/{encodeURIComponent(release.file)}"
+		href="/release/{encodeURIComponent(release.file)}"
 		download={release.file}
 		data-sveltekit-reload
 		title="{release.file}  {(release.size / 1048576).toFixed(1)} MB"

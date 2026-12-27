@@ -20,7 +20,7 @@
 		['GET /api/v4/items/{key}/{stream}/{tile}/{a}-{b}.bin', t('账里的一包数据（压缩好的二进制），永远不变')],
 		['POST /api/v4/push/{stream}', t('提交对局、操作记录或签了名的攻略和赞（压缩好的二进制）')],
 		['POST /api/v4/announce', t('介绍知道的社区站（社区站也报上自己的网址），核对后加入同步')],
-		['GET /api/v2/release/latest.json', t('浮窗最新版本的镜像')]
+		['GET /release/latest.json', t('浮窗最新发布的镜像：签了名的清单，里面写着压缩包的文件名')]
 	];
 	// Texts with a file name, a setting or a link inside.
 	const install = words(

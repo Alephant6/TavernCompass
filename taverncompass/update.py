@@ -255,10 +255,14 @@ def install_runtime(data: bytes, rel: dict, root: Path) -> Path:
 ASK = 8  # seconds a source has to say what is newest: GitHub often does not answer in China, and an overlay may wait for this
 
 
+# Where a node keeps the releases it mirrors. Not under its API, whose version changes: installed overlays ask here for good.
+MIRROR = "/release/"
+
+
 def sources(nodes) -> list[tuple[str, str]]:
     """(manifest URL, base for the zips): the community nodes first (closer, and they mirror releases),
     then the GitHub release."""
-    out = [(n.rstrip("/") + "/api/v2/release/latest.json", n.rstrip("/") + "/api/v2/release/") for n in nodes or []]
+    out = [(n.rstrip("/") + MIRROR + "latest.json", n.rstrip("/") + MIRROR) for n in nodes or []]
     out.append((REPO + "/latest/download/latest.json", REPO + "/download/v{version}/"))
     return out
 

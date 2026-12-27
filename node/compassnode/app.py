@@ -333,7 +333,8 @@ def api_announce(request: Request, body: Json):
     return finder.announced(url, listed, lambda: _take(client, "announce"))
 
 
-@app.get("/api/v2/release/{name}")
+@app.get(update.MIRROR + "{name}")
+@app.get("/api/v2/release/{name}", include_in_schema=False)  # all that overlays up to 20261227.1138 know (docs/release.md)
 def api_release(name: str, request: Request):
     """The overlay's newest release, mirrored (release.py): latest.json and the zips it names (their
     names carry the version, so they never change). An overlay that asks for latest.json says its own
@@ -526,7 +527,7 @@ def _shell(status: int = 200, *data: str):
     path asks for, so that the browser fetches it along with the app's script instead of after it."""
     if not (STATIC / "index.html").is_file():
         return PlainTextResponse("网页还没有构建：在 node/web 里运行 pnpm build", status_code=503)
-    wanted = ["/api/web/site", "/api/v2/release/latest.json", *(f"/api/web/{d}" for d in data)]
+    wanted = ["/api/web/site", update.MIRROR + "latest.json", *(f"/api/web/{d}" for d in data)]
     return FileResponse(STATIC / "index.html", status_code=status, headers={
         "Link": ", ".join(f"<{url}>; rel=preload; as=fetch; crossorigin=anonymous" for url in wanted)})
 

@@ -22,7 +22,7 @@ export interface Site {
 	licenses: string[];
 }
 
-/** The overlay release this site mirrors (/api/v2/release/latest.json). */
+/** The overlay release this site mirrors (/release/latest.json). */
 export interface Release {
 	version: string;
 	file: string;

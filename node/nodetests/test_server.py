@@ -172,16 +172,17 @@ class NodeTest(unittest.TestCase):
         def fetch(url, limit, v):
             fetched.append(url.rsplit("/", 1)[1])
             return upstream[url.rsplit("/", 1)[1]]
-        self.assertEqual(self.client.get("/api/v2/release/latest.json").status_code, 404)
+        self.assertEqual(self.client.get("/release/latest.json").status_code, 404)
         with mock.patch.object(update, "fetch", fetch), mock.patch.object(update, "RELEASE_KEYS", (KEY,)):
             self.assertEqual(self.app.mirror.refresh(), "20261217.0100")
             self.assertIsNone(self.app.mirror.refresh())  # already here
             self.assertEqual(fetched.count("TavernCompass-20261217.0100.zip"), 1)
             for name, data in upstream.items():  # the manifest, the update and the full download for new players
-                r = self.client.get(f"/api/v2/release/{name}")
+                r = self.client.get(f"/release/{name}")
                 self.assertEqual(r.content, data)
                 self.assertEqual(r.headers["cache-control"],  # a zip's name has the version: it never changes
                                  self.app.MANIFEST if name == "latest.json" else self.app.FOREVER)
+                self.assertEqual(self.client.get(f"/api/v2/release/{name}").content, data)  # where installed overlays ask
             (self.app.mirror.dir / "TavernCompass-20261217.0100.zip").unlink()  # mirrored before there was one
             self.assertEqual(self.app.mirror.refresh(), "20261217.0100")
             upstream = release("20261218.0100")
@@ -189,8 +190,8 @@ class NodeTest(unittest.TestCase):
             self.assertEqual(fetched.count(said["file"]), 1)  # both releases go with the same network
         self.assertEqual(sorted(p.name for p in self.app.mirror.dir.iterdir()),
                          ["TavernCompass-20261218.0100-update.zip", "TavernCompass-20261218.0100.zip", said["file"], "latest.json"])
-        self.assertEqual(self.client.get("/api/v2/release/TavernCompass-20261217.0100.zip").status_code, 404)
-        self.assertEqual(self.client.get("/api/v2/release/app.py").status_code, 404)
+        self.assertEqual(self.client.get("/release/TavernCompass-20261217.0100.zip").status_code, 404)
+        self.assertEqual(self.client.get("/release/app.py").status_code, 404)
 
     def test_version_checks(self):
         """Overlays asking for the newest release are counted by day and version, nobody else is."""
@@ -200,9 +201,9 @@ class NodeTest(unittest.TestCase):
         manifest.write_text("{}")
 
         def ask(agent, name="latest.json"):
-            self.assertEqual(self.client.get(f"/api/v2/release/{name}", headers={"User-Agent": agent}).status_code, 200)
+            self.assertEqual(self.client.get(f"/release/{name}", headers={"User-Agent": agent}).status_code, 200)
         with mock.patch.object(self.app.mirror, "file", lambda name: manifest), running(self.app.app) as port:
-            update.fetch(f"http://127.0.0.1:{port}/api/v2/release/latest.json", 100, "20261224.1942")  # as the overlay asks
+            update.fetch(f"http://127.0.0.1:{port}/release/latest.json", 100, "20261224.1942")  # as the overlay asks
             ask("TavernCompass/20261224.1942")
             ask("TavernCompass/20261223.1125")
             ask("TavernCompass/0")  # a source download

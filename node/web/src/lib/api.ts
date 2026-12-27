@@ -41,13 +41,13 @@ export async function post<T>(
 	return { ok: r.ok, status: r.status, data };
 }
 
-/** The overlay's newest release as this site mirrors it (GET /api/v2/release/latest.json), or
+/** The overlay's newest release as this site mirrors it (GET /release/latest.json), or
  * null when it mirrors none: the full download for new players (with the Python it runs on). The
  * node serves only a manifest that passes update.manifest_body, and the overlay checks the
  * signature itself; the page only needs the file name to link to. */
 export async function release(f: Fetch): Promise<Release | null> {
 	try {
-		const r = await f('/api/v2/release/latest.json', { headers: { accept: 'application/json' } });
+		const r = await f('/release/latest.json', { headers: { accept: 'application/json' } });
 		if (!r.ok) return null;
 		const body = JSON.parse((await r.json()).body);
 		return { version: body.version, file: body.full.file, size: body.full.size };
