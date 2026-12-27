@@ -40,13 +40,14 @@ import torch.nn.functional as F
 
 import tcarena
 from .exam import KINDS, LED, Exams, as_players, summary
-from .lobbies import HUMAN, LIVE_RULES, TACTICS, arenas, bend_of
+from .lobbies import HUMAN, LIVE_RULES, TACTICS, arenas, bend_of, families_of
 from .model import UTILITY, critic_of, expected_utility, net_of
 from .play import SPENT, Rows, Turns, compiled, finish, finite, player, tick, tokens_for
 from .run import begin, print_to
 
 EVAL_SEED = 31
 TIER_TURNS = [8, 10]  # the tavern tiers a log line reports
+BUY = 8  # the first of the eight purchases among the actions (engine/src/actions.rs)
 ADDED = ("words", "heed", "goal", "worth", "copies", "gift", "more", "grown", "tally", "seen", "theirs")  # the inputs sim/src/comp.rs observe adds, and --heed's head, what is written on the cards
 
 
@@ -105,6 +106,43 @@ class Feed:
             event.record()
             yield (finite(x["floats"]), x["cards"].long(), x["mask"], x["action"].long(), x["logp"], x["bias"].float(), x["adv"], x["ret"], x["heed"],
                    x["place"].long() - 1, x["damage"].long(), x["stray"])
+
+
+class Practice:
+    """The families of cards that seats practise with (Arena.set_practice), each as often as the network passes its cards when it is free
+    to: what it has come to buy by itself makes room for the rest."""
+    USUAL = 0.03  # of the times one can buy a card, real players do so
+
+    def __init__(self, share, lines, book, arenas, net):
+        self.share, self.arenas, self.shop, self.families = share, arenas, slice(*net.cs["shop"]), families_of(lines, book)
+        self.size, number = net.text.shape[0], {c: i for i, (c, *_) in enumerate(tcarena.cards())}
+        self.of = [np.array([number[c] for c in (*f["core"], *f.get("support", ())) if c in number]) for f in self.families]
+        self.stood, self.taken = np.zeros((2, self.size))
+        self.assign()
+
+    def assign(self):
+        """How much each family is still in need of practice, 0 to 1, told to the arenas; they must be at rest."""
+        need = np.clip(1 - self.taken / np.maximum(self.stood, 1) / self.USUAL, 0, 1)
+        self.need = np.array([need[of].mean() for of in self.of])
+        for a in self.arenas:
+            a.set_practice(self.share, json.dumps(self.families), (self.need + 0.02).tolist())
+
+    def note(self, rows, look=65536):
+        """A round's purchases that nobody made it do, of some of its decisions; earlier rounds fade."""
+        idx = np.random.choice(rows.n, min(look, rows.n), replace=False)
+        idx = np.sort(idx[rows["stray"][idx] == 0])
+        cards, mask = rows.seen(idx, "cards", "mask")
+        at, slot = np.nonzero(mask[:, BUY:BUY + 8] & (cards[:, self.shop] > 0))
+        card = cards[:, self.shop][at, slot] % self.size  # a stranger's number is past all others
+        took = rows["action"][idx][at] == BUY + slot
+        for total, x in ((self.stood, card), (self.taken, card[took])):
+            total *= 0.9
+            total += np.bincount(x, minlength=self.size)
+        self.assign()
+        done = [x for a in self.arenas for x in a.take_practised()]
+        place = lambda on: round(float(np.mean([p for _, p, o in done if o == on] or [np.nan])), 2)  # noqa: E731
+        return {"seats": len(done), "place": place(False), "place_on": place(True), "forced": round(float(rows["stray"].mean()), 4),
+                "need": round(float(self.need.mean()), 3), "passed": int(((self.stood >= 50) & (self.taken < 0.01 * self.stood)).sum())}
 
 
 def explained(b):
@@ -183,6 +221,8 @@ def main():
     ap.add_argument("--doubt", action="store_true", help="--keep by |advantage| x (1 - the chance the action had)")
     ap.add_argument("--sure", type=float, default=1.0, help="of --keep, the policy skips actions that had more than this chance: at 0.99 about half, "
                                                             "which hardly move it, and the learning takes half as long")
+    ap.add_argument("--practise", type=float, default=0.0, help="share of the networks' seats that practise with cards that go together (Practice): they take "
+                    "every one they are offered, which the policy does not learn from, and learn what to do with them")
     ap.add_argument("--stray", type=float, default=0.0, help="share of the decisions at which another kind of action than the policy's is tried (Arena.set_stray)")
     ap.add_argument("--batch", type=int, default=4096)
     ap.add_argument("--micro", type=int, default=1024, help="rows a backward pass takes at once, half for the policy (gradients add up to --batch of each)")
@@ -262,6 +302,7 @@ def main():
         a.set_utility(UTILITY.tolist())
         a.set_stray(args.stray)
         a.set_strange(args.strange)
+    practice = Practice(args.practise, exams.train, exams.book[0], [*chain(*kinds.values())], net) if args.practise else None
     league = int(args.games // args.groups * args.league)
     groups = [[(a, league if name == "self" else 0) for name in kinds for a in kinds[name][j:j + 1]] for j in range(args.groups)]
     heed_weight = state.get("heed", args.heed)
@@ -402,6 +443,8 @@ def main():
                **{k: round(float(x.mean()), 4) for k, x in acc.items()}, "kl_end": round(kl_end, 5),
                "explained": explained(b),
                "spent": {k: round(x, 1) for k, x in SPENT.items()}}
+        if practice:
+            rec["practice"] = practice.note(rows)
         if args.heed:
             kept = float(np.mean([x for a in chain(*kinds.values()) for x in a.take_kept()] or [args.kept]))
             rec.update({"kept": round(kept, 3), "heed": round(heed_weight, 3)})

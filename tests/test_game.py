@@ -8,7 +8,7 @@ import time
 import unittest
 
 from taverncompass import events as ev, pool
-from taverncompass.game import Tracker, _merged, _minion_input
+from taverncompass.game import DRAG_SELL, HUM, Tracker, _merged, _minion_input, _play_minions
 from taverncompass.logparse import Entity, PowerLog
 from taverncompass.panels import between, ingame
 
@@ -396,6 +396,42 @@ class MagnetizedTest(unittest.TestCase):
         host = Entity(2, "BG26_146")
         self.assertEqual(_minion_input(host, [own, copy])["ench"], ["BG26_146e2"])
         self.assertNotIn("ench", _minion_input(host, [own]))
+
+    def test_as_many_as_were_seen_to_come(self):
+        """Each one magnetized counts, and next turn's copy of the enchantment goes on from there. The numbers alone
+        do not say it: the second of the two Auto Assemblers here was 5/5."""
+        t = Tracker()
+        t.set_log_path(FOLDER)
+        t.feed_lines(fixture_bytes().decode("utf-8").splitlines(keepends=True))
+        got = {(e.card_id, e.merged, e.tag("TAG_SCRIPT_DATA_NUM_1")) for e in t.parser.game.entities.values()
+               if e.merged and e.card_id in ("BG32_172e", "BG26_146e2")}
+        self.assertEqual(got, {("BG26_146e2", 1, "2"), ("BG26_146e2", 2, "4"), ("BG26_146e2", 3, "6"),
+                               ("BG32_172e", 1, "2"), ("BG32_172e", 2, "7")})
+
+
+class LeavingTest(unittest.TestCase):
+    """What the log still has on the board and the game has not."""
+
+    def test_a_minion_sold_is_off_the_board_at_once(self):
+        lines = fixture_bytes().decode("utf-8").splitlines(keepends=True)
+        sale = next(i for i, l in enumerate(lines) if "GameState" in l and "BlockType=PLAY" in l and f"cardId={DRAG_SELL}" in l)
+        t = Tracker()
+        t.set_log_path(FOLDER)
+        t.feed_lines(lines[:sale])
+        game = t.parser.game
+        before = _play_minions(game)
+        t.feed_lines(lines[sale:sale + 1])
+        self.assertIn(game.sold, [m.id for m in before])
+        self.assertIn(game.sold, game.in_play)  # as it stays while a choice its sale opened is unanswered
+        self.assertEqual([m.id for m in _play_minions(game)], [m.id for m in before if m.id != game.sold])
+
+    def test_a_humming_birds_attack_ends_with_the_combat(self):
+        host, hum = Entity(2, "BG26_805"), Entity(3, HUM)
+        host.tags.update({"ATK": "4", "HEALTH": "6"})
+        hum.tags.update({"CARDTYPE": "ENCHANTMENT", "TAG_SCRIPT_DATA_NUM_1": "1"})
+        m = _minion_input(host, [hum])
+        self.assertEqual((m["atk"], m["hp"]), (3, 6))
+        self.assertNotIn("ench", m)
 
 
 class TransformTest(unittest.TestCase):

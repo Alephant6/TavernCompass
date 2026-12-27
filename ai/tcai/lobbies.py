@@ -132,6 +132,19 @@ def book_of(folder):
     return json.dumps([comp_request(c) for c in b.comps if len(c.core) > 1]), json.dumps(comp_request(None))
 
 
+def families_of(lines, book):
+    """What seats can practise with (Arena.set_practice), as comps: the guides of `book`, and the minions of the last board from turn 7
+    on of every player of `lines` who came in the top half with four of the pool's minions or more on it."""
+    from taverncompass import cards
+    from taverncompass.cardart import plain
+    pool, last = {c for c, _, kind, tier, _, duos in cards.pool() if kind == "MINION" and tier and not duos}, {}
+    for r in map(json.loads, lines.splitlines()):
+        own = sorted({plain(m["card"]) for m in r["side"].get("minions", [])} & pool)
+        if r["turn"] >= 7 and (r["place"] or 8) <= 4 and len(own) >= 4 and r["turn"] >= last.get(r["who"], (0,))[0]:
+            last[r["who"]] = r["turn"], own
+    return json.loads(book) + [{"core": own} for own in sorted({tuple(x[1]) for x in last.values()})]
+
+
 def on_turns(lines, first, last):
     """The boards of `lines` of the turns `first` to `last`."""
     return "\n".join(x for x in lines.splitlines() if first <= json.loads(x)["turn"] <= last)
