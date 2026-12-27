@@ -25,7 +25,7 @@
 	// Texts with a file name, a setting or a link inside.
 	const install = words(
 		t(
-			'酒馆罗盘是炉石传说酒馆战棋的开源浮窗（Windows）：致命提醒、战斗模拟、对手阵容、流派攻略提示。下载后解压， 双击文件夹里的 {x}，不用另装 Python。'
+			'酒馆罗盘是炉石传说酒馆战棋的开源浮窗（Windows）：出牌建议、致命提醒、战斗模拟、对手阵容、流派攻略提示。下载后解压， 双击文件夹里的 {x}，不用另装 Python。'
 		)
 	);
 	const connected = words(

@@ -76,7 +76,9 @@
 	<div class="cta">
 		<Download release={data.release} gold />
 		<a class="btn" href="/guides">{t('看流派攻略')}</a>
-		<p class="faint">{t('浮窗：致命提醒、战斗模拟、对手阵容、攻略提示')}<br />{t('Windows 版 免费开源')}</p>
+		<p class="faint">
+			{t('浮窗：出牌建议、致命提醒、战斗模拟、对手阵容、攻略提示')}<br />{t('Windows 版 免费开源')}
+		</p>
 	</div>
 </section>
 
