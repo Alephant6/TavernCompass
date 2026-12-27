@@ -2637,7 +2637,7 @@ impl Game {
         }
     }
 
-    /// Leave a visit to the Timewarp whatever could still be bought (only the tests do): the turn starts.
+    /// Leave a visit to the Timewarp whatever could still be bought (the game itself never does): the turn starts.
     pub fn leave_visit(&mut self, p: PlayerId) {
         if self.players[p].turn_due {
             self.players[p].pending.clear();

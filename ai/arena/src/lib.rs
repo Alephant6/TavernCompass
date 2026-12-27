@@ -337,6 +337,7 @@ fn take_over(g: &mut Game, start: &[Option<(u32, u64)>; SEATS], sides: &BTreeMap
             s.minions.iter().filter(|m| out(m)).count() <= 1
         };
         let Some(s) = (0..24).map(|k| &from[(mix(draw, k) % from.len() as u64) as usize]).find(|s| fits(s)) else { continue };
+        g.leave_visit(p); // its turn begins first: one held up by a visit to the Timewarp hides the Tavern
         put_real(g, p, s, true);
         let (t, top) = (g.players[p].tier, g.cfg.max_regular_tier);
         g.players[p].upgrade_cost = if t < top { g.cfg.upgrade_costs[t as usize - 1] - (draw >> 32) as i32 % 3 } else { 0 };
@@ -774,6 +775,7 @@ fn real_turn(g: &mut Game, p: usize, track: &Track) -> bool {
         guard += 1;
         let a = bot::choose_action(g, p);
         if g.apply(p, a).is_err() {
+            g.leave_visit(p); // clears the choice too, and starts the turn it held up
             g.players[p].pending.clear();
         }
     }
