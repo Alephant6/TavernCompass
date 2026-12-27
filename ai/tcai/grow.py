@@ -151,7 +151,7 @@ def main():
                 for g in o.param_groups:
                     g["lr"] = args.lr * min(1.0, (i / args.batch + 1) / 32 if seen == 0 else 1.0) * (0.05 + 0.95 * 0.5 * (1 + math.cos(math.pi * at)))
             for j in range(i, i + args.batch, args.micro):
-                f, c, m = (torch.from_numpy(rows[k][order[j:j + args.micro]]).cuda() for k in ("floats", "cards", "mask"))
+                f, c, m = (torch.from_numpy(x).cuda() for x in rows.seen(order[j:j + args.micro], "floats", "cards", "mask"))
                 f, c = finite(f), c.long()
                 with torch.autocast("cuda", torch.bfloat16):
                     with torch.no_grad():

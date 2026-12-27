@@ -1,6 +1,9 @@
 <script lang="ts">
+	import { t } from '#lib/i18n.ts';
+
 	// A tavern tier, drawn like a small shield with its number (0: not in the shop pool).
 	let { tier, size = 18 }: { tier: number; size?: number } = $props();
+	const label = $derived(tier ? t('{tier} 级', { tier }) : t('不在卡池'));
 </script>
 
 <span
@@ -8,8 +11,8 @@
 	style:width="{size}px"
 	style:height="{size}px"
 	style:font-size="{Math.round(size * 0.62)}px"
-	title={tier ? `${tier} 级` : '不在卡池'}
-	aria-label={tier ? `${tier} 级` : '不在卡池'}
+	title={label}
+	aria-label={label}
 >
 	{tier || '·'}
 </span>

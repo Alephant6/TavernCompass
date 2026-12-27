@@ -6,6 +6,8 @@ import os
 import sys
 from pathlib import Path
 
+from .i18n import t
+
 APP_DIR = Path(os.environ.get("APPDATA", Path.home() / ".config")) / "TavernCompass"
 COMMUNITY_STATS = "community_stats.json"  # written by the community sync (share.Sync)
 COMP_RATINGS = "comp_ratings.json"  # comp id -> its rating learned from games (share.Sync.write_ratings)
@@ -28,7 +30,7 @@ def load_config() -> dict:
             cfg = json.load(f)
         return cfg if isinstance(cfg, dict) else {}
     except (OSError, ValueError) as e:
-        print(f"config.json 无法读取，使用默认设置：{e}", file=sys.stderr)
+        print(t("config.json 无法读取，使用默认设置：{error}", error=e), file=sys.stderr)
         return {}
 
 

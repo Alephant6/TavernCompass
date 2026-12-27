@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from . import layout
 from .config import save_config
+from .i18n import EN, ZH, language, t
 from .logwatch import Tail
 from .panels.lobby import leaderboard_slot, slot_top
 from .session import Session
 
+
+OTHER = {ZH: "English", EN: "中文"}  # the menu's row for the other language, in it
 
 # The windows' keys in config.json (position: key + "x", "y", "bottom"); "" is the main window.
 WINDOW_KEYS = ("", "lobby_", "tiers_", "banner_", "guide_", "hover_")
@@ -19,6 +22,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
 
     from . import cardart, follow, memory
     from .config import APP_DIR
+    from .update import restart
     from .overlay import (CardPopup, ForegroundWatch, Marker, Overlay, PopupMenu, char_at, enable_dpi_awareness,
                           restack)
 
@@ -88,6 +92,13 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
         if cfg[follow.FOLLOW] and not follow.waiter_running():
             follow.start_waiter()
 
+    def change_language():
+        """Names are read in one language from the start on (i18n.py): start again in the other."""
+        cfg["language"] = ZH if language() == EN else EN
+        save_config(cfg)
+        restart()
+        root.quit()
+
     def switch(toggle):
         """A switch of the menu: the main window's buttons show the same switches."""
         def flip():
@@ -98,25 +109,27 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
     def menu():
         """The switches and actions of the right-click menu (PopupMenu rows). Connecting to nodes,
         uploading and updating are set in config.json (nodes, share_enabled, auto_update)."""
-        rows = [("全体对手", cfg.get("show_lobby", False), toggle_lobby),
-                ("战斗模拟", cfg.get("show_fight", True), toggle_fight),
-                ("随从表", cfg.get("show_tiers", False), toggle_tiers)]
+        rows = [(t("全体对手"), cfg.get("show_lobby", False), toggle_lobby),
+                (t("战斗模拟"), cfg.get("show_fight", True), toggle_fight),
+                (t("随从表"), cfg.get("show_tiers", False), toggle_tiers)]
         if session.advisor is not None:
-            rows.append(("出牌建议", cfg.get("advise", True), toggle_advice))
-        rows += [("指头像看阵容", cfg.get("hover_boards", True), toggle_hover),
-                 ("指卡名看卡图", cfg.get("card_art", True), toggle_art),
-                 ("自动识别种族", cfg.get("read_memory", True), toggle_memory)]
+            rows.append((t("出牌建议"), cfg.get("advise", True), toggle_advice))
+        rows += [(t("指头像看阵容"), cfg.get("hover_boards", True), toggle_hover),
+                 (t("指卡名看卡图"), cfg.get("card_art", True), toggle_art),
+                 (t("自动识别种族"), cfg.get("read_memory", True), toggle_memory)]
         if leave is not None:
-            rows.append(("随炉石自动开关", cfg.get(follow.FOLLOW, True), toggle_follow))
+            rows.append((t("随炉石自动开关"), cfg.get(follow.FOLLOW, True), toggle_follow))
         rows = [(label, on, switch(toggle)) for label, on, toggle in rows]
-        return [*rows, None, ("浮窗放回原位", None, reset_positions)]
+        rows += [None, (t("浮窗放回原位"), None, reset_positions)]
+        return rows + [(OTHER[language()], None, change_language)]
 
     toggles = {"win:lobby": toggle_lobby, "win:tiers": toggle_tiers, "win:fight": toggle_fight}
 
     def buttons():
         """The main window's title strip: open and close the other windows with a click."""
-        return [("对手", cfg.get("show_lobby", False), "win:lobby"), ("随从", cfg.get("show_tiers", False), "win:tiers"),
-                ("模拟", cfg.get("show_fight", True), "win:fight")]
+        return [(t("对手|title"), cfg.get("show_lobby", False), "win:lobby"),
+                (t("随从"), cfg.get("show_tiers", False), "win:tiers"),
+                (t("模拟"), cfg.get("show_fight", True), "win:fight")]
 
     def on_action(name: str):
         if name in toggles:
@@ -146,7 +159,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
     card_win = CardPopup(tk.Toplevel(root))  # the picture of a card named where the mouse is
     card_win.set_visible(False)
     popup.set_visible(False)
-    art = cardart.ArtCache(APP_DIR / "cards")
+    art = cardart.ArtCache(APP_DIR / cardart.FOLDER[language()])
     fg = ForegroundWatch()
     hover_at = {"slot": None, "panel": None}
     drawn: dict = {}  # what each window shows: the panel object it drew last
@@ -307,7 +320,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
             if updater is not None and updater.ready and updater.enabled and fg.hearthstone_rect() is None:
                 running = not memory.IS_WIN or memory.find_pid() is not None
                 if session.idle() and running or not running and not (leave is not None and leave.following()):
-                    updater.restart()
+                    restart()
                     root.destroy()
                     return
         except Exception:  # keep the loop alive; the error goes to error.log

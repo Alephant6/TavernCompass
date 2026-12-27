@@ -5,7 +5,8 @@ import re
 
 from dataclasses import asdict, dataclass, field
 from .. import cards
-from ..events import BgGame, RACE_ZH
+from ..events import BgGame, race_name
+from ..i18n import english, t
 
 
 @dataclass
@@ -57,35 +58,40 @@ def fmt_pct(v):
 TIER_MARK = "①②③④⑤⑥⑦"
 
 
-LINE_CHARS = 10  # characters a line in the narrow windows beside the play area
+LINE_CHARS = 10  # characters a line in the narrow windows beside the play area (`chars`)
+
+
+def chars(n: int) -> int:
+    """As many characters as take the width of n Chinese ones."""
+    return n * 2 if english() else n
 
 
 def tiered_pairs(names) -> list[tuple[str, str]]:
     """(marked, name) by tavern tier: ("③拔线机", "拔线机")."""
     tiers = cards.tier_by_name()
     marked = [(tiers.get(n, 0), i, n) for i, n in enumerate(names)]
-    return [((TIER_MARK[t - 1] if 1 <= t <= 7 else "") + n, n) for t, _, n in sorted(marked)]
+    return [((TIER_MARK[t - 1] if 1 <= t <= 7 else "") + cards.short(n), n) for t, _, n in sorted(marked)]
 
 
 def card_rows(label: str, names, style: str = "", lit=(), lit_style: str = "hot") -> list:
     """Cards by tavern tier, as many a line as fit (the windows sit in the strips beside the game).
     Those in `lit` (in the shop now) stand out in `lit_style`."""
     rows = []
-    for i, line in enumerate(pack_lines(tiered_pairs(names), LINE_CHARS, text=lambda p: p[0])):
+    for i, line in enumerate(pack_lines(tiered_pairs(names), chars(LINE_CHARS), text=lambda p: p[0])):
         parts = [Cell(m, lit_style if n in lit else style) for m, n in line] if any(n in lit for _, n in line) else []
         rows.append([Cell(label if i == 0 else "", "dim"), Cell(SEP.join(m for m, _ in line), style, parts=parts)])
     return rows
 
 
 def watched(title: str, game: BgGame) -> str:
-    return f"观战 {title}" if game.spectated else title
+    return t("观战 {title}", title=title) if game.spectated else title
 
 
 def board_summary(board, tribes_shown: int = 3) -> str:
     """e.g. "龙×3 野兽  26/27": tribes by count, then total attack/health."""
     from collections import Counter
     races = Counter(r for m in board for r in m.races if r != "ALL")
-    tribes = " ".join(RACE_ZH.get(r, r) + (f"×{n}" if n > 1 else "") for r, n in races.most_common(tribes_shown))
+    tribes = " ".join(race_name(r) + (f"×{n}" if n > 1 else "") for r, n in races.most_common(tribes_shown))
     total = f"{sum(m.atk for m in board)}/{sum(m.health for m in board)}"
     return f"{tribes}  {total}" if tribes else total
 
@@ -96,8 +102,8 @@ KEY_SHORT = {"DIVINE_SHIELD": "盾", "TAUNT": "嘲", "REBORN": "生", "POISONOUS
 
 def minion_text(m) -> str:
     """e.g. "6/7 獠牙露营者[盾嘲]"; golden ones are marked 金."""
-    keys = "".join(KEY_SHORT[k] for k in m.keywords if k in KEY_SHORT)
-    return f"{m.atk}/{m.health} {'金' if m.golden else ''}{m.name}{f'[{keys}]' if keys else ''}"
+    keys = "".join(t(KEY_SHORT[k]) for k in m.keywords if k in KEY_SHORT)
+    return f"{m.atk}/{m.health} {t('金') if m.golden else ''}{cards.short(m.name)}{f'[{keys}]' if keys else ''}"
 
 
 def board_lines(board, per_row=3) -> list[str]:
@@ -112,8 +118,17 @@ def hp_text(health: int | None, armor: int = 0) -> str:
     return f"{health - armor}+{armor}" if armor > 0 else str(health)
 
 
-def ago_text(turns: int) -> str:
-    return "本回合" if turns <= 0 else f"{turns} 回合前"
+def ago_text(turns: int, narrow: bool = False) -> str:
+    """`narrow`: in as few letters as English can, for the strips beside the game."""
+    if narrow and turns > 0:
+        return t("{n} 回合前|narrow", n=turns)
+    return t("本回合|narrow" if narrow else "本回合") if turns <= 0 else t("1 回合前") if turns == 1 else t("{n} 回合前", n=turns)
+
+
+def place_text(place: int) -> str:
+    if english():
+        return f"{place}{ {1: 'st', 2: 'nd', 3: 'rd'}.get(place, 'th')}"
+    return f"第 {place} 名"
 
 
 RESULT_ZH = {"W": "胜", "L": "负", "T": "平"}
@@ -121,22 +136,22 @@ RESULT_ZH = {"W": "胜", "L": "负", "T": "平"}
 
 def result_text(r) -> str:
     if r.result == "W":
-        return "胜" + (f" {r.dealt}" if r.dealt else "")
+        return t("胜") + (f" {r.dealt}" if r.dealt else "")
     if r.result == "L":
-        return f"负 -{r.taken}"
-    return RESULT_ZH.get(r.result, "—")
+        return f"{t('负')} -{r.taken}"
+    return t(RESULT_ZH[r.result]) if r.result in RESULT_ZH else "—"
 
 
 def record_text(game: BgGame) -> str:
     res = game.results()
-    return f"{res.count('W')}胜 {res.count('L')}负 {res.count('T')}平"
+    return t("{w}胜 {l}负 {d}平", w=res.count("W"), l=res.count("L"), d=res.count("T"))
 
 
 def pct(x: float) -> str:
     return f"{x * 100:.0f}%"
 
 
-TOKEN = re.compile(r"[A-Za-z0-9.+\-/%~–]+|\s+|.")
+TOKEN = re.compile(r"[A-Za-z0-9.+\-/%~–'’]+|\s+|.")
 NO_LINE_START = set("，。、：；）」』·…%！？,.:;)")
 NO_LINE_END = set("第（「『(")
 TEXT_CHARS = 12  # CJK characters of free text a line in the strip windows (YaHei 8 pt, ~180 px)
@@ -151,21 +166,19 @@ def text_width(s: str) -> float:
 
 def _wrap_unit(text: str, width: float) -> list[str]:
     """Chinese breaks anywhere; a run of Latin letters or digits stays whole; closing punctuation
-    never starts a line and "第" or an opening bracket never ends one (the character next to it
+    never starts a line and "第" or an opening bracket never ends one (the character or word next to it
     moves down instead)."""
-    lines, cur = [], ""
+    lines, cur = [], []  # the tokens of the line being filled
     for tok in TOKEN.findall(text):
-        if not cur or tok.isspace() or text_width(cur + tok) <= width:
-            cur += tok if cur or not tok.isspace() else ""
+        if not cur or tok.isspace() or text_width("".join(cur) + tok) <= width or len(cur) == 1 and tok[0] in NO_LINE_START:
+            cur += [tok] if cur or not tok.isspace() else []
             continue
-        kept = cur.rstrip()
-        if len(kept) > 1 and (tok[0] in NO_LINE_START or kept[-1] in NO_LINE_END):
-            lines.append(kept[:-1].rstrip())
-            cur = cur[len(kept) - 1:] + tok if kept[-1] in NO_LINE_END else kept[-1] + tok
-        else:
-            lines.append(kept)
-            cur = tok
-    return lines + ([cur.rstrip()] if cur.strip() else [])
+        down = [tok]
+        while len(cur) > 1 and (cur[-1].isspace() or down[0][0] in NO_LINE_START or cur[-1][-1] in NO_LINE_END):
+            down.insert(0, cur.pop())
+        lines.append("".join(cur).rstrip())
+        cur = down[down[0].isspace():]
+    return lines + (["".join(cur).rstrip()] if "".join(cur).strip() else [])
 
 
 def wrap(text: str, width: float = TEXT_CHARS) -> list[str]:

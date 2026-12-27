@@ -57,6 +57,15 @@ def manifest(version: str, data: bytes, secret=SECRET, full: bytes | None = None
     return {"body": text, "sig": ed25519.sign(secret, text.encode()).hex()}
 
 
+def net_zip(network: bytes) -> tuple[bytes, dict]:
+    """The zip of an advisor's network, and what a manifest says of it."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr(update.NET, network)
+    data, holds = out.getvalue(), hashlib.sha256(network).hexdigest()
+    return data, {"file": f"TavernCompass-net-{holds[:12]}.zip", "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "holds": holds}
+
+
 def load_launcher(root: Path):
     loader = SourceFileLoader("tc_launcher", str(LAUNCHER))
     spec = importlib.util.spec_from_loader("tc_launcher", loader)
@@ -139,6 +148,59 @@ class UnpackTest(unittest.TestCase):
             (root / ".git").mkdir()
             self.assertFalse(update.Updater({}, root=root).enabled)
             self.assertFalse(update.Updater({"auto_update": False}, root=root).enabled)
+
+
+class NetworkUpdateTest(unittest.TestCase):
+    """The advisor's network is many times the program: it is fetched when it is another one, and goes with its version."""
+    V = "20261217.0100"
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.root = Path(self.dir.name)
+        (self.root / "BUILD").write_text("20261216.0000")
+        self.data = release_zip(self.V)
+        self.net, self.said = net_zip(b"new network")
+        self.serve = {"latest.json": json.dumps(manifest(self.V, self.data, net=self.said)).encode(),
+                      f"TavernCompass-{self.V}-update.zip": self.data, self.said["file"]: self.net}
+        self.fetched = []
+
+    def check(self):
+        def fetch(url, limit, version, timeout=30):
+            self.fetched.append(url.rsplit("/", 1)[1])
+            return self.serve[url.rsplit("/", 1)[1]]
+        u = update.Updater({"nodes": []}, root=self.root, runtimes=False)
+        with mock.patch.object(update, "fetch", fetch), mock.patch.object(update, "RELEASE_KEYS", (KEY,)):
+            return u.check(), u.ready
+
+    def test_another_network_comes_and_goes_with_its_version(self):
+        (self.root / update.NET).write_bytes(b"old network")
+        self.assertEqual(self.check(), (self.V, self.V))
+        self.assertEqual((self.root / update.NET).read_bytes(), b"old network")  # in use until the next start
+        launcher = load_launcher(self.root)
+        self.assertEqual(launcher.apply_staged(), self.V)
+        self.assertEqual((self.root / update.NET).read_bytes(), b"new network")
+        self.assertEqual(launcher.roll_back(), self.V)
+        self.assertEqual((self.root / update.NET).read_bytes(), b"old network")
+
+    def test_the_same_network_is_not_fetched_again(self):
+        (self.root / update.NET).write_bytes(b"new network")
+        self.assertEqual(self.check()[0], self.V)
+        self.assertEqual(self.fetched, ["latest.json", f"TavernCompass-{self.V}-update.zip"])
+
+    def test_an_installed_version_still_gets_its_network(self):
+        (self.root / "BUILD").write_text(self.V)  # updated by an overlay that knew of no networks
+        self.assertEqual(self.check(), (self.V, self.V))  # the window starts again for it
+        self.assertEqual(self.fetched, ["latest.json", self.said["file"]])
+        self.assertEqual((self.root / update.NET).read_bytes(), b"new network")
+        self.assertEqual(self.check(), (None, None))
+
+    def test_no_version_without_its_network(self):
+        self.serve[self.said["file"]] = net_zip(b"tampered")[0]
+        self.assertEqual(self.check(), (None, None))
+        self.assertFalse((self.root / ".update/ready").exists())
+        for bad in ({"file": "../x"}, {"size": update.MAX_SIZE + 1}, {"holds": None}):
+            self.assertIsNone(update.manifest_body(manifest(self.V, self.data, net={**self.said, **bad}), keys=(KEY,)), bad)
 
 
 class RuntimeUpdateTest(unittest.TestCase):

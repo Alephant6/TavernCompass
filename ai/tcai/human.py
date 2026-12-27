@@ -92,7 +92,10 @@ def build(g: games.Game, sim: Simulator) -> tuple[dict, Counter]:
     r, tally = replay_game(sim, g.trace)
     n = len(r["action"])
     table = lambda k, dt: np.array(r[k], dt).reshape(n, -1 if n else 0)  # noqa: E731
-    return {"floats": table("floats", np.float16), "cards": table("cards", np.int16), "masks": table("masks", np.bool_),
+    floats = table("floats", np.float16)
+    if g.trace["place"] not in range(1, 9) or not np.isfinite(floats).all():  # learnt from, it would end a training
+        raise ValueError(f"no such game: place {g.trace['place']}, or a number out of reach")
+    return {"floats": floats, "cards": table("cards", np.int16), "masks": table("masks", np.bool_),
             "action": np.array(r["action"], np.int16), "place": np.uint8(g.trace["place"]), "held": held_out(g.lobby)}, tally
 
 
@@ -101,6 +104,7 @@ def write(found: list[games.Game], rules: str, out: Path, bgsim: Path) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     index_path = out / "index.json"
     had, now = json.loads(index_path.read_text()) if index_path.exists() else {}, {}
+    broken = set()
     exe, sim = hashlib.sha1(bgsim.read_bytes()).hexdigest()[:12], Simulator(bgsim, rules)
     try:
         for g in found:
@@ -109,7 +113,16 @@ def write(found: list[games.Game], rules: str, out: Path, bgsim: Path) -> dict:
             if had.get(who, {}).get("key") == key and (out / f"{who}.npz").exists():
                 now[who] = had[who]
                 continue
-            arrays, tally = build(g, sim)
+            try:
+                (arrays, tally), _ = build(g, sim), boards(g.trace)
+            except Exception as e:  # one from a node may hold anything; what our own logs gave must work
+                if g.path.name.endswith("-log.json"):
+                    raise
+                print(f"{g.path.name}: {type(e).__name__}: {str(e)[:120]}")
+                broken.add(who)
+                sim.close()
+                sim = Simulator(bgsim, rules)
+                continue
             np.savez_compressed(out / f"{who}.npz", **arrays)
             now[who] = {"key": key, "samples": len(arrays["action"]), **tally}
     finally:
@@ -118,6 +131,7 @@ def write(found: list[games.Game], rules: str, out: Path, bgsim: Path) -> dict:
         if p.stem not in now:
             p.unlink()
     index_path.write_text(json.dumps(now, indent=1))
+    found = [g for g in found if player(g.lobby, g.trace["hero"]) not in broken]
     lines = {}  # two players of one lobby both saw some of its boards: each once
     for g in found:
         for b in boards(g.trace):

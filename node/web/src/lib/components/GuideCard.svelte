@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { GuideSummary } from '../types';
 	import { pct, sum } from '../format';
+	import { authorName, guideName, nm, t, ts, words } from '#lib/i18n.ts';
 	import CardChip from './CardChip.svelte';
 	import PlaceBars from './PlaceBars.svelte';
 	import RatingBadge from './RatingBadge.svelte';
@@ -11,34 +12,35 @@
 
 <article class="gc panel" class:retired={g.status === 'retired'}>
 	<header>
-		<h3><a href="/guides/{g.id}" class="stretch">{g.name}</a></h3>
+		<h3><a href="/guides/{g.id}" class="stretch">{guideName(g.id, g.name)}</a></h3>
 		<RatingBadge tier={g.tier} firm={g.firm} games={g.games} author={g.author_rating} />
 	</header>
 	<p class="meta">
-		{#each g.tribes as t (t.key)}<span class="tribe">{t.zh}</span>{:else}<span class="tribe">
-				中立
+		{#each g.tribes as r (r.key)}<span class="tribe">{nm(r.zh)}</span>{:else}<span class="tribe">
+				{t('中立')}
 			</span>{/each}
-		<span>{g.author}</span>
+		<span>{authorName(g.author)}</span>
 		<span class="num">{g.day.slice(5)}</span>
-		<span class="num" title="点赞">♥ {g.likes}</span>
-		{#if g.versions > 1}<span class="num">{g.versions} 版</span>{/if}
-		{#if role}<span class="role">{role === 'core' ? '核心' : '辅助'}</span>{/if}
-		{#if g.status === 'retired'}<span class="gone" title="已淘汰，浮窗不再推荐">{g.why}</span>{/if}
+		<span class="num" title={t('点赞')}>♥ {g.likes}</span>
+		{#if g.versions > 1}<span class="num">{t('{n} 版', { n: g.versions })}</span>{/if}
+		{#if role}<span class="role">{role === 'core' ? t('核心') : t('辅助')}</span>{/if}
+		{#if g.status === 'retired'}<span class="gone" title={t('已淘汰，浮窗不再推荐')}>{ts(g.why)}</span>{/if}
 	</p>
 	<div class="cards">
 		{#each g.core as [name, tier] (name)}<CardChip {name} {tier} />{/each}
 	</div>
 	<footer>
-		<PlaceBars places={g.places} mini label="走这个流派的人的名次" />
+		<PlaceBars places={g.places} mini label={t('走这个流派的人的名次')} />
 		{#if followers}
-			<span class="num"><b>{followers}</b> 人</span>
-			<span class="num">前四 <b>{pct(sum(g.places.slice(0, 4)) / followers)}</b></span>
+			<span class="num"><b>{followers}</b> {t('人', { n: followers })}</span>
+			<span class="num">{t('前四')} <b>{pct(sum(g.places.slice(0, 4)) / followers)}</b></span>
 		{:else}
-			<span class="faint">还没人走过</span>
+			<span class="faint">{t('还没人走过')}</span>
 		{/if}
 		{#if g.final_games}
-			<span class="num final" title="终局凑齐六成核心卡的对局和它们的平均名次">
-				成型 {g.final_games} 局 均第 <b>{g.final_avg?.toFixed(1)}</b> 名
+			{@const [before, after] = words(t('成型 {n} 局 均第 {x} 名', { n: g.final_games }))}
+			<span class="num final" title={t('终局凑齐六成核心卡的对局和它们的平均名次')}>
+				{before}<b>{g.final_avg?.toFixed(1)}</b>{after}
 			</span>
 		{/if}
 	</footer>

@@ -45,6 +45,7 @@ mod grown;
 
 #[path = "../../../sim/src/tactics.rs"]
 mod tactics;
+mod packed;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -54,6 +55,7 @@ use half::slice::HalfFloatSliceExt;
 use hsbg_engine::actions::{A_ACTIVATE, A_BUY, A_CANCEL, A_CHOOSE, A_END, A_MOVE, A_PLAY, A_SELL, N_ACTIONS, N_BOARD};
 use hsbg_engine::cards::db;
 use comp::{NET_CARDS, NET_FLOATS, choices, observe};
+use packed::Packed;
 use hsbg_engine::setup::Zone;
 use hsbg_engine::rng::Rng;
 use hsbg_engine::engine::Phase;
@@ -141,11 +143,8 @@ fn other_kind(logits: &[f32], mask: &[bool], drawn: usize, rng: &mut Rng) -> Opt
 struct Rec {
     seat: u8,
     turn: u16,
-    floats: Vec<f16>,
-    cards: Vec<u16>,
-    mask: Vec<bool>,
-    /// What the comp and the tactics added to the logits: the learner adds it too.
-    bias: Vec<f16>,
+    /// What it saw, what was legal, and what the comp and the tactics added to the logits: the learner adds it too.
+    seen: Packed,
     action: u8,
     logp: f32,
     value: f32,
@@ -153,8 +152,6 @@ struct Rec {
     stray: bool,
     /// How far the guide it plays by was foretold to be kept to (`Arena::set_heed`); none when it plays by none.
     heed: Option<f32>,
-    /// A buff's target, each tried out in the engine: `bias` says what they came to.
-    tried: bool,
 }
 
 /// A game that goes on from another's position, to see what an action there comes to (`Arena::branch`).
@@ -482,8 +479,6 @@ struct Root {
     /// The comp it plays by, and what `set_tactics` adds to its logits.
     comp: Option<Arc<comp::Comp>>,
     bias: Vec<f32>,
-    /// See `Rec::tried`.
-    tried: bool,
 }
 
 /// A decision of a finished game.
@@ -513,6 +508,50 @@ const HEEDED_FROM: u32 = 8;
 /// for eighth (tcai.model.UTILITY).
 fn by_place() -> [f32; SEATS] {
     std::array::from_fn(|k| 1.0 - 2.0 * k as f32 / 7.0)
+}
+
+/// What the decisions of a round saw (`Arena::take`), read back a few rows at a time.
+#[pyclass(frozen)]
+struct Kept(std::sync::RwLock<Vec<Option<Packed>>>);
+
+#[pymethods]
+impl Kept {
+    #[new]
+    fn new() -> Self {
+        Self(Default::default())
+    }
+
+    fn clear(&self) {
+        self.0.write().unwrap().clear();
+    }
+
+    /// The decisions `rows` (i64), in order, into arrays (as bytes) of as many rows, those that are asked for: floats f16 [OBS_FLOATS],
+    /// cards i16 [OBS_CARDS], mask u8 and bias f16 [N_ACTIONS]. On the caller's thread, which other Python threads need not wait for.
+    #[pyo3(signature = (rows, floats=None, cards=None, mask=None, bias=None))]
+    fn gather(&self, py: Python<'_>, rows: PyBuffer<u8>, floats: Option<PyBuffer<u8>>, cards: Option<PyBuffer<u8>>, mask: Option<PyBuffer<u8>>,
+              bias: Option<PyBuffer<u8>>) -> PyResult<()> {
+        let rows = numbers::<i64>(&rows)?;
+        fn part<T>(b: &Option<PyBuffer<u8>>, n: usize, each: usize) -> PyResult<&mut [T]> {
+            let x: &mut [T] = b.as_ref().map_or(Ok(&mut [][..]), |b| numbers(b))?;
+            if b.is_some() && x.len() != n * each { Err(PyValueError::new_err("another number of rows")) } else { Ok(x) }
+        }
+        let (floats, cards) = (part::<u16>(&floats, rows.len(), FLOATS)?, part::<u16>(&cards, rows.len(), NET_CARDS)?);
+        let (mask, bias) = (part::<bool>(&mask, rows.len(), N_ACTIONS)?, part::<u16>(&bias, rows.len(), N_ACTIONS)?);
+        let rows = &*rows;
+        py.detach(|| {
+            let kept = self.0.read().unwrap();
+            let (mut f, mut c) = (floats.chunks_exact_mut(FLOATS), cards.chunks_exact_mut(NET_CARDS));
+            let (mut m, mut b) = (mask.chunks_exact_mut(N_ACTIONS), bias.chunks_exact_mut(N_ACTIONS));
+            for &i in rows {
+                let x = kept.get(i as usize).and_then(Option::as_ref).ok_or_else(|| PyValueError::new_err("no such row"))?;
+                f.next().into_iter().for_each(|to| x.floats(to));
+                c.next().into_iter().for_each(|to| x.cards(to));
+                m.next().into_iter().for_each(|to| x.mask(to));
+                b.next().into_iter().for_each(|to| x.bias(to));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[pyclass]
@@ -560,8 +599,6 @@ struct Arena {
     deal_at: (u32, u8),
     /// What sim/src/tactics.rs adds to the network's logits (`set_tactics`).
     tactics: tactics::Tactics,
-    /// The share of the buffs whose targets are tried out (`set_tried`).
-    tried: f32,
 }
 
 /// tactics::Pieces on the arena's threads.
@@ -830,7 +867,6 @@ impl Arena {
             deals: vec![],
             deal_at: (0, 0),
             tactics: Default::default(),
-            tried: 1.0,
         };
         a.slots = (0..n_games).map(|i| a.fresh(i, 0)).collect();
         Ok(a)
@@ -870,7 +906,7 @@ impl Arena {
                                 if !tactics::aims(g, p) {
                                     tactics::lean(tac, g, p, comp.as_deref(), 0, &mut bias, &mask, Spread);
                                 }
-                                Root { seat: p, floats: sight(&o, g, p, track), cards: o.cards.iter().map(|&x| told(x, s.strange)).collect(), mask, comp, bias, tried: false }
+                                Root { seat: p, floats: sight(&o, g, p, track), cards: o.cards.iter().map(|&x| told(x, s.strange)).collect(), mask, comp, bias }
                             })
                             .collect()
                     })
@@ -878,7 +914,7 @@ impl Arena {
             })
         });
         // The fights apart, once every game has got here: on a game's own thread they kept the round waiting.
-        let (slots, roots, share) = (&self.slots, &mut self.roots, self.tried);
+        let (slots, roots) = (&self.slots, &mut self.roots);
         py.detach(|| {
             self.pool.install(|| {
                 let aiming = |(gi, r): &(usize, &mut Root)| tac.target != 0.0 && tactics::aims(&slots[*gi].game, r.seat);
@@ -887,12 +923,7 @@ impl Arena {
                 hard.into_par_iter().for_each(|(gi, r)| {
                     let g = &slots[gi].game;
                     let k = mix(seed ^ 0x7AC, (gi as u64) << 32 ^ (g.turn as u64) << 8 ^ r.seat as u64);
-                    let draw = mix(k ^ 0x7E1D, slots[gi].episode << 8 ^ u64::from(slots[gi].acts[r.seat].1));
-                    if (draw >> 40) as f32 / (1u64 << 24) as f32 >= share {
-                        return;
-                    }
                     tactics::lean(tac, g, r.seat, r.comp.as_deref(), k, &mut r.bias, &r.mask, Spread);
-                    r.tried = r.bias.iter().any(|&b| b != 0.0);
                 })
             })
         });
@@ -947,7 +978,7 @@ impl Arena {
         let (seed, lam, keep, once, utility) = (self.seed, [self.lam, self.value_lam], self.learn, self.once, self.utility);
         let stray = if keep { self.stray } else { 0.0 };
         let rules = Rules { tracks: &self.tracks, starts: &self.starts, deals: &self.deals, deal_at: self.deal_at, marks: &self.marks, book: &self.book };
-        let heed = self.heed;
+        let (heed, tac) = (self.heed, self.tactics);
         let slots = &mut self.slots;
         let finished: Vec<(Vec<Done>, Option<[u8; SEATS]>, bool)> = py.detach(|| {
             self.pool.install(|| {
@@ -965,7 +996,11 @@ impl Arena {
                             if let Some(c) = &r.comp {
                                 c.bias(&s.game, r.seat, &mut r.bias, &r.mask);
                             }
-                            let l: Vec<f32> = logits[row * N_ACTIONS..(row + 1) * N_ACTIONS].iter().zip(&r.bias).map(|(l, b)| l + b).collect();
+                            let mut l: Vec<f32> = logits[row * N_ACTIONS..(row + 1) * N_ACTIONS].iter().zip(&r.bias).map(|(l, b)| l + b).collect();
+                            if !keep { // it waits for the network's choice, and a policy that learns would have to keep it with its samples
+                                let k = mix(seed ^ 0x401D, s.episode << 32 ^ (s.game.turn as u64) << 8 ^ r.seat as u64);
+                                tactics::hold(&tac, &s.game, r.seat, k, &mut l, &r.mask, Spread);
+                            }
                             let legal = (0..N_ACTIONS).filter(|&a| r.mask[a]);
                             let draw = keep || s.trial.is_some();
                             let mut action = best(legal.clone().map(|a| (a, l[a] + if draw { gumbel(&mut s.rng) } else { 0.0 })));
@@ -981,9 +1016,9 @@ impl Arena {
                             }
                             // A forced move teaches nothing.
                             if keep && legal.count() > 1 && learn.is_none_or(|x| x[first + i] != 0) {
-                                s.recs.push(Rec { seat: r.seat as u8, turn: s.game.turn as u16, floats: r.floats, cards: r.cards, bias: halves(&r.bias),
+                                s.recs.push(Rec { seat: r.seat as u8, turn: s.game.turn as u16, seen: Packed::new(&r.floats, &r.cards, &halves(&r.bias), &r.mask),
                                                   action: action as u8, logp: log_prob(&l, &r.mask, action), value: values[2 * row], stray: strayed,
-                                                  heed: s.guide[r.seat].filter(|x| s.game.turn as u32 >= x.1).map(|_| values[2 * row + 1]), tried: r.tried, mask: r.mask });
+                                                  heed: s.guide[r.seat].filter(|x| s.game.turn as u32 >= x.1).map(|_| values[2 * row + 1]) });
                             }
                             plays.push((r.seat, action));
                         }
@@ -1036,20 +1071,19 @@ impl Arena {
         self.done.len()
     }
 
-    /// Those decisions, into rows `at`.. of arrays (as bytes): floats f16 [OBS_FLOATS], cards i16 [OBS_CARDS],
-    /// mask u8 and bias f16 [N_ACTIONS], action u8, logp f32, value f32, adv f32, ret f32, heed f32 (`set_heed`; NaN without a guide), place u8 (1 to 8), damage u8
-    /// (damage_bin), stray u8 (`set_stray`), tried u8 (`set_tried`).
-    fn take(&mut self, py: Python<'_>, into: BTreeMap<String, PyBuffer<u8>>, at: usize) -> PyResult<()> {
+    /// Those decisions, into rows `at`.. of `kept`, and of arrays (as bytes): action u8, logp f32, value f32, adv f32, ret f32,
+    /// heed f32 (`set_heed`; NaN without a guide), place u8 (1 to 8), damage u8 (damage_bin), stray u8 (`set_stray`).
+    fn take(&mut self, kept: &Kept, into: BTreeMap<String, PyBuffer<u8>>, at: usize) -> PyResult<()> {
         let done = std::mem::take(&mut self.done);
         let n = done.len();
-        fn part<'a, T: Sync + Send>(into: &'a BTreeMap<String, PyBuffer<u8>>, k: &str, at: usize, n: usize, each: usize) -> PyResult<&'a mut [T]> {
+        fn part<'a, T: Sync + Send>(into: &'a BTreeMap<String, PyBuffer<u8>>, k: &str, at: usize, n: usize) -> PyResult<&'a mut [T]> {
             let all = numbers::<T>(into.get(k).ok_or_else(|| PyValueError::new_err(format!("no array {k}")))?)?;
-            all.get_mut(at * each..(at + n) * each).ok_or_else(|| PyValueError::new_err(format!("no room in {k}")))
+            all.get_mut(at..at + n).ok_or_else(|| PyValueError::new_err(format!("no room in {k}")))
         }
         macro_rules! column {
             ($name:literal, $t:ty, $get:expr) => {
                 let get: fn(&Done) -> $t = $get;
-                part::<$t>(&into, $name, at, n, 1)?.iter_mut().zip(&done).for_each(|(x, d)| *x = get(d));
+                part::<$t>(&into, $name, at, n)?.iter_mut().zip(&done).for_each(|(x, d)| *x = get(d));
             };
         }
         column!("action", u8, |d| d.rec.action);
@@ -1061,21 +1095,11 @@ impl Arena {
         column!("place", u8, |d| d.placement);
         column!("damage", u8, |d| d.damage);
         column!("stray", u8, |d| d.rec.stray as u8);
-        column!("tried", u8, |d| d.rec.tried as u8);
-        let (floats, cards) = (part::<f16>(&into, "floats", at, n, FLOATS)?, part::<u16>(&into, "cards", at, n, NET_CARDS)?);
-        let (mask, bias) = (part::<bool>(&into, "mask", at, n, N_ACTIONS)?, part::<f16>(&into, "bias", at, n, N_ACTIONS)?);
-        py.detach(|| {
-            self.pool.install(|| {
-                let rows = floats.par_chunks_exact_mut(FLOATS).zip(cards.par_chunks_exact_mut(NET_CARDS));
-                let rows = rows.zip(mask.par_chunks_exact_mut(N_ACTIONS).zip(bias.par_chunks_exact_mut(N_ACTIONS)));
-                rows.zip(done).for_each(|(((f, c), (m, b)), d)| {
-                    f.copy_from_slice(&d.rec.floats);
-                    c.copy_from_slice(&d.rec.cards);
-                    m.copy_from_slice(&d.rec.mask);
-                    b.copy_from_slice(&d.rec.bias);
-                })
-            })
-        });
+        let mut rows = kept.0.write().unwrap();
+        if rows.len() < at + n {
+            rows.resize_with(at + n, || None);
+        }
+        rows[at..at + n].iter_mut().zip(done).for_each(|(x, d)| *x = Some(d.rec.seen));
         Ok(())
     }
 
@@ -1140,14 +1164,9 @@ impl Arena {
     }
 
     /// The weights of sim/src/tactics.rs on the network seats' logits (all 0 at first).
-    #[pyo3(signature = (gold=0.0, hand=0.0, target=0.0, save=0.0, guess=0.0, again=0, r#raise=0.25))]
-    fn set_tactics(&mut self, gold: f32, hand: f32, target: f32, save: f32, guess: f32, again: u32, r#raise: f32) {
-        self.tactics = tactics::Tactics { gold, hand, target, save, guess, again, raise: r#raise };
-    }
-
-    /// From now on only this share of the buffs have their targets tried out; the others' are the network's to choose.
-    fn set_tried(&mut self, share: f32) {
-        self.tried = share;
+    #[pyo3(signature = (gold=0.0, hand=0.0, target=0.0, save=0.0, guess=0.0, again=0, r#raise=0.25, hold=0.0))]
+    fn set_tactics(&mut self, gold: f32, hand: f32, target: f32, save: f32, guess: f32, again: u32, r#raise: f32, hold: f32) {
+        self.tactics = tactics::Tactics { gold, hand, target, save, guess, again, raise: r#raise, hold };
     }
 
     /// The network's seats play as the overlay plays: `share` of them by a guide of `book` (any their lobby can play) picked on
@@ -1371,6 +1390,7 @@ fn cards() -> Vec<(String, String, String)> {
 #[pymodule]
 fn tcarena(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Arena>()?;
+    m.add_class::<Kept>()?;
     m.add_function(wrap_pyfunction!(layout, m)?)?;
     m.add_function(wrap_pyfunction!(cards, m)?)?;
     Ok(())

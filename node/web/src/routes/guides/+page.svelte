@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { authorName, found, guideName, lang, nm, t, ts } from '#lib/i18n.ts';
 	import Empty from '#lib/components/Empty.svelte';
 	import GuideCard from '#lib/components/GuideCard.svelte';
 	import { COMP_RATING } from '#lib/links.ts';
@@ -11,10 +12,10 @@
 
 	// How the list can be ordered: by the node's ranking as it comes, or by one of these.
 	const SORTS: [key: string, label: string, by?: (g: GuideRow) => number][] = [
-		['rank', '综合'],
-		['new', '最新', (g) => g.seq],
-		['likes', '点赞', (g) => g.likes],
-		['games', '对局数', (g) => g.games]
+		['rank', t('综合')],
+		['new', t('最新'), (g) => g.seq],
+		['likes', t('点赞'), (g) => g.likes],
+		['games', t('对局数'), (g) => g.games]
 	];
 
 	// Filters live in the URL (deep links, back button); the whole list is already here.
@@ -41,18 +42,25 @@
 	const listed = $derived(retired ? data.list.guides : data.list.guides.filter((g) => g.status === 'active'));
 	const tribes = $derived.by(() => {
 		const seen: Record<string, Tribe> = {};
-		for (const g of listed) for (const t of g.tribes) seen[t.key] = t;
-		return Object.values(seen).sort((a, b) => a.zh.localeCompare(b.zh, 'zh-CN'));
+		for (const g of listed) for (const r of g.tribes) seen[r.key] = r;
+		return Object.values(seen).sort((a, b) =>
+			nm(a.zh).localeCompare(nm(b.zh), lang === 'zh' ? 'zh-CN' : 'en')
+		);
 	});
 	const has = (g: GuideRow, word: string) =>
-		[g.name, g.author, ...g.core.map((c) => c[0]), ...g.extra.map((c) => c[0])].some((s) =>
-			s.toLowerCase().includes(word)
+		found(
+			word,
+			g.name,
+			guideName(g.id, g.name),
+			g.author,
+			authorName(g.author),
+			...[...g.core, ...g.extra].flatMap(([name]) => [name, nm(name)])
 		);
 	const rows = $derived.by(() => {
-		const word = q.trim().toLowerCase();
+		const word = q.trim();
 		const kept = listed.filter(
 			(g) =>
-				(!tribe || (tribe === 'NONE' ? !g.tribes.length : g.tribes.some((t) => t.key === tribe))) &&
+				(!tribe || (tribe === 'NONE' ? !g.tribes.length : g.tribes.some((r) => r.key === tribe))) &&
 				(!word || has(g, word))
 		);
 		const by = SORTS.find(([k]) => k === sort)?.[2];
@@ -61,16 +69,16 @@
 	const rated = $derived(rows.filter((g) => g.tier).length);
 </script>
 
-<svelte:head><title>流派攻略 · {data.site.name}</title></svelte:head>
+<svelte:head><title>{t('流派攻略')} · {ts(data.site.name)}</title></svelte:head>
 
 <section class="head">
 	<div>
-		<p class="eyebrow">玩家写的</p>
-		<h1>流派攻略</h1>
+		<p class="eyebrow">{t('玩家写的')}</p>
+		<h1>{t('流派攻略')}</h1>
 		<p class="sub spaced num">
-			<span>{rows.length} 篇{retired ? '（含淘汰的）' : ''}</span>
-			<span>有实战评级 {rated}</span>
-			<span>数据不足 {rows.length - rated}</span>
+			<span>{t('{n} 篇', { n: rows.length })}{retired ? t('（含淘汰的）') : ''}</span>
+			<span>{t('有实战评级')} {rated}</span>
+			<span>{t('数据不足')} {rows.length - rated}</span>
 		</p>
 	</div>
 </section>
@@ -80,12 +88,12 @@
 		<input
 			class="field search"
 			type="search"
-			placeholder="搜流派、作者或卡名"
-			aria-label="搜流派、作者或卡名"
+			placeholder={t('搜流派、作者或卡名')}
+			aria-label={t('搜流派、作者或卡名')}
 			bind:value={q}
 			oninput={typed}
 		/>
-		<div class="seg" role="group" aria-label="排序">
+		<div class="seg" role="group" aria-label={t('排序')}>
 			{#each SORTS as [k, label] (k)}
 				<button
 					type="button"
@@ -103,38 +111,41 @@
 				checked={retired}
 				onchange={(e) => set({ all: e.currentTarget.checked ? '1' : '' })}
 			/>
-			列出淘汰的
+			{t('列出淘汰的')}
 		</label>
 	</div>
-	<div class="tribes" role="group" aria-label="种族">
+	<div class="tribes" role="group" aria-label={t('种族')}>
 		<button type="button" class="chip" aria-pressed={!tribe} onclick={() => set({ tribe: '' })}>
-			全部
+			{t('全部')}
 		</button>
-		{#each tribes as t (t.key)}
-			<button type="button" class="chip" aria-pressed={tribe === t.key} onclick={() => set({ tribe: t.key })}>
-				{t.zh}
+		{#each tribes as r (r.key)}
+			<button type="button" class="chip" aria-pressed={tribe === r.key} onclick={() => set({ tribe: r.key })}>
+				{nm(r.zh)}
 			</button>
 		{/each}
 		<button type="button" class="chip" aria-pressed={tribe === 'NONE'} onclick={() => set({ tribe: 'NONE' })}>
-			中立
+			{t('中立')}
 		</button>
 	</div>
 </div>
 
 <details class="how">
-	<summary>评级怎么算</summary>
+	<summary>{t('评级怎么算')}</summary>
 	<ul class="dots">
-		<li>第 6、8、10、12 回合场上有这篇的 2 张以上核心卡，就算这个玩家在走这个流派</li>
-		<li>拿他的最终名次和同一回合在走攻略的人比：比他们平均好几名，负数是更好</li>
+		<li>{t('第 6、8、10、12 回合场上有这篇的 2 张以上核心卡，就算这个玩家在走这个流派')}</li>
+		<li>{t('拿他的最终名次和同一回合在走攻略的人比：比他们平均好几名，负数是更好')}</li>
 		<li>
-			局数少时评级往中间靠，免得几局运气好就排到前面；有效局数（两周前的一局算半局）到 15 给初步评级（带
-			?），到 50 定级
+			{t(
+				'局数少时评级往中间靠，免得几局运气好就排到前面；有效局数（两周前的一局算半局）到 15 给初步评级（带 ?），到 50 定级'
+			)}
 		</li>
-		<li>每篇攻略单独评级，核心卡一样的几篇共用同一批对局</li>
+		<li>{t('每篇攻略单独评级，核心卡一样的几篇共用同一批对局')}</li>
 		<li>
-			淘汰：核心卡退环境、数据显示明显偏弱、最近两周几乎没人走、核心卡很少一起出现，或同类（改自同一篇、核心卡大多相同）有明显更好的一篇；默认不列，数据变了会恢复
+			{t(
+				'淘汰：核心卡退环境、数据显示明显偏弱、最近两周几乎没人走、核心卡很少一起出现，或同类（改自同一篇、核心卡大多相同）有明显更好的一篇；默认不列，数据变了会恢复'
+			)}
 		</li>
-		<li><a class="link" href={COMP_RATING}>完整算法</a></li>
+		<li><a class="link" href={COMP_RATING}>{t('完整算法')}</a></li>
 	</ul>
 </details>
 
@@ -144,8 +155,8 @@
 	</div>
 {:else}
 	<div class="panel">
-		<Empty title="没有符合的攻略">
-			<a class="link" href="/guides/new">发布一篇</a>
+		<Empty title={t('没有符合的攻略')}>
+			<a class="link" href="/guides/new">{t('发布一篇')}</a>
 		</Empty>
 	</div>
 {/if}

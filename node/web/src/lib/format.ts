@@ -1,4 +1,5 @@
 // Numbers as the pages print them: short, no hedging words (docs/overlay.md, 界面).
+import { english } from './i18n.ts';
 
 export const pct = (x: number | null | undefined, digits = 0): string =>
 	x == null ? '—' : `${(x * 100).toFixed(digits)}%`;
@@ -13,7 +14,7 @@ export const signed = (x: number | null | undefined, digits = 2): string => {
 	return Number(s) === 0 ? s : x < 0 ? `−${s}` : `+${s}`;
 };
 
-export const count = (n: number): string => n.toLocaleString('zh-CN');
+export const count = (n: number): string => n.toLocaleString(english ? 'en-US' : 'zh-CN');
 
 export const sum = (xs: number[]): number => xs.reduce((a, b) => a + b, 0);
 

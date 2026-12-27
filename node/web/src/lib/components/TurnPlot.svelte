@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { TurnRow } from '../types';
 	import { signed } from '../format';
+	import { english, t, words } from '#lib/i18n.ts';
 	import Tooltip from './Tooltip.svelte';
 
 	// Players who took up the comp at each landmark turn: their mean place against everyone alive at
@@ -10,7 +11,7 @@
 	let width = $state(0);
 	let hover = $state<number | null>(null);
 	const LW = 52;
-	const NW = 46;
+	const NW = english ? 66 : 46; // "14 players"
 	const RH = 30;
 	const D = 3;
 	const H = $derived(rows.length * RH + 26);
@@ -21,16 +22,16 @@
 
 <div class="tp" bind:clientWidth={width}>
 	{#if width}
-		<svg {width} height={H} role="img" aria-label="各回合走上这个流派的人，比同回合在走攻略的人好多少名">
-			{#each [-2, -1, 0, 1, 2] as t (t)}
+		<svg {width} height={H} role="img" aria-label={t('各回合走上这个流派的人，比同回合在走攻略的人好多少名')}>
+			{#each [-2, -1, 0, 1, 2] as v (v)}
 				<line
-					x1={x(t)}
-					x2={x(t)}
+					x1={x(v)}
+					x2={x(v)}
 					y1="0"
 					y2={rows.length * RH}
-					stroke={t === 0 ? 'var(--color-faint)' : 'var(--color-grid)'}
-					stroke-width={t === 0 ? 1.5 : 1}
-					stroke-dasharray={t === 0 ? '6 4' : undefined}
+					stroke={v === 0 ? 'var(--color-faint)' : 'var(--color-grid)'}
+					stroke-width={v === 0 ? 1.5 : 1}
+					stroke-dasharray={v === 0 ? '6 4' : undefined}
 				/>
 			{/each}
 			{#each rows as r, i (r.turn)}
@@ -38,7 +39,9 @@
 				<g
 					role="button"
 					tabindex="0"
-					aria-label="第 {r.turn} 回合 {r.games} 人 {r.mean == null ? '' : signed(r.mean) + ' 名'}"
+					aria-label="{t('第 {turn} 回合 {n} 人', { turn: r.turn, n: r.games })} {r.mean == null
+						? ''
+						: t('{delta} 名', { delta: signed(r.mean) })}"
 					onpointerenter={() => (hover = i)}
 					onpointerleave={() => (hover = null)}
 					onfocus={() => (hover = i)}
@@ -51,7 +54,7 @@
 						height={RH}
 						fill={hover === i ? 'rgb(255 255 255 / 0.03)' : 'transparent'}
 					/>
-					<text x="0" y={cy + 4} class="lab">{r.turn} 回合</text>
+					<text x="0" y={cy + 4} class="lab">{t('{turn} 回合', { turn: r.turn })}</text>
 					{#if r.mean != null}
 						<line
 							x1={x(r.interval[0])}
@@ -72,23 +75,33 @@
 							stroke-width="2"
 						/>
 					{/if}
-					<text x={width} y={cy + 4} text-anchor="end" class="n" class:zero={!r.games}>{r.games} 人</text>
+					<text x={width} y={cy + 4} text-anchor="end" class="n" class:zero={!r.games}>
+						{r.games}
+						{t('人', { n: r.games })}
+					</text>
 				</g>
 			{/each}
-			{#each [-2, 0, 2] as t (t)}
-				<text x={x(t)} y={rows.length * RH + 16} text-anchor="middle" class="tick">{signed(t, 0)}</text>
+			{#each [-2, 0, 2] as v (v)}
+				<text x={x(v)} y={rows.length * RH + 16} text-anchor="middle" class="tick">{signed(v, 0)}</text>
 			{/each}
-			<text x={LW} y={rows.length * RH + 16} class="tick end">更好</text>
-			<text x={width - NW} y={rows.length * RH + 16} text-anchor="end" class="tick end">更差</text>
+			<text x={english ? 0 : LW} y={rows.length * RH + 16} class="tick end">{t('更好')}</text>
+			<text x={english ? width : width - NW} y={rows.length * RH + 16} text-anchor="end" class="tick end">
+				{t('更差')}
+			</text>
 		</svg>
 		{#if hover !== null}
 			{@const r = rows[hover]}
 			{#if r.mean != null}
+				{@const [before, after] = words(
+					t('第 {turn} 回合 {n} 人 {x} 名 区间 {a} 到 {b}', {
+						turn: r.turn,
+						n: r.games,
+						a: signed(r.interval[0], 1),
+						b: signed(r.interval[1], 1)
+					})
+				)}
 				<Tooltip x={x(r.mean)} y={hover * RH + 4} {width}>
-					第 {r.turn} 回合 {r.games} 人 <b>{signed(r.mean)}</b> 名 区间 {signed(r.interval[0], 1)} 到 {signed(
-						r.interval[1],
-						1
-					)}
+					{before}<b>{signed(r.mean)}</b>{after}
 				</Tooltip>
 			{/if}
 		{/if}

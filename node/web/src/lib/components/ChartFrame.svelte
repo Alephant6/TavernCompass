@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { t } from '#lib/i18n.ts';
 
 	// A chart with its title and a switch to the same numbers as a table.
 	let {
@@ -20,9 +21,9 @@
 			class="sw"
 			aria-pressed={asTable}
 			onclick={() => (asTable = !asTable)}
-			title={asTable ? '看图' : '看数字'}
+			title={asTable ? t('看图') : t('看数字')}
 		>
-			{asTable ? '图' : '表'}
+			{asTable ? t('图') : t('表')}
 		</button>
 	</figcaption>
 	{#if asTable}
@@ -43,6 +44,7 @@
 		margin-bottom: 0.5rem;
 	}
 	.t {
+		flex: none;
 		font-size: 14px;
 		font-weight: 600;
 		color: var(--color-ink);

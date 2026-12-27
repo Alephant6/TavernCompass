@@ -4,12 +4,13 @@ Releases page, where installed overlays fetch it (taverncompass/update.py).
 
   tools/release.py [--out DIR] [--publish]
 
-A release is three zips and latest.json, the manifest naming them:
+A release is up to four zips and latest.json, the manifest naming them:
 - TavernCompass-<version>-update.zip, what installed overlays update to: the committed program
-  files of HEAD (never the working tree), BUILD (the version: UTC date and time), the Windows
-  simulator with its NOTICE and, when there is one, the advisor's network (ai/advisor.safetensors,
-  from ai/tcai/export.py).
-- TavernCompass-<version>.zip, the download for new players: the same in a folder TavernCompass/,
+  files of HEAD (never the working tree), BUILD (the version: UTC date and time) and the Windows
+  simulator with its NOTICE.
+- TavernCompass-net-<hash>.zip, when there is one, the advisor's network (ai/advisor.safetensors, from
+  ai/tcai/export.py): its name says what is in it, and an overlay that has it does not fetch it again.
+- TavernCompass-<version>.zip, the download for new players: both in a folder TavernCompass/,
   with the Windows Python runtime (tools/runtime.py) in runtime/<id>/ and the boot that starts it
   (酒馆罗盘.exe), so nothing else needs installing. Overlays fetch it only when the runtime changes.
 - TavernCompass-<version>-node.zip, a community node's program: nodes put it in use themselves (node/run.py).
@@ -75,14 +76,12 @@ def program(version: str) -> dict[str, bytes]:
     out = committed(FILES, version)
     out["bgsim.exe"] = SIM.read_bytes()
     out["NOTICE.txt"] = (ROOT / "sim/NOTICE.txt").read_bytes()
-    if NET.is_file():  # an installed copy keeps the one it has when a release comes without
-        out[NET.name] = NET.read_bytes()
     return out
 
 
-def zip_of(files: dict[str, bytes], folder: str = "") -> bytes:
+def zip_of(files: dict[str, bytes], folder: str = "", stamp: tuple = ()) -> bytes:
     out = io.BytesIO()
-    stamp = time.gmtime()[:6]
+    stamp = stamp or time.gmtime()[:6]
     with zipfile.ZipFile(out, "w") as z:
         for name, data in files.items():
             info = zipfile.ZipInfo(folder + name, stamp)
@@ -119,15 +118,24 @@ def main() -> int:
                        check=True)
     version = time.strftime("%Y%m%d.%H%M", time.gmtime())
     rid, rfiles = runtime.build()
-    prog = program(version)
-    data, everything, node = zip_of(prog), full(prog, rid, rfiles), zip_of(committed(NODE, version))
+    prog, net = program(version), {}
+    if NET.is_file():  # an installed copy keeps the one it has when a release comes without
+        net = {NET.name: NET.read_bytes()}
+    data, everything, node = zip_of(prog), full({**prog, **net}, rid, rfiles), zip_of(committed(NODE, version))
     name, full_name, node_name = f"TavernCompass-{version}-update.zip", f"TavernCompass-{version}.zip", f"TavernCompass-{version}-node.zip"
+    zips = {name: data, full_name: everything, node_name: node}
+    named = {}
+    if net:
+        holds = hashlib.sha256(net[NET.name]).hexdigest()
+        net_name, net_zip = f"TavernCompass-net-{holds[:12]}.zip", zip_of(net, stamp=(1980, 1, 1, 0, 0, 0))  # the same bytes each time
+        zips[net_name] = net_zip
+        named = {"net": {"file": net_name, "size": len(net_zip), "sha256": hashlib.sha256(net_zip).hexdigest(), "holds": holds}}
     body = json.dumps({"version": version, "file": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
                        "python": "3.12", "runtime": rid,
                        "full": {"file": full_name, "size": len(everything),
                                 "sha256": hashlib.sha256(everything).hexdigest()},
                        "node": {"file": node_name, "size": len(node), "sha256": hashlib.sha256(node).hexdigest(),
-                                "python": "3.12"}}, separators=(",", ":"))
+                                "python": "3.12"}, **named}, separators=(",", ":"))
     secret = release_key()
     if ed25519.public_key(secret).hex() not in update.RELEASE_KEYS:
         print("this key is not one the overlay trusts (update.RELEASE_KEYS)", file=sys.stderr)
@@ -137,23 +145,27 @@ def main() -> int:
     rel = update.manifest_body(manifest)  # what an installed overlay will do with it
     with tempfile.TemporaryDirectory() as d:
         update.unpack(data, rel, Path(d) / "a")
-        update.unpack(everything, rel, Path(d) / "b", full=True)
+        whole = update.unpack(everything, rel, Path(d) / "b", full=True)
+        if net:
+            update.unpack_net(net_zip, rel, Path(d), Path(d) / "a")
+        if not update.has_net(whole, rel):
+            raise SystemExit("the full download lacks the network")
         with zipfile.ZipFile(io.BytesIO(everything)) as z:
             if f"{update.RUNTIMES}/{rid}/pythonw.exe" not in update.entries(z, update.FOLDER):
                 raise SystemExit("the full download lacks its runtime")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    (out / name).write_bytes(data)
-    (out / full_name).write_bytes(everything)
-    (out / node_name).write_bytes(node)
+    for file, content in zips.items():
+        (out / file).write_bytes(content)
     (out / "latest.json").write_text(json.dumps(manifest), encoding="utf-8")
     print(f"version {version}, runtime {rid}\n{out / full_name}  {len(everything) / 1e6:.1f} MB  (new players)\n"
           f"{out / name}  {len(data) / 1e6:.1f} MB  (updates)")
+    if net:
+        print(f"{out / net_name}  {len(net_zip) / 1e6:.1f} MB  (the network, for who has another)")
 
     if args.publish:
         notes = git("log", "-1", "--format=%s", "public")
-        subprocess.run(["gh", "release", "create", "v" + version, str(out / full_name), str(out / name), str(out / node_name),
-                        str(out / "latest.json"),
+        subprocess.run(["gh", "release", "create", "v" + version, *(str(out / file) for file in zips), str(out / "latest.json"),
                         "-R", REPO, "--target", git("rev-parse", "public"), "--title", version, "--notes", notes],
                        check=True)
         print("published v" + version)

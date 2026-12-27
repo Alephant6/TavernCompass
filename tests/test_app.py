@@ -1,19 +1,26 @@
 """Store, panels and the session that ties them together."""
+import gzip
+import io
 import json
+import lzma
 import os
-from collections import Counter
+import sys
 import tempfile
 import unittest
+from collections import Counter
 from importlib import reload
 from pathlib import Path
+from unittest import mock
 
+from taverncompass import app, share
 from taverncompass import events as ev
-from taverncompass.events import base_hero_id
+from taverncompass.cards import base_hero_id
+from taverncompass.config import LOGS_DIR
 from taverncompass.game import Tracker
 from taverncompass.panels import between, hero, ingame, lobby, tiers
 from taverncompass.store import Store
 
-from .helpers import LAST_LEAVES, LAST_LEAVES_FOLDER, fixture_bytes, replay
+from .helpers import FIXTURE, LAST_LEAVES, LAST_LEAVES_FOLDER, fixture_bytes, replay
 
 
 class StoreTest(unittest.TestCase):
@@ -36,8 +43,8 @@ class StoreTest(unittest.TestCase):
         self.store.record(self.g1)  # a parser fix corrects rows still in the current log
         self.assertEqual([r["seed"] for r in self.store.unshared()], ["1503672337"])  # the first is not sent again
         heroes = {name: (n, avg, first) for name, n, avg, _top4, first in self.store.per_hero()}
-        self.assertEqual(heroes["玛维·影歌"][:2], (1, 8.0))
-        self.assertEqual(heroes["厨师曲奇"][1:], (1.0, 1.0))
+        self.assertEqual(heroes["TB_BaconShop_HERO_62"][:2], (1, 8.0))
+        self.assertEqual(heroes["BG21_HERO_020"][1:], (1.0, 1.0))
 
     def test_incomplete_games_are_not_recorded(self):
         self.g1.completed = False
@@ -470,5 +477,22 @@ class ConfigFileTest(unittest.TestCase):
 
 
 
+class SharePreviewTest(unittest.TestCase):
+    def test_prints_what_would_be_sent(self):
+        out, err = (io.TextIOWrapper(io.BytesIO(), encoding="utf-8") for _ in range(2))
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(app, "APP_DIR", Path(d)), mock.patch.object(share, "SEND_WITHIN", 1e9), \
+                mock.patch.object(sys, "stdout", out), mock.patch.object(sys, "stderr", err):
+            store = Store(Path(d) / "games.sqlite")
+            for e in replay()[1]:
+                if isinstance(e, ev.GameEnded):
+                    store.record(e.game)
+            store.close()
+            (Path(d) / LOGS_DIR).mkdir()
+            with gzip.open(FIXTURE) as f:
+                (Path(d) / LOGS_DIR / "kept.log.xz").write_bytes(lzma.compress(f.read(), preset=0))
+            self.assertEqual(app.main(["--share-preview"]), 0)
+        out.seek(0)
+        got = json.loads(out.read())
+        self.assertEqual((len(got), sum("trace" in x for x in got)), (4, 2))
 if __name__ == "__main__":
     unittest.main()

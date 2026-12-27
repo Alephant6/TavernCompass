@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { pct, sum } from '../format';
+	import { t, words } from '#lib/i18n.ts';
 	import Tooltip from './Tooltip.svelte';
 
 	// Games by final place 1..8. Places 1-4 (top four) in the series gold, 5-8 in the context grey:
@@ -8,7 +9,7 @@
 	let {
 		places,
 		mini = false,
-		label = '名次分布'
+		label = t('名次分布')
 	}: { places: number[]; mini?: boolean; label?: string } = $props();
 
 	const total = $derived(sum(places));
@@ -16,7 +17,9 @@
 	const tallest = $derived(places.indexOf(Math.max(...places)));
 	const top4 = $derived(total ? sum(places.slice(0, 4)) / total : 0);
 	const aria = $derived(
-		total ? `${label}：${places.map((n, i) => `第${i + 1}名 ${n}`).join('，')}` : `${label}：没有对局`
+		total
+			? `${label}${t('：')}${places.map((n, i) => t('第{place}名 {n}', { place: i + 1, n })).join(t('，'))}`
+			: `${label}${t('：')}${t('没有对局')}`
 	);
 
 	let width = $state(0);
@@ -54,7 +57,7 @@
 					<g
 						role="button"
 						tabindex="0"
-						aria-label="第 {i + 1} 名 {n} 局"
+						aria-label={t('第 {place} 名 {x} 局', { place: i + 1, x: n, n })}
 						onpointerenter={() => (hover = i)}
 						onpointerleave={() => (hover = null)}
 						onfocus={() => (hover = i)}
@@ -76,16 +79,18 @@
 				{/each}
 			</svg>
 			{#if hover !== null}
+				{@const [before, after] = words(t('第 {place} 名 {x} 局', { place: hover + 1, n: places[hover] }))}
 				<Tooltip x={hover * slot + slot / 2} y={H - (places[hover] / top) * (H - 18)} {width}>
-					第 {hover + 1} 名 <b>{places[hover]}</b> 局 {total ? pct(places[hover] / total) : ''}
+					{before}<b>{places[hover]}</b>{after}
+					{total ? pct(places[hover] / total) : ''}
 				</Tooltip>
 			{/if}
 		{/if}
 	</div>
 	<div class="legend">
-		<span><i style:background="var(--color-series)"></i>前四 <b>{total ? pct(top4) : '—'}</b></span>
-		<span><i style:background="var(--color-context)"></i>五到八</span>
-		<span class="n">{total} 局</span>
+		<span><i style:background="var(--color-series)"></i>{t('前四')} <b>{total ? pct(top4) : '—'}</b></span>
+		<span><i style:background="var(--color-context)"></i>{t('五到八')}</span>
+		<span class="n">{total} {t('局', { n: total })}</span>
 	</div>
 {/if}
 

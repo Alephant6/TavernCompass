@@ -34,7 +34,8 @@ from itertools import combinations
 from datetime import date
 
 from . import cards
-from .events import base_hero_id
+from .cards import base_hero_id
+from .i18n import t
 
 LANDMARKS = (6, 8, 10, 12)  # turns a player is classified at
 TURNS = frozenset(t for turn in LANDMARKS for t in (turn - 1, turn))  # board turns that are read
@@ -139,7 +140,7 @@ def text(rating: dict | None, author: str = "") -> str:
     else the author's own when it is a tier too ("待验证" and the like say nothing to a player).
     The games behind a tier are in --stats."""
     if rating and rating.get("status") == "retired":
-        return SHORT.get(rating.get("reason"), "淘汰")
+        return t(SHORT.get(rating.get("reason"), "淘汰"))
     if rating and rating.get("tier") and rating.get("firm"):
         return rating["tier"]
     return author if re.fullmatch(r"[Tt]\d", author or "") else ""
@@ -154,108 +155,81 @@ def _names(ids) -> frozenset:
     for c in ids:
         n = _NAMES.get(c)
         if n is None:
-            n = _NAMES[c] = cards.name_of(c) if isinstance(c, str) else ""
+            n = _NAMES[c] = c and cards.name_of(c)  # None: a card not known
         if n:
             out.append(n)
     return frozenset(out)
 
 
 def _boards(raw) -> dict:
-    """{"8": [card ids]} -> {8: names}, the turns the ratings read; malformed parts are skipped
-    (they are not checked on upload)."""
-    out = {}
-    if isinstance(raw, dict):
-        for t, ids in raw.items():
-            if str(t).isdigit() and int(t) in TURNS and isinstance(ids, list) and 0 < len(ids) <= 7:
-                out[int(t)] = _names(ids)
-    return out
+    """{"8": [card ids]} -> {8: names}, the turns the ratings read."""
+    return {int(turn): _names(ids) for turn, ids in raw.items() if int(turn) in TURNS and 0 < len(ids) <= 7}
 
 
-def _turns(raw):
+def _turns(raw: dict) -> dict:
     """The turns of a boards dict the ratings read, each card id kept once in memory."""
-    if not isinstance(raw, dict):
-        return raw
-    return {t: [sys.intern(c) if type(c) is str else c for c in ids] if isinstance(ids, list) else ids
-            for t, ids in raw.items() if str(t).isdigit() and int(t) in TURNS}
+    return {t: [c and sys.intern(c) for c in ids] for t, ids in raw.items() if int(t) in TURNS}
 
 
 def rated_part(record: dict) -> dict:
     """The fields of a game record that the ratings and statistics read: what a store keeps in memory
-    (a record's turn log, picks and the boards of other turns are most of it)."""
-    if not isinstance(record, dict):
-        return record
-    out = {k: record[k] for k in ("mode", "lobby", "place", "hero", "final_board", "build", "day", "turns",
-                                  "hero_options", "hero_locked") if k in record}
-    if "my_boards" in record:
-        out["my_boards"] = _turns(record["my_boards"])
-    lobby = record.get("lobby_heroes")
-    out["lobby_heroes"] = [{k: _turns(o.get(k)) if k == "boards" else o.get(k) for k in ("place", "hero", "dead_turn",
-                                                                                        "boards")}
-                           if isinstance(o, dict) else o for o in lobby] if isinstance(lobby, list) else lobby
-    return out
+    (a record's turn log, picks and the boards of other turns are most of it). Its fields are what commons.items.RECORD says."""
+    return {**{k: record[k] for k in ("mode", "lobby", "place", "hero", "final_board", "build", "day", "turns", "hero_options", "hero_locked")},
+            "my_boards": _turns(record["my_boards"]),
+            "lobby_heroes": [{**{k: o[k] for k in ("place", "hero", "dead_turn")}, "boards": _turns(o["boards"])} for o in record["lobby_heroes"]]}
 
 
 def seats_of(record: dict, boards: bool = True) -> list[Seat]:
     """The players of one solo game record: the uploader and the lobby around them. Empty when the
     record is not plausible (two players on one settled place, more than 7 minions on a board).
     `boards` False: without what stood on their boards."""
-    if not isinstance(record, dict) or record.get("mode") != "solo":
+    if record["mode"] != "solo" or len(record["final_board"]) > 7:
         return []
-    lobby, place, hero = record.get("lobby"), record.get("place"), record.get("hero")
-    if not isinstance(lobby, str) or not isinstance(hero, str) or not isinstance(place, int) or not 1 <= place <= 8:
-        return []
-    final = [m[0] for m in record.get("final_board") or [] if isinstance(m, list) and m and isinstance(m[0], str)]
-    if len(final) > 7:
-        return []
-    build, day = str(record.get("build", "")), str(record.get("day", ""))
-    turns = record.get("turns") if isinstance(record.get("turns"), int) else None
-    seats = [Seat(lobby, base_hero_id(hero), place, None if place == 1 else turns, True, build, day,
-                  _boards(record.get("my_boards")) if boards else {}, _names(final) if boards else None)]
-    for o in record.get("lobby_heroes") or []:
-        if not isinstance(o, dict):
-            return []
-        p, h, d = o.get("place"), o.get("hero"), o.get("dead_turn")
-        if not isinstance(p, int) or not 1 <= p <= 8 or not isinstance(h, str) or not h:
+    lobby, place, build, day = (record[k] for k in ("lobby", "place", "build", "day"))
+    seats = [Seat(lobby, base_hero_id(record["hero"]), place, None if place == 1 else record["turns"], True, build, day,
+                  _boards(record["my_boards"]) if boards else {}, _names(m[0] for m in record["final_board"]) if boards else None)]
+    for o in record["lobby_heroes"]:
+        p, h, dead = o["place"], o["hero"], o["dead_turn"]
+        if not p or not 1 <= p <= 8 or not h:
             continue  # not known: this seat says nothing
-        dead = d if isinstance(d, int) else None
-        seats.append(Seat(lobby, base_hero_id(h), p, dead, place == 1 or dead is not None, build, day,
-                          _boards(o.get("boards")) if boards else {}))
+        seats.append(Seat(lobby, base_hero_id(h), p, dead, place == 1 or dead is not None, build, day, _boards(o["boards"]) if boards else {}))
     settled = [s.place for s in seats if s.settled]  # a living player's place is the leaderboard's, maybe stale
     if len(set(settled)) != len(settled) or len({s.hero for s in seats}) != len(seats):
         return []
     return seats
 
 
-def merge(records, boards: bool = True) -> list[Seat]:
-    """Every player of every lobby once. Records of one lobby (several uploaders, the overlay's own
-    copy) are merged; when two settled places disagree the whole lobby is left out."""
+def merge(records, boards: bool = True, stood: list | None = None) -> list[Seat]:
+    """Every player of every lobby once. Records of one lobby (several uploaders, the overlay's own copy) are merged; one that
+    contradicts those before it is left out. A record is public once it is in a log, so whoever makes up another of its lobby
+    comes after it. `stood`, if given, gets the records that were not left out."""
     by_lobby: dict[str, list] = defaultdict(list)
     for r in records:
         seats = seats_of(r, boards)
         if seats:
-            by_lobby[seats[0].lobby].append(seats)
-    out = []
+            by_lobby[seats[0].lobby].append((r, seats))
+    out, stood = [], [] if stood is None else stood
     for groups in by_lobby.values():
         if len(groups) == 1:
-            out += groups[0]
+            stood.append(groups[0][0])
+            out += groups[0][1]
             continue
         seen: dict[str, Seat] = {}
-        ok = True
-        for group in groups:
+        for r, group in groups:
+            settled = {(s.hero, s.place) for s in (*seen.values(), *group) if s.settled}
+            if len({*seen, *(s.hero for s in group)}) > 8 or not len(settled) == len({h for h, _ in settled}) == len({p for _, p in settled}):
+                continue
+            stood.append(r)
             for s in group:
                 old = seen.get(s.hero)
                 if old is None:
                     seen[s.hero] = s
                     continue
-                if old.settled and s.settled and old.place != s.place:
-                    ok = False
                 if s.settled and not old.settled:
                     old.place, old.settled, old.dead = s.place, True, s.dead
                 old.boards = {**s.boards, **old.boards}
                 old.final = old.final if old.final is not None else s.final
-        settled = [s.place for s in seen.values() if s.settled]
-        if ok and len(set(settled)) == len(settled):
-            out += seen.values()
+        out += seen.values()
     return out
 
 
@@ -265,7 +239,8 @@ def heroes(records) -> dict[str, dict]:
     Who was still playing when the uploader left has one of the places left over: a share of each, so
     every lobby adds up to one player on each place."""
     lobbies: dict[str, list] = defaultdict(list)
-    for s in merge(records, boards=False):
+    stood: list[dict] = []
+    for s in merge(records, boards=False, stood=stood):
         lobbies[s.lobby].append(s)
     places: dict[str, list] = defaultdict(lambda: [0.0] * 8)
     for seats in lobbies.values():
@@ -274,9 +249,9 @@ def heroes(records) -> dict[str, dict]:
             for p in (s.place,) if s.settled else left:
                 places[s.hero][p - 1] += 1 if s.settled else 1 / len(left)
     offers = {}  # one choice of a lobby, whatever copies of it there are
-    for r in records:
+    for r in stood:
         if r.get("mode") == "solo" and r.get("hero_options"):
-            offers[r["lobby"], base_hero_id(r["hero"])] = r
+            offers.setdefault((r["lobby"], base_hero_id(r["hero"])), r)
     offered, picked = Counter(), Counter()
     for (_, hero), r in offers.items():
         for o in {base_hero_id(o) for o in set(r["hero_options"]) - set(r.get("hero_locked") or ())}:
@@ -297,11 +272,11 @@ def heroes(records) -> dict[str, dict]:
 
 def boards(records) -> list[tuple[frozenset, int]]:
     """(card names, place) of the uploaders' final boards in the solo games, one of each lobby and hero."""
-    out = {}
-    for r in records:
+    out, stood = {}, []
+    merge(records, boards=False, stood=stood)
+    for r in stood:
         if r.get("mode") == "solo":
-            out[r["lobby"], base_hero_id(r["hero"])] = (_names(m[0] for m in r.get("final_board") or []
-                                                               if isinstance(m, list) and m), r["place"])
+            out.setdefault((r["lobby"], base_hero_id(r["hero"])), (_names(m[0] for m in r["final_board"]), r["place"]))
     return list(out.values())
 
 
@@ -498,10 +473,10 @@ def _rate_all(records, comps, pool):
     for i, core in enumerate(g.cores):
         need = max(MIN_CORE, math.ceil(MIN_SHARE * len(core) - 1e-9))
         e = 0.0
-        for t, n in seen.items():
+        for turn, n in seen.items():
             dist = [1.0] + [0.0] * len(core)  # dist[j]: chance of holding j of the cards so far
             for name in core:
-                p = counts[t][name] / n
+                p = counts[turn][name] / n
                 for j in range(len(dist) - 1, 0, -1):
                     dist[j] = dist[j] * (1 - p) + dist[j - 1] * p
                 dist[0] *= 1 - p

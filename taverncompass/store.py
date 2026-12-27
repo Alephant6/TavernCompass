@@ -5,6 +5,8 @@ import json
 import sqlite3
 from dataclasses import asdict, dataclass
 
+from . import cards
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS games (
     seed TEXT PRIMARY KEY,
@@ -13,7 +15,6 @@ CREATE TABLE IF NOT EXISTS games (
     started_at REAL NOT NULL,
     ended_at REAL NOT NULL,
     hero_card TEXT NOT NULL,
-    hero_name TEXT,
     hero_options TEXT,
     placement INTEGER NOT NULL,
     turns INTEGER,
@@ -81,7 +82,7 @@ class Store:
         row = {
             "seed": bg.game_seed, "game_type": bg.game_type, "build": bg.build,
             "started_at": bg.started_at, "ended_at": bg.ended_at,
-            "hero_card": bg.hero_card, "hero_name": bg.hero_name,
+            "hero_card": bg.hero_card,
             "hero_options": json.dumps([c for c, _ in bg.hero_offer.options] if bg.hero_offer else []),
             "hero_locked": json.dumps(sorted(bg.hero_offer.locked) if bg.hero_offer else []),
             "placement": bg.placement, "turns": bg.turn, "final_tier": bg.tier,
@@ -96,11 +97,11 @@ class Store:
         self.db.commit()
         return old is None
 
-    def unshared(self) -> list[sqlite3.Row]:
-        """Games not yet sent to the community nodes."""
+    def unshared(self, since: float = 0.0) -> list[sqlite3.Row]:
+        """Games that ended after a moment and have not been sent to the community nodes yet."""
         self.db.row_factory = sqlite3.Row
         try:
-            return self.db.execute("SELECT * FROM games WHERE shared_at IS NULL ORDER BY ended_at").fetchall()
+            return self.db.execute("SELECT * FROM games WHERE shared_at IS NULL AND ended_at >= ? ORDER BY ended_at", (since,)).fetchall()
         finally:
             self.db.row_factory = None
 
@@ -144,7 +145,7 @@ class Store:
     def per_hero(self, game_types=SOLO):
         t = ",".join("?" * len(game_types))
         return self.db.execute(
-            f"SELECT hero_name, COUNT(*), AVG(placement), AVG(placement <= 4), AVG(placement = 1)"
+            f"SELECT hero_card, COUNT(*), AVG(placement), AVG(placement <= 4), AVG(placement = 1)"
             f" FROM games"
             f" WHERE game_type IN ({t}) GROUP BY hero_card ORDER BY COUNT(*) DESC, AVG(placement)",
             game_types).fetchall()
@@ -156,13 +157,13 @@ class Store:
         between two is longer than SESSION_GAP; empty once the last one is that long ago."""
         t = ",".join("?" * len(game_types))
         rows = self.db.execute(
-            f"SELECT seed, hero_name, placement, comp, final_board, started_at, ended_at"
+            f"SELECT seed, hero_card, placement, comp, final_board, started_at, ended_at"
             f" FROM games WHERE game_type IN ({t}) ORDER BY ended_at DESC LIMIT 50", game_types).fetchall()
         out, later_start = [], now
         for seed, hero, place, comp, board, started, ended in rows:
             if later_start - ended > self.SESSION_GAP:
                 break
-            out.append({"seed": seed, "hero": hero, "place": place, "comp": comp or "", "board": json.loads(board or "[]")})
+            out.append({"seed": seed, "hero": cards.called(hero, hero), "place": place, "comp": comp or "", "board": json.loads(board or "[]")})
             later_start = started
         return out
 

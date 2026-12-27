@@ -2,20 +2,18 @@
 
 The overlay keeps its own copy of the commons (commons.sqlite: every guide, and a sample of the
 recent games, OverlayStore) and computes the community hero statistics and guide rankings from it,
-so it needs no particular server: any node that answers, or a bundle file, brings new items. It
+so it needs no particular server: any node that answers, or a bundle file, brings what is new. It
 talks to the public node unless config.json lists others or none (`nodes`), and sends games and
 their traces unless it turns uploading off (`share_enabled`). A game record holds no player name,
-account id or time of day (`game_record`), and each game is signed by a key of its own
-(`Identity.for_game`), so a player's games cannot be linked to each other.
+account id or time of day (`game_record`), and nothing that says two games are of one player.
 
 Pulls spread over the community: each time, one node learned by peer exchange is chosen at random,
 and the nodes in config.json are asked only when it fails or lags behind, and at least every
-LISTED_EVERY. Most pulls list only yesterday's and today's buckets, one every WHOLE_EVERY all of
-them (what arrives late for older days). The overlay's own items go only to the nodes in
-config.json (an arbitrary node could link one address's games); the nodes copy them to each other.
-For the same reason only they hear of the other nodes the overlay knows: once a day, each of them
-that answered is told of the other public ones, so the nodes a player lists come to follow each other
-(with uploads on: otherwise the overlay only pulls).
+LISTED_EVERY. The overlay's own items go only to the nodes in config.json (an arbitrary node could
+link one address's games); the nodes copy them from each other. For the same reason only they hear
+of the other nodes the overlay knows: once a day, each of them that answered is told of the other
+public ones, so the nodes a player lists come to follow each other, and of how far the overlay has its log,
+which it may have lost (with uploads on: otherwise the overlay only pulls).
 """
 from __future__ import annotations
 
@@ -25,7 +23,7 @@ import random
 import re
 import threading
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
 
 from . import ratings, trace
@@ -33,7 +31,7 @@ from .config import LOGS_DIR
 from .gamelog import lobby_id
 from .commons import items as it
 from .commons import sync
-from .commons.store import ItemStore, OverlayStore
+from .commons.store import SAMPLE_DAYS, OverlayStore
 
 RECORD_VERSION = 1
 GUIDE_FILE = re.compile(r"^[0-9a-f]{12}$")  # community guides are saved as <comp id>.txt
@@ -41,9 +39,10 @@ ROUND_EVERY = 60
 PULL_EVERY = 1800  # seconds between pulls from the nodes, give or take JITTER of it
 JITTER = 0.25  # overlays restarted together (an update) drift apart instead of asking at the same moments
 LISTED_EVERY = 6 * 3600  # the nodes in config.json are pulled at least this often: no other node holds us back longer
-WHOLE_EVERY = 6 * 3600  # a pull lists every bucket this often; otherwise only yesterday's and today's
-BEHIND_DAYS = 1  # a node whose newest bucket is older than ours by more than this lags behind
-PULL_KINDS = ("game", "guide", "like", "retract")  # traces are for training (ai/), not pulled here
+SEND_WITHIN = SAMPLE_DAYS * 86400  # older games and logs are not sent any more: the overlays' statistics do not read them
+SEND_EVERY = 1800  # seconds between two games of a backlog at most: at random, so they do not stand side by side in a node's log
+BEHIND = 86400  # a node whose copy of the logs that count is older than ours by more than this lags behind
+STREAMS = ("game", "post")  # traces are for training (ai/), not pulled here
 
 
 def game_record(row) -> dict:
@@ -94,29 +93,22 @@ def boards_of(combats) -> tuple[dict, dict]:
     return mine, seen
 
 
-def game_item(ident: it.Identity, row) -> dict:
-    record = game_record(row)
-    return it.make(ident.for_game(record["lobby"]), "game", record, day=record["day"])
-
-
-def unshared_traces(games, folder: Path, log=print):
-    """(kept log, [(lobby, day, decision trace)]) of the logs (gamelog.Keeper) not read with the present
-    trace format yet, one that has grown or that an update reads better included: what the network in
-    ai/ learns from."""
-    paths = [p for p in sorted(folder.glob("*.log.xz")) if games.traced(p) != trace.VERSION]
-    started = {lobby_id(r["seed"]): r["started_at"] for r in games.rows()} if paths else {}
+def unshared_traces(games, folder: Path, since: float, log=print):
+    """(kept log, [(lobby, decision trace)]) of the logs (gamelog.Keeper) written after a moment and not read with the
+    present trace format yet, one that has grown or that an update reads better included: what the network in ai/ learns
+    from."""
+    paths = [p for p in sorted(folder.glob("*.log.xz")) if p.stat().st_mtime >= since and games.traced(p) != trace.VERSION]
     for path in paths:
         try:
             found = trace.from_log(path)
         except Exception as e:  # a log it cannot read: tried again with the next version
             log(f"sync: no traces from {path.name}: {e!r}")
             found = []
-        yield path, [(lobby, datetime.fromtimestamp(started.get(lobby, path.stat().st_mtime)).strftime("%Y-%m-%d"), t)
-                     for lobby, t in found]
+        yield path, found
 
 
 class Sync(threading.Thread):
-    """Background thread: signs settled games (when uploading is on), pulls from and pushes to the
+    """Background thread: sends settled games (when uploading is on), pulls from and pushes to the
     nodes, and writes the community stats file and guide folder from the local commons."""
 
     def __init__(self, app_dir: Path, nodes, stats_path: Path, enabled, guides_dir: Path, book, log=print):
@@ -130,8 +122,10 @@ class Sync(threading.Thread):
         self.log = log
         self.rng = random.Random()
         self._due = 0.0  # when the next pull is due
+        self._rest: dict[str, float] = {}  # node in config.json that failed, or takes no more today -> when it is sent to again
+        self._now: dict[str, float] = {}  # lobbies of the games that have just ended -> when: they are sent before the older ones
+        self._next: dict[str, float] = {}  # node in config.json -> when the next game of a backlog goes to it
         self._listed_at = 0.0  # when the nodes in config.json last answered a pull
-        self._whole_at = 0.0  # when a pull last listed every bucket
         self._told: dict[str, str] = {}  # node in config.json -> day it was last told of the nodes we know
         self._said = None  # the last problem logged: each is logged once, not every round
         self._have = None  # (items in the commons, own games) when the outputs were last written
@@ -141,13 +135,12 @@ class Sync(threading.Thread):
         from .store import Store
         games = Store(self.app_dir / "games.sqlite")  # own connections: sqlite3 objects stay in their thread
         commons = OverlayStore(self.app_dir / "commons.sqlite")
-        if commons.meta("signs") is None:  # the copy before this one may have held games not sent yet: signed again
+        if commons.meta("sends") is None:  # the copy before this one may have held games not sent yet: sent again
             games.unshare()
-            commons.meta("signs", lambda: "1")
-        ident = it.Identity.load(self.app_dir / "identity.json")
+            commons.meta("sends", lambda: "1")
         while True:
             try:
-                self.round(games, commons, ident)
+                self.round(games, commons)
             except Exception as e:  # never let the thread die; try again next round
                 self.say(f"sync: {e!r}")
             time.sleep(ROUND_EVERY)
@@ -158,37 +151,31 @@ class Sync(threading.Thread):
             self.log(problem)
         self._said = problem
 
-    def round(self, games, commons: ItemStore, ident: it.Identity, now: float | None = None):
+    def round(self, games, commons: OverlayStore, now: float | None = None):
         now = time.time() if now is None else now
-        signed = 0
+        made = 0
         if self.enabled():
-            for path, found in unshared_traces(games, self.app_dir / LOGS_DIR, self.log):
-                for lobby, day, t in found:
-                    try:
-                        commons.add(it.make(ident.for_game(lobby), "trace", {"lobby": lobby, "trace": t}, day=day))
-                        signed += 1
-                    except it.Rejected as e:
-                        self.log(f"sync: trace not shared: {e}")
+            for path, found in unshared_traces(games, self.app_dir / LOGS_DIR, now - SEND_WITHIN, self.log):
+                for lobby, t in found:
+                    made += self.send(commons, "trace", {"lobby": lobby, "trace": t})
                 games.set_traced(path, trace.VERSION)
-            for row in games.unshared():
+            for row in games.unshared(now - SEND_WITHIN):
                 if row["placement"]:
-                    try:
-                        commons.add(game_item(ident, row))
-                        signed += 1
-                    except it.Rejected as e:  # not a game the commons takes (unknown hero, ...)
-                        self.log(f"sync: game not shared: {e}")
+                    made += self.send(commons, "game", game_record(row))
+                    self._now[lobby_id(row["seed"])] = row["ended_at"]
                 games.set_shared(row["seed"], now)
-        if signed or now >= self._due:
+        if made or now >= self._due:
             if self.nodes:  # none: not connected, to no node at all
                 self.exchange(commons, now)
             commons.prune()  # what fell out of the window or the sample (OverlayStore)
             self._due = now + PULL_EVERY * self.rng.uniform(1 - JITTER, 1 + JITTER)
-        n = commons.totals()["items"]
-        have = (n, games.count())
+        if self.enabled():
+            self.deliver(commons, now)
+        have = (commons.state(), games.count())
         if have != self._have:
             self._have = have
             self._own = [ratings.rated_part(game_record(r)) for r in games.rows() if r["placement"]]
-            if n:  # an empty commons (no node answered yet) keeps the old files
+            if any(have[0]):  # an empty commons (no node answered yet) keeps the old files
                 self.write_outputs(commons)
         self.book.refresh()
         key = (have, tuple(c.id for c in self.book.everything))
@@ -196,12 +183,20 @@ class Sync(threading.Thread):
             self.write_ratings(commons)
             self._rated = key
 
-    def write_ratings(self, commons: ItemStore) -> None:
+    def send(self, commons: OverlayStore, stream: str, x: dict) -> bool:
+        """Put an item of ours on its way to the nodes."""
+        try:
+            return commons.send(stream, it.canonical(x))
+        except (it.Rejected, ValueError) as e:  # not what the commons takes
+            self.log(f"sync: {stream} not shared: {e}")
+            return False
+
+    def write_ratings(self, commons: OverlayStore) -> None:
         """Rate every guide of the commons and every comp in the player's and the program's files,
         together, from the commons' games and our own (the same lobby from both counts once): the
         ratings and statuses for the guide panel (GuideBook.ratings_path). Then mirror the
         community guides that are not retired into the guide folder."""
-        records = commons.records() + self._own
+        records = self._own + commons.records()  # what this player saw stands (ratings.merge)
         community = commons.guide_comps()
         comps = {c.id: c for c in community}
         for c in self.book.everything:
@@ -217,31 +212,29 @@ class Sync(threading.Thread):
     def nodes(self) -> list[str]:
         return list(self._nodes())
 
-    def pick_peer(self, commons: ItemStore, listed: list[str]) -> str | None:
+    def pick_peer(self, commons: OverlayStore, listed: list[str]) -> str | None:
         """A node learned by peer exchange, at random: public, and not failed today."""
         today = date.today().isoformat()
         urls = [p["url"] for p in commons.peers() if p["url"] not in listed
                 and sync.public_url(p["url"]) == p["url"] and (not p["error"] or p["checked"] != today)]
         return self.rng.choice(urls) if urls else None
 
-    def exchange(self, commons: ItemStore, now: float | None = None) -> None:
+    def exchange(self, commons: OverlayStore, now: float | None = None) -> None:
         """Pull from a node learned by peer exchange; from the nodes in config.json when there is
         none, it fails or lags behind, or they were last asked LISTED_EVERY ago. Then tell those
-        of them that answered of the other nodes we know (once a day), and send our own items to
-        the nodes in config.json."""
+        of them that answered of the other nodes we know (once a day)."""
         now = time.time() if now is None else now
         listed = self.nodes
+        commons.choose(listed)
         commons.prune_peers()
-        ours = commons.newest_day(PULL_KINDS)
-        since = None if now - self._whole_at >= WHOLE_EVERY else (date.today() - timedelta(days=1)).isoformat()
+        ours = commons.newest()
         answered, failed = [], []
         url = self.pick_peer(commons, listed)
         if url is not None:
             peer = sync.Peer(url, guarded=True)
             try:
-                sync.sync_with(commons, peer, PULL_KINDS, since)
-                if ours and (peer.newest is None or peer.newest < (
-                        date.fromisoformat(ours) - timedelta(days=BEHIND_DAYS)).isoformat()):
+                sync.sync_with(commons, peer, STREAMS)
+                if peer.newest < ours - BEHIND:
                     commons.peer_checked(url, "behind")  # not tried again today
                 else:
                     answered.append(peer)
@@ -252,42 +245,51 @@ class Sync(threading.Thread):
             for u in listed:
                 peer = sync.Peer(u)
                 try:
-                    sync.sync_with(commons, peer, PULL_KINDS, since)
+                    sync.sync_with(commons, peer, STREAMS)
                     answered.append(peer)
                     mine[u] = peer
                     self._listed_at = now
                 except Exception as e:  # unreachable, refused, not JSON
                     failed.append(f"{u}: {type(e).__name__}")
-        if answered and since is None:
-            self._whole_at = now
         for peer in answered:
-            sync.learn_peers(commons, peer)  # its /api/v3/node also says whether it takes gzip bodies
+            try:
+                sync.learn_peers(commons, peer)
+            except Exception as e:  # what a stranger's node lists must not keep our games back
+                self.log(f"sync: {e!r}")
         today = date.fromtimestamp(now).isoformat()
         # Only with uploads on: a player who turned them off sends nothing, only pulls.
         for u, peer in mine.items() if self.enabled() else ():  # never a node picked at random: it would learn our address
-            if self._told.get(u) != today:
+            if self._told.get(u) != today or peer.astray:
                 self._told[u] = today
                 try:
                     sync.announce(commons, peer)
                 except Exception:  # unreachable or busy: the next day's try may do
                     pass
-        unsent = []
-        for u in listed:
-            if not commons.unpushed(u):
-                continue
-            peer = mine.get(u) or sync.Peer(u)
-            try:
-                if u not in mine:
-                    sync.learn_peers(commons, peer)
-                sync.push(commons, peer)
-            except Exception as e:
-                unsent.append(f"{u}: {type(e).__name__}")
-        if not answered:
-            self.say("sync: no node answered: " + "; ".join(failed))
-        else:
-            self.say("sync: could not send to " + "; ".join(unsent) if unsent else None)
+        self.say(None if answered else "sync: no node answered: " + "; ".join(failed))
 
-    def write_outputs(self, commons: ItemStore) -> None:
+    def deliver(self, commons: OverlayStore, now: float) -> None:
+        """Send one of our own games to the nodes in config.json, to no other: whoever gets it learns our address. A game that
+        has just ended goes at once; of a backlog any one, after a while."""
+        listed, failed = self.nodes, []
+        self._now = {x: at for x, at in self._now.items() if now - at < 10 * ROUND_EVERY}  # a node away for longer: a backlog
+        for u in listed:
+            waiting = commons.unsent(u) if now >= self._rest.get(u, 0.0) else {}
+            fresh = [x for x in self._now if x in waiting]
+            if not waiting or not fresh and now < self._next.get(u, 0.0):
+                continue
+            try:
+                full = sync.push(commons, sync.Peer(u), fresh[0] if fresh else self.rng.choice(sorted(waiting)))["later"]
+            except Exception as e:
+                full = failed.append(f"{u}: {type(e).__name__}") or True
+            if full:
+                self._rest[u] = now + PULL_EVERY
+            elif not fresh:
+                self._next[u] = now + self.rng.uniform(ROUND_EVERY, SEND_EVERY)
+        commons.clear_sent(listed, before=date.fromtimestamp(now - SEND_WITHIN).isoformat())
+        if failed:
+            self.say("sync: could not send to " + "; ".join(failed))
+
+    def write_outputs(self, commons: OverlayStore) -> None:
         stats = commons.stats_file(self._own)
         tmp = self.stats_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(stats, ensure_ascii=False), encoding="utf-8")

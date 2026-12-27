@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { signed } from '../format';
+	import { t } from '#lib/i18n.ts';
 
 	// A guide's shrunk rating (places against those alive at the same turn; negative is better) on
 	// the fixed tier bands of docs/comp-rating.md.
@@ -19,9 +20,14 @@
 
 <div class="dg" bind:clientWidth={width}>
 	{#if width}
-		<svg {width} height="58" role="img" aria-label="评级 {tier}，{signed(delta)} 名">
+		<svg
+			{width}
+			height="58"
+			role="img"
+			aria-label={t('评级 {tier}，{delta} 名', { tier, delta: signed(delta) })}
+		>
 			<g transform="translate(0 22)">
-				{#each BANDS as [t, a, b], i (t)}
+				{#each BANDS as [band, a, b], i (band)}
 					{@const x0 = x(a) + (i ? GAP / 2 : 0)}
 					{@const x1 = x(b) - (i < 4 ? GAP / 2 : 0)}
 					<rect
@@ -30,10 +36,12 @@
 						width={x1 - x0}
 						height="8"
 						rx={i === 0 || i === 4 ? 4 : 1}
-						fill="var(--color-{t.toLowerCase()})"
-						opacity={tier === t ? 1 : 0.28}
+						fill="var(--color-{band.toLowerCase()})"
+						opacity={tier === band ? 1 : 0.28}
 					/>
-					<text x={(x0 + x1) / 2} y="26" text-anchor="middle" class="band" class:on={tier === t}>{t}</text>
+					<text x={(x0 + x1) / 2} y="26" text-anchor="middle" class="band" class:on={tier === band}>
+						{band}
+					</text>
 				{/each}
 				<path
 					d="M{x(delta) - 6},-9 L{x(delta) + 6},-9 L{x(delta)},-1 Z"

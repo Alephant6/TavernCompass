@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { nm } from '#lib/i18n.ts';
 	import TierPip from './TierPip.svelte';
 
 	// A shop card: its tier and name, linking to its statistics.
@@ -7,7 +8,7 @@
 
 <a class="cc" class:big href="/cards/{encodeURIComponent(name)}">
 	<TierPip {tier} size={big ? 20 : 17} />
-	<span>{name}</span>
+	<span>{nm(name)}</span>
 </a>
 
 <style>

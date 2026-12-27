@@ -17,7 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import cards
-from .events import RACE_ZH, base_hero_id
+from .cards import base_hero_id
+from .events import RACE_ZH
 from .game import COUNTER_TAGS, PLAYER_EFFECTS, PLAYER_ENCHANTS, TYPE_STATS
 
 EXE = "bgsim.exe" if sys.platform == "win32" else "bgsim"
@@ -97,18 +98,21 @@ class Simulator:
     WAIT = 60  # seconds for an answer: tools ask for more than the overlay does, which has them within one
 
     def __init__(self, exe: Path, rules: str = ""):
-        """`rules`: a version of the rules other than the newest bgsim has (engine/src/cards.rs `db`)."""
+        """`rules`: a version of the rules other than the newest bgsim has (engine/src/cards.rs `db`). It may be set
+        to another at any time: the next request is answered by it."""
         self.exe = Path(exe)
-        self.env = {**os.environ, "HSBG_RULES": rules} if rules else None
+        self.rules = self._started = rules
         self.proc: subprocess.Popen | None = None
         self.lock = threading.Lock()
 
     def _start(self):
         # below normal priority: the game comes first (BELOW_NORMAL_PRIORITY_CLASS)
+        self._started = self.rules  # one process plays by one version
+        env = {**os.environ, "HSBG_RULES": self._started} if self._started else None
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
         self.proc = subprocess.Popen([str(self.exe)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL, text=True, encoding="utf-8", bufsize=1,
-                                     creationflags=flags, env=self.env)
+                                     creationflags=flags, env=env)
 
     def run(self, us: dict, them: dict, n: int = 1000, seed: int = 1, ghost: bool = False, turn: int = 0, tribes=()) -> dict:
         return self.ask({"n": n, "seed": seed, "a": side_input(us), "b": side_input(them), "ghost": ghost, "turn": turn,
@@ -119,6 +123,8 @@ class Simulator:
         without end would hold every later request for the rest of the game."""
         line = json.dumps(req)
         with self.lock:
+            if self._started != self.rules:
+                self.close()
             for attempt in (0, 1):  # a crashed helper is restarted once
                 if self.proc is None or self.proc.poll() is not None:
                     self._start()

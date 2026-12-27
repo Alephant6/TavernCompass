@@ -1,30 +1,35 @@
 <script lang="ts">
 	import '../app.css';
+	import { onMount } from 'svelte';
 	import { onNavigate } from '$app/navigation';
 	import { navigating, page } from '$app/state';
 	import Download from '#lib/components/Download.svelte';
 	import Logo from '#lib/components/Logo.svelte';
+	import { mountedNow } from '#lib/fresh.ts';
+	import { english, OTHER, switchLang, t, ts } from '#lib/i18n.ts';
 	import { REPO } from '#lib/links.ts';
 	import type { Snippet } from 'svelte';
 	import type { LayoutData } from './$types';
 
 	let { data, children }: { data: LayoutData; children: Snippet } = $props();
+	onMount(mountedNow);
 
 	const NAV: [href: string, label: string][] = [
-		['/', '英雄'],
-		['/guides', '流派'],
-		['/cards', '卡牌'],
-		['/nodes', '关于']
+		['/', t('英雄')],
+		['/guides', t('流派')],
+		['/cards', t('卡牌')],
+		['/nodes', t('关于')]
 	];
 	// A cross-fade between pages (not between filters of one page), where the browser has it.
 	onNavigate((nav) => {
 		if (!document.startViewTransition || nav.from?.route.id === nav.to?.route.id) return;
 		if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 		return new Promise((resolve) => {
-			document.startViewTransition(async () => {
+			const fade = document.startViewTransition(async () => {
 				resolve();
-				await nav.complete;
+				await nav.complete.catch(() => {}); // another page was asked for meanwhile
 			});
+			fade.ready.catch(() => {});
 		});
 	});
 
@@ -43,23 +48,24 @@
 		<a href="/" class="brand">
 			<Logo size={32} />
 			<span class="nm">
-				<span class="site">{data.site.name}</span>
-				<span class="sub">酒馆战棋攻略与统计</span>
+				<span class="site">{ts(data.site.name)}</span>
+				<span class="sub">{t('酒馆战棋攻略与统计')}</span>
 			</span>
 		</a>
-		<nav aria-label="页面">
+		<nav aria-label={t('页面')}>
 			{#each NAV as [href, label] (href)}
 				<a {href} aria-current={here(href) ? 'page' : undefined}>{label}</a>
 			{/each}
 		</nav>
 		<div class="acts">
+			<button type="button" class="lang" lang={english ? 'zh-CN' : 'en'} onclick={switchLang}>{OTHER}</button>
 			<span class="get"><Download release={data.release} version={false} /></span>
 			<a
 				href="/guides/new"
 				class="btn btn-gold publish"
 				aria-current={page.url.pathname === '/guides/new' ? 'page' : undefined}
 			>
-				发布攻略
+				{t('发布攻略')}
 			</a>
 		</div>
 	</div>
@@ -71,15 +77,15 @@
 
 <footer class="foot">
 	<p>
-		<a class="link" href="/nodes">关于本站</a><a class="link" href={REPO}>浮窗源码</a><a
+		<a class="link" href="/nodes">{t('关于本站')}</a><a class="link" href={REPO}>{t('浮窗源码')}</a><a
 			class="link"
 			href="/guides/new"
 		>
-			发布攻略
+			{t('发布攻略')}
 		</a>
 	</p>
-	<p>攻略版权归作者 按其所选许可公开</p>
-	<p>卡牌名称与数据 © Blizzard Entertainment 本站与暴雪、网易无关</p>
+	<p>{t('攻略版权归作者 按其所选许可公开')}</p>
+	<p>{t('卡牌名称与数据 © Blizzard Entertainment 本站与暴雪、网易无关')}</p>
 </footer>
 
 <style>
@@ -126,6 +132,9 @@
 		display: flex;
 		align-items: center;
 		gap: 0.6rem;
+		flex: none;
+	}
+	.brand :global(svg) {
 		flex: none;
 	}
 	.nm {
@@ -182,6 +191,20 @@
 		align-items: center;
 		gap: 0.5rem;
 	}
+	.lang {
+		padding: 0.4rem 0.6rem;
+		border: 0;
+		border-radius: 8px;
+		background: none;
+		color: var(--color-dim);
+		font-size: 13.5px;
+		cursor: pointer;
+		white-space: nowrap;
+	}
+	.lang:hover {
+		color: var(--color-ink);
+		background: rgb(255 255 255 / 0.04);
+	}
 	main {
 		max-width: 1200px;
 		margin: 0 auto;
@@ -208,14 +231,39 @@
 		gap: 0.9rem;
 		white-space: pre;
 	}
+	/* The English words are longer. */
+	@media (max-width: 1000px) {
+		:global(html[lang='en']) .bar {
+			column-gap: 1rem;
+		}
+		:global(html[lang='en']) .brand {
+			flex: 1;
+			min-width: 0;
+		}
+		:global(html[lang='en']) .site {
+			font-size: 14px;
+			letter-spacing: 0;
+		}
+		:global(html[lang='en']) .sub,
+		:global(html[lang='en']) .get {
+			display: none;
+		}
+	}
 	@media (max-width: 720px) {
 		.bar {
 			flex-wrap: wrap;
 			gap: 0.4rem 0.75rem;
 			padding: 0.5rem 0.9rem 0;
 		}
+		.brand {
+			flex: 1;
+			min-width: 0;
+		}
 		.sub {
 			display: none;
+		}
+		.lang {
+			padding-inline: 0.4rem;
 		}
 		.get {
 			display: none;

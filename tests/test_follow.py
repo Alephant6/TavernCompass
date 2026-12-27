@@ -301,7 +301,7 @@ class StartTest(unittest.TestCase):
 
     def test_an_update_restart_starts_the_overlay_not_a_waiter(self):
         with mock.patch.object(update.subprocess, "Popen") as popen, mock.patch.object(sys, "argv", ["x", *ARGS]):
-            update.Updater({}, root=self.root).restart()
+            update.restart(self.root)
         argv = popen.call_args.args[0]
         self.assertEqual(argv[1:5], [str(self.root / "TavernCompass.pyw"), "--now", *ARGS])
 

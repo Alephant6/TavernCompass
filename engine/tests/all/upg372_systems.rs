@@ -156,10 +156,6 @@ fn mission_data_goals_are_exposed_and_fire_once() {
         assert!(c.mission_advance(eid, 1), "the 5th event completes the Mission");
         assert_eq!(c.mission_left(eid), 0);
         assert!(!c.mission_advance(eid, 1), "a completed Mission fires only once");
-        // A triple resets a finished Mission: it can be completed again from 0.
-        c.minion_mut(eid).unwrap().reset_mission();
-        assert_eq!(c.mission_left(eid), 5);
-        assert!(c.mission_advance(eid, 5));
     });
 }
 
@@ -185,17 +181,6 @@ fn deity_thresholds_come_from_the_card_data() {
     g.players[0].deity = None;
     let fallback = g.cfg.deity_threshold;
     assert_eq!(g.with_recruit(0, |c| c.deity_threshold(0)), fallback);
-    // N'Zoth "Return to sleep": reset this combat's bookkeeping for a later reawakening.
-    g.with_recruit(0, |c| {
-        c.combat = true;
-        c.cs[0].deity_awakened = true;
-        c.cs[0].aberration_deaths = 2;
-        c.cs[0].deity_eid = 7;
-        c.deity_to_sleep(0);
-        assert!(!c.cs[0].deity_awakened);
-        assert_eq!(c.cs[0].aberration_deaths, 0);
-        assert_eq!(c.cs[0].deity_eid, 0);
-    });
 }
 
 
@@ -380,20 +365,12 @@ fn hero_damage_total_drives_pain_promoter_aura() {
 }
 
 #[test]
-fn activate_refresh_and_mission_progress_persist_out_of_combat_copies() {
+fn mission_progress_persists_out_of_combat_copies() {
     let mut g = game(49);
     let m = Minion::new(1, cid("BG37_001"));
     let mut warband = m.clone();
     warband.eid = 1;
     g.players[0].board = vec![warband.clone()];
-    g.with_recruit(0, |c| {
-        let mut x = c.new_minion(0, cid("BG37_011"));
-        x.activations = 1;
-        let eid = x.eid;
-        c.boards[0].push(x);
-        c.refresh_activations(eid);
-        assert_eq!(c.minion(eid).unwrap().activations, 0);
-    });
     let mut ctx = Ctx::new(&mut g, [vec![m], vec![]], [Some(0), None], true);
     assert!(!ctx.mission_advance(1, 3));
     assert_eq!(ctx.g.players[0].board[0].mission_progress, 3, "written back to warband");
@@ -637,16 +614,3 @@ fn stoneshell_copies_rallies_and_traverser_runs_a_battlecry() {
     });
 }
 
-#[test]
-fn huhuran_helper_triggers_a_deathrattle_on_demand() {
-    let mut g = game(62);
-    g.with_recruit(0, |c| {
-        let m = c.new_minion(0, cid("BG37_326")); // Deathrattle: get 2 Tavern Dish Bananas
-        let eid = m.eid;
-        c.boards[0].push(m);
-        assert!(minion_has(c.minion(eid).unwrap(), Hook::Deathrattle));
-        let hand = c.player_ref(0).unwrap().hand.len();
-        c.trigger_deathrattles_now(0, eid, 0);
-        assert!(c.player_ref(0).unwrap().hand.len() > hand, "the Deathrattle ran");
-    });
-}

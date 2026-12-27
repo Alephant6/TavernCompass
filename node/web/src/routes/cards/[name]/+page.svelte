@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { nm, t, ts } from '#lib/i18n.ts';
 	import { pct, place } from '#lib/format.ts';
 	import ChartFrame from '#lib/components/ChartFrame.svelte';
 	import GuideCard from '#lib/components/GuideCard.svelte';
@@ -13,31 +14,35 @@
 	const c = $derived(data.card);
 </script>
 
-<svelte:head><title>{c.name} · {data.site.name}</title></svelte:head>
+<svelte:head><title>{nm(c.name)} · {ts(data.site.name)}</title></svelte:head>
 
-<nav class="crumb" aria-label="位置">
-	<a href="/cards">卡牌</a><span aria-hidden="true">/</span><span>{c.name}</span>
+<nav class="crumb" aria-label={t('位置')}>
+	<a href="/cards">{t('卡牌')}</a><span aria-hidden="true">/</span><span>{nm(c.name)}</span>
 </nav>
 
 <header class="ch">
 	<TierPip tier={c.tier} size={38} />
 	<div>
-		<h1>{c.name}</h1>
+		<h1>{nm(c.name)}</h1>
 		<p class="sub">
-			<a class="link" href="/cards?tier={c.tier}">{c.tier} 本</a>
-			{#each c.tribes as t (t.key)}<span>{t.zh}</span>{/each}
+			<a class="link" href="/cards?tier={c.tier}">{t('{tier} 本', { tier: c.tier })}</a>
+			{#each c.tribes as r (r.key)}<span>{nm(r.zh)}</span>{/each}
 		</p>
 	</div>
 </header>
 
 <div class="cols">
 	<section class="panel block">
-		<h2 class="section-title">终局阵容</h2>
+		<h2 class="section-title">{t('终局阵容')}</h2>
 		{#if c.usage}
 			<div class="tiles">
-				<Stat label="出现" value="{c.usage.boards} 局" sub="占 {pct(c.usage.share)}" />
-				<Stat label="平均名次" value={place(c.usage.avg_place)} />
-				<Stat label="前四" value={pct(c.usage.top4)} />
+				<Stat
+					label={t('出现')}
+					value={t('{n} 局', { n: c.usage.boards })}
+					sub={t('占 {share}', { share: pct(c.usage.share) })}
+				/>
+				<Stat label={t('平均名次')} value={place(c.usage.avg_place)} />
+				<Stat label={t('前四')} value={pct(c.usage.top4)} />
 			</div>
 			<div class="rd">
 				<span class="faint">1</span>
@@ -45,18 +50,18 @@
 				<span class="faint">8</span>
 			</div>
 			<div class="chart">
-				<ChartFrame title="有它的阵容" note="最终名次">
-					<PlaceBars places={c.places} label="终局阵容有{c.name}的对局名次" />
+				<ChartFrame title={t('有它的阵容')} note={t('最终名次')}>
+					<PlaceBars places={c.places} label={t('终局阵容有{name}的对局名次', { name: nm(c.name) })} />
 					{#snippet table()}
 						<table>
 							<thead>
 								<tr>
-									<th>名次</th>{#each [1, 2, 3, 4, 5, 6, 7, 8] as n (n)}<th>{n}</th>{/each}
+									<th>{t('名次')}</th>{#each [1, 2, 3, 4, 5, 6, 7, 8] as n (n)}<th>{n}</th>{/each}
 								</tr>
 							</thead>
 							<tbody>
 								<tr>
-									<td>局</td>{#each c.places as n, i (i)}<td>{n}</td>{/each}
+									<td>{t('局', { n: 0 })}</td>{#each c.places as n, i (i)}<td>{n}</td>{/each}
 								</tr>
 							</tbody>
 						</table>
@@ -64,29 +69,29 @@
 				</ChartFrame>
 			</div>
 		{:else}
-			<p class="faint">还没出现在上传的终局阵容里</p>
+			<p class="faint">{t('还没出现在上传的终局阵容里')}</p>
 		{/if}
 	</section>
 
 	<section class="panel block">
-		<h2 class="section-title">常一起出现</h2>
+		<h2 class="section-title">{t('常一起出现')}</h2>
 		{#if c.together.length}
-			<p class="faint note">有它的阵容里同场的比例</p>
+			<p class="faint note">{t('有它的阵容里同场的比例')}</p>
 			<ShareBars rows={c.together} />
 		{:else}
-			<p class="faint">还没有</p>
+			<p class="faint">{t('还没有')}</p>
 		{/if}
 	</section>
 </div>
 
 <section class="uses">
-	<h2 class="section-title">用到它的攻略 <span class="faint num">{c.guides.length}</span></h2>
+	<h2 class="section-title">{t('用到它的攻略')} <span class="faint num">{c.guides.length}</span></h2>
 	{#if c.guides.length}
 		<div class="grid">
 			{#each c.guides as g (g.id)}<GuideCard {g} role={g.role} />{/each}
 		</div>
 	{:else}
-		<p class="faint">还没有 <a class="link" href="/guides/new">写一篇</a></p>
+		<p class="faint">{t('还没有')} <a class="link" href="/guides/new">{t('写一篇')}</a></p>
 	{/if}
 </section>
 

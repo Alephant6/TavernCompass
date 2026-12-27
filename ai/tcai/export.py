@@ -142,7 +142,7 @@ def check(path: Path, bgsim: str, checkpoint: str | None = None, n: int = 64):
     if checkpoint:
         sd, _ = load_checkpoint(checkpoint)
         orig = net_of(sd, L, sd["text"].numpy() if sd["text"].shape[1] > 1 else None)
-        ol, ov, _ = orig.eval()(f, c)
+        ol, ov = orig.eval()(f, c)[:2]
         print(f"exported vs checkpoint (f16 rounding, folded card prior): logits max |diff|"
               f" {(ol - logits).abs().max().item():.2e}, value max |diff| {(expected_utility(ov) - pv).abs().max().item():.2e}")
     return dl, dv

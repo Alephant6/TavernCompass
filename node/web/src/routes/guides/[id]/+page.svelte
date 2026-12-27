@@ -1,5 +1,7 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import { post } from '#lib/api.ts';
+	import { authorName, english, guideName, list, nm, t, ts, words } from '#lib/i18n.ts';
 	import { pct, signed, sum } from '#lib/format.ts';
 	import CardChip from '#lib/components/CardChip.svelte';
 	import ChartFrame from '#lib/components/ChartFrame.svelte';
@@ -22,12 +24,22 @@
 
 	async function like() {
 		if (liked) return;
-		const r = await post<{ likes: number; liked: boolean }>(`/api/v3/web/guides/${g.id}/like`, {});
+		const r = await post<{ likes: number; liked: boolean }>(`/api/web/guides/${g.id}/like`, {});
 		if (r.ok) {
 			likes = r.data.likes;
 			liked = true;
 			note = '';
-		} else note = r.data.detail ?? r.data.error ?? '没赞上';
+		} else note = r.data.detail ?? r.data.error ?? t('没赞上');
+	}
+	let sure = $state(false);
+	async function takeBack() {
+		if (!sure) {
+			sure = true;
+			return;
+		}
+		const r = await post<{ id: string }>(`/api/web/guides/${g.id}`, {}, 'DELETE');
+		if (r.ok) await goto('/guides');
+		else note = r.data.detail ?? r.data.error ?? t('没撤回成');
 	}
 	async function copy() {
 		await navigator.clipboard.writeText(g.text);
@@ -36,6 +48,10 @@
 	}
 
 	const followers = $derived(sum(g.places));
+	const name = $derived(guideName(g.id, g.name));
+	// Our own guides are translated, all but where they come from (that is in the original text below).
+	const timing = $derived((english && g.en?.timing) || g.timing);
+	const tips = $derived((english && g.en?.tips) || g.tips);
 	// The line as a tree: each version under the one it is "基于".
 	const children = $derived.by(() => {
 		const m: Record<string, Version[]> = {};
@@ -47,49 +63,58 @@
 	});
 </script>
 
-<svelte:head><title>{g.name} · {data.site.name}</title></svelte:head>
+<svelte:head><title>{name} · {ts(data.site.name)}</title></svelte:head>
 
-<nav class="crumb" aria-label="位置">
-	<a href="/guides">流派攻略</a><span aria-hidden="true">/</span><span>{g.name}</span>
+<nav class="crumb" aria-label={t('位置')}>
+	<a href="/guides">{t('流派攻略')}</a><span aria-hidden="true">/</span><span>{name}</span>
 </nav>
 
 <header class="gh">
 	<div class="title">
-		<h1>{g.name}</h1>
+		<h1>{name}</h1>
 		<RatingBadge tier={g.tier} firm={g.firm} games={g.games} large />
-		{#if g.status === 'retired'}<span class="chip retired" title="已淘汰，浮窗不再推荐">{g.why}</span>{/if}
+		{#if g.status === 'retired'}<span class="chip retired" title={t('已淘汰，浮窗不再推荐')}>
+				{ts(g.why)}
+			</span>{/if}
 	</div>
 	<p class="tags">
-		{#each g.tribes as t (t.key)}<a class="chip" href="/guides?tribe={t.key}">{t.zh}</a>{:else}<a
+		{#each g.tribes as r (r.key)}<a class="chip" href="/guides?tribe={r.key}">{nm(r.zh)}</a>{:else}<a
 				class="chip"
 				href="/guides?tribe=NONE"
 			>
-				中立
+				{t('中立')}
 			</a>{/each}
-		{#if g.season}<span class="chip">赛季 {g.season}</span>{/if}
-		{#if g.author_rating}<span class="chip" title="作者自己写的评级">作者评 {g.author_rating}</span>{/if}
+		{#if g.season}<span class="chip">{t('赛季')} {g.season}</span>{/if}
+		{#if g.author_rating}<span class="chip" title={t('作者自己写的评级')}>
+				{t('作者评 {tier}', { tier: ts(g.author_rating) })}
+			</span>{/if}
 	</p>
 	<dl class="meta">
 		<div>
-			<dt>作者</dt>
-			<dd>{g.author} <code title="作者识别码：同名的作者靠它区分，别人冒充不了">{g.key}</code></dd>
+			<dt>{t('作者')}</dt>
+			<dd>
+				{authorName(g.author)} <code title={t('作者识别码：同名的作者靠它区分，别人冒充不了')}>{g.key}</code>
+			</dd>
 		</div>
 		<div>
-			<dt>日期</dt>
+			<dt>{t('日期')}</dt>
 			<dd class="num">{g.day}</dd>
 		</div>
 		<div>
-			<dt>许可</dt>
-			<dd>{g.license}</dd>
+			<dt>{t('许可')}</dt>
+			<dd>{ts(g.license)}</dd>
 		</div>
 		<div>
-			<dt>编号</dt>
-			<dd><code title="攻略编号：内容改一个字就会变">{g.id}</code></dd>
+			<dt>{t('编号')}</dt>
+			<dd><code title={t('攻略编号：内容改一个字就会变')}>{g.id}</code></dd>
 		</div>
 		{#if g.parent}
 			<div>
-				<dt>改自</dt>
-				<dd><a class="link" href="/guides/{g.parent.id}">{g.parent.name}</a> {g.parent.author}</dd>
+				<dt>{t('改自')}</dt>
+				<dd>
+					<a class="link" href="/guides/{g.parent.id}">{guideName(g.parent.id, g.parent.name)}</a>
+					{authorName(g.parent.author)}
+				</dd>
 			</div>
 		{/if}
 	</dl>
@@ -110,30 +135,42 @@
 					stroke-width="2"
 				/>
 			</svg>
-			{liked ? '已赞' : '赞'} <span class="num">{likes}</span>
+			{liked ? t('已赞') : t('赞')} <span class="num">{likes}</span>
 		</button>
-		<a class="btn" href="/guides/new?base={g.id}">改进这篇</a>
-		<a class="btn" href="/guides/{g.id}.txt" download="guide-{g.id}.txt" data-sveltekit-reload>下载文件</a>
-		<button type="button" class="btn" onclick={copy}>{copied ? '已复制' : '复制原文'}</button>
+		<a class="btn" href="/guides/new?base={g.id}">{t('改进这篇')}</a>
+		<a class="btn" href="/guides/{g.id}.txt" download="guide-{g.id}.txt" data-sveltekit-reload>
+			{t('下载文件')}
+		</a>
+		<button type="button" class="btn" onclick={copy}>{copied ? t('已复制') : t('复制原文')}</button>
+		{#if g.mine}
+			<button
+				type="button"
+				class="btn"
+				onclick={takeBack}
+				title={t('所有社区站和浮窗都不再显示它，不能再发一样的')}
+			>
+				{sure ? t('再点一次就撤回') : t('撤回')}
+			</button>
+		{/if}
 		{#if note}<span class="note">{note}</span>{/if}
 	</div>
 	{#if g.status === 'retired'}
 		<p class="notice" class:bad={g.reason === 'gone'}>
-			已淘汰：{g.why}
+			{t('已淘汰：{why}', { why: ts(g.why) })}
 			{#if g.reason === 'gone'}
-				{g.gone.join('、')} 不在卡池里了 可以点“改进这篇”写新赛季的版本
+				{t('{cards} 不在卡池里了 可以点“改进这篇”写新赛季的版本', { cards: list(g.gone.map(nm)) })}
 			{:else if g.reason === 'weak'}
-				走它的人比同回合在走攻略的人明显更差
+				{t('走它的人比同回合在走攻略的人明显更差')}
 			{:else if g.reason === 'idle'}
-				最近两周几乎没人走
+				{t('最近两周几乎没人走')}
 			{:else if g.reason === 'loose'}
-				这几张核心卡在实战阵容里很少一起出现
+				{t('这几张核心卡在实战阵容里很少一起出现')}
 			{/if}
 			{#if g.by}
-				浮窗改用 <a class="link" href="/guides/{g.by.id}">{g.by.name}</a>
-				<span class="faint">{g.by.author}</span>
+				{t('浮窗改用')} <a class="link" href="/guides/{g.by.id}">{guideName(g.by.id, g.by.name)}</a>
+				<span class="faint">{authorName(g.by.author)}</span>
 			{/if}
-			<span class="faint">数据变了会自动恢复</span>
+			<span class="faint">{t('数据变了会自动恢复')}</span>
 		</p>
 	{/if}
 </header>
@@ -141,77 +178,91 @@
 <div class="cols">
 	<div class="main">
 		<section class="panel block">
-			<h2 class="section-title">卡单</h2>
-			<h3>核心 <span class="faint">成型必需</span></h3>
+			<h2 class="section-title">{t('卡单')}</h2>
+			<h3>{t('核心')} <span class="faint">{t('成型必需')}</span></h3>
 			<div class="chips">
 				{#each g.core as [name, tier] (name)}<CardChip {name} {tier} big />{/each}
 			</div>
 			{#if g.extra.length}
-				<h3>辅助 <span class="faint">过渡或加分</span></h3>
+				<h3>{t('辅助')} <span class="faint">{t('过渡或加分')}</span></h3>
 				<div class="chips">
 					{#each g.extra as [name, tier] (name)}<CardChip {name} {tier} />{/each}
 				</div>
 			{/if}
 			{#if g.trinkets.length}
-				<h3>饰品</h3>
+				<h3>{t('饰品')}</h3>
 				<div class="chips">
-					{#each g.trinkets as t (t)}<span class="chip">{t}</span>{/each}
+					{#each g.trinkets as x (x)}<span class="chip">{nm(x)}</span>{/each}
 				</div>
 			{/if}
 			{#if g.heroes.length}
-				<h3>英雄</h3>
+				<h3>{t('英雄')}</h3>
 				<div class="chips">
-					{#each g.heroes as h (h)}<span class="chip hero">{h}</span>{/each}
+					{#each g.heroes as h (h)}<span class="chip hero">{nm(h)}</span>{/each}
 				</div>
 			{/if}
-			{#if g.timing}
-				<h3>成型</h3>
-				<p class="timing">{g.timing}</p>
+			{#if timing}
+				<h3>{t('成型')}</h3>
+				<p class="timing">{timing}</p>
 			{/if}
 		</section>
 
-		{#if g.tips}
+		{#if tips}
 			<section class="panel block">
-				<h2 class="section-title">要点</h2>
-				<p class="prose-tips">{g.tips}</p>
-				{#if g.source}<p class="source">来源 {g.source}</p>{/if}
+				<h2 class="section-title">{t('要点')}</h2>
+				<p class="prose-tips">{tips}</p>
+				{#if g.source && !(english && g.en)}<p class="source">{t('来源')} {g.source}</p>{/if}
 			</section>
 		{/if}
 
 		<details class="panel block raw">
-			<summary>原文 <span class="faint">浮窗连着社区站时会自动同步，不用手动下载</span></summary>
+			<summary>
+				{t('原文')} <span class="faint">{t('浮窗连着社区站时会自动同步，不用手动下载')}</span>
+			</summary>
 			<pre>{g.text}</pre>
 		</details>
 	</div>
 
 	<aside class="side">
 		<section class="panel block">
-			<h2 class="section-title">实战</h2>
+			<h2 class="section-title">{t('实战')}</h2>
 			{#if g.tier}
+				{@const [before, after] = words(
+					g.delta > 0 ? t('比同一回合在走攻略的人平均差 {x} 名') : t('比同一回合在走攻略的人平均好 {x} 名')
+				)}
 				<p class="lead">
-					比同一回合在走攻略的人平均{g.delta > 0 ? '差' : '好'}
-					<b class="num" style:color="var(--color-{g.tier.toLowerCase()})">{Math.abs(g.delta).toFixed(2)}</b>
-					名
+					{before}<b class="num" style:color="var(--color-{g.tier.toLowerCase()})">
+						{Math.abs(g.delta).toFixed(2)}
+					</b>{after}
 				</p>
 				<DeltaGauge delta={g.delta} tier={g.tier} />
 			{:else}
-				<p class="lead"><b class="thin">数据不足</b>{g.games} 人走过 有效局数到 15 给初步评级</p>
+				<p class="lead">
+					<b class="thin">{t('数据不足')}</b>{t('{n} 人走过 有效局数到 15 给初步评级', { n: g.games })}
+				</p>
 			{/if}
 			<SampleMeter n={g.n_eff} />
 
 			<div class="chart">
-				<ChartFrame title="第几回合走上的" note="比同回合在走攻略的人 负数是更好">
+				<ChartFrame title={t('第几回合走上的')} note={t('比同回合在走攻略的人 负数是更好')}>
 					<TurnPlot rows={g.turns} />
 					{#snippet table()}
 						<table>
 							<thead>
-								<tr><th>回合</th><th>人数</th><th>有效局数</th><th>名次差</th><th>可能范围</th></tr>
+								<tr>
+									<th>{t('回合')}</th><th>{t('人数')}</th><th>{t('有效局数')}</th><th>{t('名次差')}</th>
+									<th>{t('可能范围')}</th>
+								</tr>
 							</thead>
 							<tbody>
 								{#each g.turns as r (r.turn)}
 									<tr>
 										<td>{r.turn}</td><td>{r.games}</td><td>{r.n_eff}</td><td>{signed(r.mean)}</td>
-										<td>{r.interval ? `${signed(r.interval[0])} 到 ${signed(r.interval[1])}` : '—'}</td>
+										<td>
+											{r.interval
+												? t('{a} 到 {b}', { a: signed(r.interval[0]), b: signed(r.interval[1]) })
+												: '—'}
+										</td>
 									</tr>
 								{/each}
 							</tbody>
@@ -221,22 +272,22 @@
 			</div>
 
 			<div class="chart">
-				<ChartFrame title="走这个流派的人" note="最终名次">
+				<ChartFrame title={t('走这个流派的人')} note={t('最终名次')}>
 					{#if followers}
-						<PlaceBars places={g.places} label="走这个流派的人的最终名次" />
+						<PlaceBars places={g.places} label={t('走这个流派的人的最终名次')} />
 					{:else}
-						<p class="empty">还没人在第 6–12 回合走它</p>
+						<p class="empty">{t('还没人在第 6–12 回合走它')}</p>
 					{/if}
 					{#snippet table()}
 						<table>
 							<thead>
 								<tr>
-									<th>名次</th>{#each [1, 2, 3, 4, 5, 6, 7, 8] as n (n)}<th>{n}</th>{/each}
+									<th>{t('名次')}</th>{#each [1, 2, 3, 4, 5, 6, 7, 8] as n (n)}<th>{n}</th>{/each}
 								</tr>
 							</thead>
 							<tbody>
 								<tr>
-									<td>人</td>{#each g.places as n, i (i)}<td>{n}</td>{/each}
+									<td>{t('人', { n: 0 })}</td>{#each g.places as n, i (i)}<td>{n}</td>{/each}
 								</tr>
 							</tbody>
 						</table>
@@ -245,19 +296,21 @@
 			</div>
 
 			<div class="final">
-				<h3>成型以后 <span class="faint">终局凑齐六成核心卡的对局</span></h3>
+				<h3>{t('成型以后')} <span class="faint">{t('终局凑齐六成核心卡的对局')}</span></h3>
 				{#if g.final_games}
+					{@const [before, between, after] = words(t('{x} 局 均 {y} 名 前四', { n: g.final_games }))}
 					<p class="num">
-						<b>{g.final_games}</b> 局 均 <b>{g.final_avg?.toFixed(2)}</b> 名 前四 <b>{pct(g.final_top4)}</b>
+						{before}<b>{g.final_games}</b>{between}<b>{g.final_avg?.toFixed(2)}</b>{after}
+						<b>{pct(g.final_top4)}</b>
 					</p>
 				{:else}
-					<p class="empty">还没有</p>
+					<p class="empty">{t('还没有')}</p>
 				{/if}
 			</div>
 
 			{#if g.suggest.length}
 				<div class="final">
-					<h3>前四常带 <span class="faint">攻略里没写的卡</span></h3>
+					<h3>{t('前四常带')} <span class="faint">{t('攻略里没写的卡')}</span></h3>
 					<div class="chips">
 						{#each g.suggest as [name, tier] (name)}<CardChip {name} {tier} />{/each}
 					</div>
@@ -265,34 +318,41 @@
 			{/if}
 
 			<details class="how">
-				<summary>怎么算</summary>
+				<summary>{t('怎么算')}</summary>
 				<ul class="dots">
-					<li>第 6、8、10、12 回合场上有 2 张以上核心卡，就算在走这个流派</li>
-					<li>名次和同一回合在走攻略的人比，并扣掉英雄强弱的影响</li>
+					<li>{t('第 6、8、10、12 回合场上有 2 张以上核心卡，就算在走这个流派')}</li>
+					<li>{t('名次和同一回合在走攻略的人比，并扣掉英雄强弱的影响')}</li>
 					<li>
-						局数少时评级往中间靠（先当作有 40 局不好不坏的对局）；有效局数按时间折算，两周前的一局算半局
+						{t(
+							'局数少时评级往中间靠（先当作有 40 局不好不坏的对局）；有效局数按时间折算，两周前的一局算半局'
+						)}
 					</li>
 					<li>
-						同类有明显更好的一篇、明显偏弱、两周几乎没人走、核心卡很少一起出现或退环境时淘汰，浮窗不再推荐
+						{t(
+							'同类有明显更好的一篇、明显偏弱、两周几乎没人走、核心卡很少一起出现或退环境时淘汰，浮窗不再推荐'
+						)}
 					</li>
-					<li><a class="link" href={COMP_RATING}>完整算法</a></li>
+					<li><a class="link" href={COMP_RATING}>{t('完整算法')}</a></li>
 				</ul>
 			</details>
 		</section>
 
 		<section class="panel block">
-			<h2 class="section-title">各个版本 <span class="faint num">{g.line.length}</span></h2>
+			<h2 class="section-title">{t('各个版本')} <span class="faint num">{g.line.length}</span></h2>
 			{#snippet tree(parent: string)}
 				<ol class="tree">
 					{#each children[parent] ?? [] as v (v.id)}
 						<li>
 							<div class="ver" class:here={v.id === g.id}>
-								<a href="/guides/{v.id}" aria-current={v.id === g.id ? 'page' : undefined}>{v.name}</a>
+								<a href="/guides/{v.id}" aria-current={v.id === g.id ? 'page' : undefined}>
+									{guideName(v.id, v.name)}
+								</a>
 								<span class="vm">
-									{v.author} <span class="num">{v.day.slice(5)}</span> <span class="num">♥ {v.likes}</span>
-									{#if v.status === 'active'}<span class="best" title="没被淘汰，浮窗会推荐">
-											在用
-										</span>{:else}<span class="gone">{v.why}</span>{/if}
+									{authorName(v.author)} <span class="num">{v.day.slice(5)}</span>
+									<span class="num">♥ {v.likes}</span>
+									{#if v.status === 'active'}<span class="best" title={t('没被淘汰，浮窗会推荐')}>
+											{t('在用')}
+										</span>{:else}<span class="gone">{ts(v.why)}</span>{/if}
 								</span>
 							</div>
 							{#if children[v.id]}{@render tree(v.id)}{/if}
@@ -301,7 +361,7 @@
 				</ol>
 			{/snippet}
 			{@render tree('')}
-			<a class="btn small" href="/guides/new?base={g.id}">改进这篇</a>
+			<a class="btn small" href="/guides/new?base={g.id}">{t('改进这篇')}</a>
 		</section>
 	</aside>
 </div>

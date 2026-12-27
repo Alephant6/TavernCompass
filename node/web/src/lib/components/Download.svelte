@@ -1,6 +1,7 @@
 <script lang="ts">
 	// Get the overlay: from this site's mirror when it has the newest release (GitHub is slow
 	// from some networks), else from GitHub's release page.
+	import { t } from '#lib/i18n.ts';
 	import { RELEASES } from '#lib/links.ts';
 	import type { Release } from '#lib/types.ts';
 
@@ -9,7 +10,7 @@
 		gold = false,
 		version = true
 	}: { release: Release | null; gold?: boolean; version?: boolean } = $props();
-	const label = '下载浮窗';
+	const label = t('下载浮窗');
 </script>
 
 {#if release}

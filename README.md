@@ -4,26 +4,25 @@
 
 # 酒馆罗盘 TavernCompass
 
-**国服炉石传说酒馆战棋的开源浮窗：致命提醒、战斗模拟、对手阵容、流派攻略，<br>还有一个用玩家真实对局训练的出牌 AI。**
+**炉石传说酒馆战棋的开源浮窗：中英双语，致命提醒、战斗模拟、对手阵容、流派攻略，<br>还有一个用玩家真实对局训练的出牌 AI。**
 
 [![最新版本](https://img.shields.io/github/v/release/lihan3238/TavernCompass?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=e8a33d)](https://github.com/lihan3238/TavernCompass/releases/latest)
 [![下载](https://img.shields.io/github/downloads/lihan3238/TavernCompass/total?label=%E4%B8%8B%E8%BD%BD&color=e8a33d)](https://github.com/lihan3238/TavernCompass/releases)
 [![许可](https://img.shields.io/github/license/lihan3238/TavernCompass?label=%E8%AE%B8%E5%8F%AF)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/lihan3238/TavernCompass?style=social)](https://github.com/lihan3238/TavernCompass/stargazers)
 
-[下载](https://github.com/lihan3238/TavernCompass/releases/latest) · [社区站](https://bg.lihan3238.com) · [功能](#功能) · [出牌 AI](#出牌-ai训练中) · [社区](#社区没有中心服务器) · [安装](#安装) · [参与](CONTRIBUTING.md)
+[English](README.en.md) · [下载](https://github.com/lihan3238/TavernCompass/releases/latest) · [社区站](https://bg.lihan3238.com) · [功能](#功能) · [出牌 AI](#出牌-ai测试版) · [社区](#社区没有中心服务器) · [安装](#安装) · [参与](CONTRIBUTING.md)
 
 </div>
 
 ![第 9 回合的示意图](docs/images/overlay.png)
 
-<sub>示意图：深色的是浮窗，彩色框是游戏自己的界面区域，浮窗只占游戏画面两边的空白竖条和顶部正中。图由 `tools/preview.py` 用测试对局生成，不是真实截图；左上的“建议”来自还在训练的网络，发布的程序还没带网络。</sub>
-
-> An open-source Hearthstone Battlegrounds overlay for Windows, built for the Chinese (NetEase) client: lethal warnings, combat simulation, opponents' boards, comp guides, and a move advisor in training (a network that plays itself and players' real boards in a full rules engine; players' opt-in decision traces). It reads the game's own log, and from memory, read-only, just the lobby's tribes: no writing, no injection. Guides and anonymous results are signed items that every overlay keeps and checks itself; community sites such as [bg.lihan3238.com](https://bg.lihan3238.com) only relay them, so nothing depends on a central server. UI and docs are in Chinese.
+<sub>示意图：深色的是浮窗，彩色框是游戏自己的界面区域，浮窗只占游戏画面两边的空白竖条和顶部正中。图由 `tools/preview.py` 用测试对局生成，不是真实截图。</sub>
 
 ## 为什么用它
 
-- **为国服做**：中文界面，网易客户端，从 1080p 到 4K、各种缩放自动适配，和游戏画面同比例。
+- **为国服做，也能在全球服用**：中文和英文界面，跟着游戏的语言，右键菜单里能换；卡名、卡图和自带的攻略一起换。两边的规则一样，版本自动识别；还没有在全球服的客户端上实测过。
+- **不挑屏幕**：从 1080p 到 4K、各种缩放自动适配，和游戏画面同比例。
 - **只给你算不过来的**：回合、血量、等级这些游戏里一眼能看到的不重复显示；浮窗只放游戏不显示、自己不方便算、马上用得上的。
 - **不剧透**：战斗模拟的结果等战斗动画演完才更新。
 - **不打扰**：只在炉石在前台时出现，不抢焦点；新版本在你不打对局时静默装好，装坏了自动回滚。
@@ -38,7 +37,7 @@
 - **战斗模拟**：开战时用双方的真实阵容模拟 1 万场，给出胜负比例和伤害区间。
 - **对手阵容**：下一个对手上次的阵容一直显示；鼠标停在排行榜的头像上，可以看任意一家的阵容。
 - **两种打法**：不选阵容，AI 就看着整个局面自由出牌，不受任何流派限制；在右边竖条选一篇攻略，建议就照它打，换了就跟着换。
-- **流派攻略**：选了以后列出已有的和还缺的核心卡；商店里有还要的核心卡时，卡单和商店那张卡一起亮起来。流派名后面是从对局里算出的评级（比如 T1）。
+- **流派攻略**：列表按本局的种族排好，绿色推荐，白色是核心卡这局都有，黄色缺几张，红色打不成（在“全部”里）。选了以后列出已有的和还缺的核心卡；商店里有还要的核心卡时，卡单和商店那张卡一起亮起来。流派名后面是从对局里算出的评级（比如 T1）。
 - **刷新概率**：攻略里还缺的卡，刷一次能出现的概率，按卡池余量和看得到的卡算。
 - **选英雄**：给出统计数据和攻略推荐。本局的 5 个种族自动读出，不用自己点。
 - **时空扭曲**：标出每个选项和你场面的契合程度，以及攻略推荐了哪些。
@@ -49,16 +48,16 @@
 
 两局之间：对局总结、逐回合复盘、本次会话的战绩。在程序文件夹里运行 `run-console.bat --stats`，可以看长期统计、每篇攻略的评级和认不出的卡名。
 
-## 出牌 AI（训练中）
+## 出牌 AI（测试版）
 
 出牌建议来自一个神经网络，不是查表：
 
 - **在模拟引擎里练**：一半对局和自己、过去的自己同桌，一半和照真实对局阵容走的对手同桌，只按最后的名次学。
 - **在你的局面里想几步**：每次给建议前，在引擎里推演候选动作，挑最好的。只用你看得到的信息，对手的阵容是上次交手时的。
 - **贴着真实的大厅**：开了上传的浮窗，每局结束后把这局的操作记录（每一步的局面和你的操作，匿名）传给社区站；训练用的对手、开局和考试都来自这些真实对局。
-- **随自动更新送达**：网络达标后放进发布包。没有网络文件时不给建议，右键菜单里也可以关掉。
+- **随自动更新送达**：网络约 35 MB，有新的才下载。右键菜单里可以关掉。
 
-现在还在训练，还没有发布网络。代码和训练记录在 [`ai/`](ai/README.md)。
+这是第一个带网络的测试版，训练还在继续，后面会换更强的。它不是总对：觉得某一步不对，到 [Issues](https://github.com/lihan3238/TavernCompass/issues) 告诉我们。代码和训练记录在 [`ai/`](ai/README.md)。
 
 ## 社区：没有中心服务器
 
@@ -71,14 +70,15 @@
 - 看英雄和卡牌的统计；
 - 下载浮窗（它镜像了 GitHub 的发布页，GitHub 打不开时用它）。
 
-浮窗默认连这个社区站，自动同步攻略和统计。社区数据（匿名对局、攻略、赞、操作记录）不归任何人：每条都带发布者的数字签名，改一个字签名就对不上；每个社区站都存一份完整副本，每个浮窗也存着全部攻略和最近四周的对局，自己算统计和排名，不用相信哪个网站算的数。社区站谁都能开，开了以后互相同步；一个站关了，数据还在别处。
+浮窗默认连这个社区站，自动同步攻略和统计。社区数据（匿名对局、攻略、赞、操作记录）不归任何人：每个社区站把收下的数据记成一本签了名的账，后一页接着前一页的指纹，谁转手都改不了、藏不住；每个社区站都存一份完整副本，每个浮窗也存着全部攻略和最近四周的对局，自己算统计和排名，不用相信哪个网站算的数。社区站谁都能开，开了以后互相同步；一个站关了，数据还在别处。
 
-**你打的对局默认匿名上传**，算进英雄统计和攻略评级，也给出牌 AI 训练用。记录不带昵称、账号和具体时间，每局用一把新密钥签名，别人没法把你的几局对到同一个人；而且只传给你自己连的社区站。
+**你打的对局默认匿名上传**，算进英雄统计和攻略评级，也给出牌 AI 训练用。记录不带昵称、账号和具体时间，也没有任何能把你的几局连到一起的东西；而且只传给你自己连的社区站。
 
 这些都在 `%APPDATA%\TavernCompass\config.json` 里改：
 
 | 写上 | 效果 |
 | --- | --- |
+| `"language": "en"` | 界面用英文（`"zh"` 是中文）；不写就跟着游戏 |
 | `"share_enabled": false` | 不上传对局 |
 | `"keep_logs": false` | 不在本机存匿名化的对局日志（操作记录从它提取，最多占 300 MB） |
 | `"nodes": ["https://bg.lihan3238.com", "https://另一个社区站"]` | 连几个社区站，它们会互相认识 |

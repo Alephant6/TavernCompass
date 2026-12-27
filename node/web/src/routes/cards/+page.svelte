@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { MediaQuery } from 'svelte/reactivity';
+	import { found, list, nm, t, ts } from '#lib/i18n.ts';
 	import { count, PAGE, pct, PHONE, place, THIN } from '#lib/format.ts';
 	import Empty from '#lib/components/Empty.svelte';
 	import PlaceBars from '#lib/components/PlaceBars.svelte';
@@ -14,9 +15,9 @@
 
 	type Key = 'boards' | 'avg_place' | 'top4';
 	const COLS: [Key, string][] = [
-		['boards', '出现'],
-		['avg_place', '平均名次'],
-		['top4', '前四']
+		['boards', t('出现')],
+		['avg_place', t('平均名次')],
+		['top4', t('前四')]
 	];
 	let key = $state<Key>('boards');
 	let asc = $state(false);
@@ -24,7 +25,7 @@
 	const tier = $derived(Number(page.url.searchParams.get('tier')) || 0);
 	const all = $derived(
 		data.list.cards
-			.filter((c) => (!tier || c.tier === tier) && (!q.trim() || c.name.includes(q.trim())))
+			.filter((c) => (!tier || c.tier === tier) && found(q, c.name, nm(c.name)))
 			.sort((a: CardRow, b: CardRow) => (asc ? 1 : -1) * (a[key] - b[key]) || b.boards - a.boards)
 	);
 	let more = $state(false);
@@ -39,36 +40,44 @@
 	const ariaSort = (k: Key) => (key === k ? (asc ? 'ascending' : 'descending') : undefined);
 </script>
 
-<svelte:head><title>卡牌 · {data.site.name}</title></svelte:head>
+<svelte:head><title>{t('卡牌')} · {ts(data.site.name)}</title></svelte:head>
 
 <section class="head">
-	<p class="eyebrow">终局阵容</p>
-	<h1>卡牌</h1>
+	<p class="eyebrow">{t('终局阵容')}</p>
+	<h1>{t('卡牌')}</h1>
 	<p class="sub spaced num">
-		<span>{count(data.list.boards)} 局终局阵容</span>
-		{#if data.list.builds.length}<span>游戏版本 {data.list.builds.join('、')}</span>{/if}
+		<span>{t('{n} 局终局阵容', { n: count(data.list.boards) })}</span>
+		{#if data.list.builds.length}<span>
+				{t('游戏版本 {builds}', { builds: list(data.list.builds) })}
+			</span>{/if}
 	</p>
 </section>
 
 <div class="controls">
-	<input class="field search" type="search" placeholder="搜卡名" aria-label="搜卡名" bind:value={q} />
-	<div class="seg" role="group" aria-label="酒馆等级">
+	<input
+		class="field search"
+		type="search"
+		placeholder={t('搜卡名')}
+		aria-label={t('搜卡名')}
+		bind:value={q}
+	/>
+	<div class="seg" role="group" aria-label={t('酒馆等级')}>
 		<a class="chip" href="/cards" aria-current={tier === 0 ? 'true' : undefined} data-sveltekit-replacestate>
-			全部
+			{t('全部')}
 		</a>
-		{#each [1, 2, 3, 4, 5, 6, 7] as t (t)}
+		{#each [1, 2, 3, 4, 5, 6, 7] as n (n)}
 			<a
 				class="chip"
-				href="/cards?tier={t}"
-				aria-current={tier === t ? 'true' : undefined}
+				href="/cards?tier={n}"
+				aria-current={tier === n ? 'true' : undefined}
 				data-sveltekit-replacestate
 			>
-				{t} 本
+				{t('{tier} 本', { tier: n })}
 			</a>
 		{/each}
 	</div>
 	<label class="sortsel">
-		<span class="faint">排序</span>
+		<span class="faint">{t('排序')}</span>
 		<select class="field" bind:value={key} onchange={() => (asc = key === 'avg_place')}>
 			{#each COLS as [k, label] (k)}<option value={k}>{label}</option>{/each}
 		</select>
@@ -80,7 +89,7 @@
 		<table class="ct">
 			<thead>
 				<tr>
-					<th>卡</th>
+					<th>{t('卡')}</th>
 					{#each COLS as [k, label] (k)}
 						<th class="n" aria-sort={ariaSort(k)}>
 							<button type="button" onclick={() => sortBy(k)}>
@@ -88,12 +97,12 @@
 							</button>
 						</th>
 						{#if k === 'avg_place'}<th class="plot">
-								<span>1</span><span title="95% 置信区间：真实的平均名次大概率在这个范围里，局数越少越宽">
-									平均名次和可能范围
+								<span>1</span><span title={t('95% 置信区间：真实的平均名次大概率在这个范围里，局数越少越宽')}>
+									{t('平均名次和可能范围')}
 								</span><span>8</span>
 							</th>{/if}
 					{/each}
-					<th class="dist">分布</th>
+					<th class="dist">{t('分布')}</th>
 				</tr>
 			</thead>
 			<tbody>
@@ -101,9 +110,9 @@
 					<tr class:thin={c.boards < THIN}>
 						<td class="nm">
 							<a href="/cards/{encodeURIComponent(c.name)}">
-								<TierPip tier={c.tier} /> <span>{c.name}</span>
+								<TierPip tier={c.tier} /> <span>{nm(c.name)}</span>
 							</a>
-							{#if c.tribes.length}<span class="tribes">{c.tribes.map((t) => t.zh).join(' ')}</span>{/if}
+							{#if c.tribes.length}<span class="tribes">{c.tribes.map((r) => nm(r.zh)).join(' ')}</span>{/if}
 						</td>
 						<td class="n"><b>{c.boards}</b> <span class="faint">{pct(c.share)}</span></td>
 						<td class="n strong">{place(c.avg_place)}</td>
@@ -112,22 +121,25 @@
 							</td>{/if}
 						<td class="n">{pct(c.top4)}</td>
 						{#if !phone.current}<td class="dist">
-								<PlaceBars places={c.places} mini label="{c.name}所在阵容的名次" />
+								<PlaceBars places={c.places} mini label={t('{name}所在阵容的名次', { name: nm(c.name) })} />
 							</td>{/if}
 					</tr>
 				{:else}
-					<tr><td colspan="6" class="none">没有符合的卡</td></tr>
+					<tr><td colspan="6" class="none">{t('没有符合的卡')}</td></tr>
 				{/each}
 			</tbody>
 		</table>
 	</div>
 	{#if all.length > rows.length}
-		<button type="button" class="btn showall" onclick={() => (more = true)}>显示全部 {all.length}</button>
+		<button type="button" class="btn showall" onclick={() => (more = true)}>
+			{t('显示全部')}
+			{all.length}
+		</button>
 	{/if}
-	<p class="foot-note">出现：终局阵容里有这张卡的对局数 一局只算一次</p>
+	<p class="foot-note">{t('出现：终局阵容里有这张卡的对局数 一局只算一次')}</p>
 {:else}
 	<div class="panel">
-		<Empty title="还没有对局数据" />
+		<Empty title={t('还没有对局数据')} />
 	</div>
 {/if}
 
@@ -267,7 +279,7 @@
 		margin: 0.6rem 0.2rem 0;
 		font-size: 12.5px;
 		color: var(--color-faint);
-		white-space: pre;
+		white-space: pre-wrap;
 	}
 	@media (max-width: 860px) {
 		.plot,
@@ -295,6 +307,9 @@
 		}
 		.wrap {
 			padding-inline: 0.3rem;
+		}
+		.ct .nm {
+			white-space: normal;
 		}
 		h1 {
 			font-size: 26px;

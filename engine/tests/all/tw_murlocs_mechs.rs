@@ -184,7 +184,7 @@ fn copter_avenge_gets_random_mechs() {
         }
         let hand = &g.players[0].hand;
         assert_eq!(hand.len(), n);
-        let tier = g.player_tier(0);
+        let tier = g.players[0].tier;
         for h in hand {
             let m = h.item.as_minion().unwrap();
             assert!(m.races.intersects(Races::MECH) && m.tier <= tier);

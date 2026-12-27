@@ -1,4 +1,4 @@
-// Shapes of /api/v3/web/* (node/compassnode/views.py; docs/protocol.md, 网页).
+// Shapes of /api/web/* (node/compassnode/views.py; docs/protocol.md, 网页).
 
 export type Card = [name: string, tier: number];
 export type Places = number[]; // games by final place 1..8 (a hero's: shares of a place not known)
@@ -114,10 +114,12 @@ export interface Guide extends GuideSummary {
 	timing: string;
 	tips: string;
 	source: string;
+	en: { timing: string; tips: string } | null; // our own guides are translated
 	license: string;
 	text: string;
 	suggest: Card[];
 	liked: boolean;
+	mine: boolean; // published from this browser
 	turns: TurnRow[];
 	parent: { id: string; name: string; author: string } | null;
 	by: { id: string; name: string; author: string } | null;
@@ -176,7 +178,20 @@ export interface Peer {
 	error: string | null;
 }
 
+/** A node's log: what that node took in itself. */
+export interface Log {
+	key: string;
+	url: string | null;
+	own: boolean;
+	time: number; // when its node signed it last, as far as this site knows
+	vouched: boolean;
+	game: number;
+	trace: number;
+	post: number;
+}
+
 export interface Nodes {
 	totals: Totals;
 	peers: Peer[];
+	logs: Log[];
 }

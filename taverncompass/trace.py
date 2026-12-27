@@ -36,7 +36,7 @@ import re
 from pathlib import Path
 
 from . import cards
-from .events import base_hero_id
+from .cards import base_hero_id
 from .gamelog import lobby_id, open_log
 from .game import DRAG_SELL, FREEZE, REROLL, TECH_UP, Tracker
 from .logparse import REF_RE

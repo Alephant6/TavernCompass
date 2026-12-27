@@ -20,7 +20,11 @@ def summarize(tree):
     hero_eid = dict(local.tags).get(GameTag.HERO_ENTITY)  # set up front after a reconnect
     turn = 0
     races = {}
+    shown = {}  # entity -> its card so far: some options turn into another card once they are taken
+    card = lambda e: shown.get(e) or g.find_entity_by_id(e).card_id
     for pk in tree.recursive_iter():
+        if isinstance(pk, (packets.FullEntity, packets.ShowEntity, packets.ChangeEntity)) and pk.card_id:
+            shown[pk.entity] = pk.card_id
         if isinstance(pk, packets.TagChange):
             if pk.entity == g.id and pk.tag == GameTag.TURN:
                 turn = (pk.value + 1) // 2
@@ -44,12 +48,12 @@ def summarize(tree):
             out["choices"].append({
                 "id": pk.id, "type": ChoiceType(pk.type).name if pk.type is not None else None,
                 "source": ent(pk.source).card_id if pk.source and ent(pk.source) and pk.source != g.id else "",
-                "options": [ent(e).card_id for e in pk.choices],
+                "options": [card(e) for e in pk.choices],
             })
         elif isinstance(pk, packets.ChosenEntities):
             for c in out["choices"]:
                 if c["id"] == pk.id:
-                    c["picked"] = [g.find_entity_by_id(e).card_id for e in pk.choices]
+                    c["picked"] = [card(e) for e in pk.choices]
     # initial hero entity from create-game player tags
     hero = g.find_entity_by_id(hero_eid) if hero_eid else None
     out["hero_card"] = hero.card_id if hero else None

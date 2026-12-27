@@ -38,5 +38,3 @@ pub use actions::{Action, N_ACTIONS};
 pub use config::RulesConfig;
 pub use engine::Game;
 
-/// Simulator library version.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");

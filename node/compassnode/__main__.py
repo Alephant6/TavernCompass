@@ -2,23 +2,32 @@
 
   python -m compassnode list                     guides: comp id, key, author, name
   python -m compassnode hide ID | show ID        take a guide off this node, or let it come back
-  python -m compassnode block KEY | unblock KEY  refuse everything a key signed (spam), or stop
+  python -m compassnode block KEY | unblock KEY  show and pass on nothing a key signed (spam), or do again
   python -m compassnode import AUTHOR FILE       publish a guide file of your own, one guide per comp,
                                                  signed with this node's owner key (the file says
                                                  under what license: 许可：)
   python -m compassnode peers                    nodes this one copies from
-  python -m compassnode pull URL                 copy what that node has (and keep following it)
-  python -m compassnode forget URL               stop following it and drop what came only from it
+  python -m compassnode logs                     logs it carries: key, games, traces, posts, counted in full or
+                                                 not ("found": nobody vouches for it), whose, "forked" when its
+                                                 node has signed another history of it too
+  python -m compassnode pull URL                 copy what that node has, keep following it, and stand
+                                                 behind what it takes in: it counts in full from then
+  python -m compassnode forget URL|KEY           stop following a node and drop its log
+  python -m compassnode renew [KEY...]           go on in a log of its own, for a database copied from another node (two
+                                                 nodes must not write one log). It stands behind the log it leaves,
+                                                 and those of the KEYs: what this node wrote before
   python -m compassnode versions                 overlay versions that asked for updates in the last 14
                                                  days: day, version, times (checks, not players)
-  python -m compassnode export FILE              write every item to a bundle
-  python -m compassnode load FILE                add the items of a bundle
-  python -m compassnode convert OLD NEW          the database of the format before, written anew (run.py does it)
+  python -m compassnode export FILE.zip          write all it has as files: a bundle, and unpacked on any web
+                                                 server a node that only answers
+  python -m compassnode load FILE.zip            add what a bundle has
+  python -m compassnode convert OLD NEW          write a database of this version's format (node/run.py)
 """
 import os
 import sys
 from pathlib import Path
 
+from taverncompass.commons.items import TILE
 from taverncompass.commons.sync import export_bundle, import_bundle, sync_with
 
 from .convert import convert
@@ -26,14 +35,14 @@ from .db import Db
 
 
 def main(argv):
-    if argv[:1] == ["convert"] and len(argv) == 3:
-        print("refused:", convert(*argv[1:]))
+    cmd, args = (argv[0], argv[1:]) if argv else ("", [])
+    if cmd == "convert" and len(args) == 2:
+        print(convert(*map(Path, args)))
         return 0
     db = Db(os.environ.get("COMPASSNODE_DB", "compassnode.sqlite"))
-    cmd, args = (argv[0], argv[1:]) if argv else ("", [])
     if cmd == "list" and not args:
         for g in db.guides():
-            print(g["id"], g["key"][:16], g["author"], g["name"], sep="\t")
+            print(g["id"], g["key"], g["author"], g["name"], sep="\t")
     elif cmd in ("hide", "show") and len(args) == 1:
         print(f"{db.hide_guide(args[0], cmd == 'hide')} copies")
     elif cmd in ("block", "unblock") and len(args) == 1:
@@ -51,7 +60,16 @@ def main(argv):
     elif cmd == "pull" and len(args) == 1:
         print(dict(sync_with(db, args[0])))
     elif cmd == "forget" and len(args) == 1:
-        print(f"dropped {db.forget_peer(args[0])} items")
+        print(f"dropped {db.forget(args[0])} items")
+    elif cmd == "renew":
+        db.new_log({s: (db.full_tiles(db.key, s) or (0,))[0] for s in TILE} if db.key else {}, args)
+        print(db.key)
+    elif cmd == "logs" and not args:
+        vouched, forks, urls = db.vouched(), db.forks(), {k: p["url"] for p in db.peers() for k in (*p["was"], p["key"])}
+        urls |= dict.fromkeys([*db.former(), db.key], "this node")
+        for h in db.heads():
+            print(h["key"], *(h[s][0] for s in TILE), "counts" if h["key"] in vouched else "found", urls.get(h["key"], "-"),
+                  *["forked"] * (h["key"] in forks), sep="\t")
     elif cmd == "export" and len(args) == 1:
         print(f"wrote {export_bundle(db, Path(args[0]))} items")
     elif cmd == "load" and len(args) == 1:

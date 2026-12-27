@@ -17,6 +17,8 @@ out (which cards the Timewarps offer, and to whom). What `update` does:
 - engine/data/history.json: what the changed cards had before, so that the engine can still play by every earlier
   version (HSBG_RULES) and a recorded game is replayed under the rules it was played by (ai/tcai/games.py).
 - taverncompass/data/bg_cards.json: the overlay's names.
+- taverncompass/data/rules.json: every version's printed Attack and Health, by which a game tells its version
+  (taverncompass/rules.py).
 
 A script reads its numbers from the text (`Me::num`), so it follows a patch that changes only them. A row says what it
 cannot follow: `fixed` lists the numbers of the text the script does not read (measured), and `stale` holds the
@@ -43,6 +45,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "ai")]
 TABLE, HISTORY = ROOT / "engine/data/cards.json", ROOT / "engine/data/history.json"
 NAMES = ROOT / "taverncompass/data/bg_cards.json"
+PRINTS = ROOT / "taverncompass/data/rules.json"
 API = "https://api.hearthstonejson.com/v1/"
 DEFS = ("https://cdn.jsdelivr.net/gh/HearthSim/hsdata@{}/CardDefs.Bacon.xml", "https://raw.githubusercontent.com/HearthSim/hsdata/{}/CardDefs.Bacon.xml")
 CACHE = Path.home() / ".cache/taverncompass/hearthstonejson"
@@ -208,8 +211,8 @@ def update(table: list[dict], en: dict, zh: dict, never: list) -> list[dict]:
     return out
 
 
-def names(zh: dict) -> dict:
-    """The overlay's table: names, types, Tiers and what is in the shop."""
+def names(en: dict, zh: dict) -> dict:
+    """The overlay's table: names (`en` where it is another one), types, Tiers and what is in the shop."""
     out = {}
     for i, c in zh.items():
         wanted = (c.get("techLevel") or c.get("battlegroundsHero") or c.get("isBattlegroundsPoolMinion")
@@ -217,6 +220,8 @@ def names(zh: dict) -> dict:
         if not wanted:
             continue
         row = {"dbf": c["dbfId"], "name": c.get("name", ""), "type": c.get("type", "")}
+        if (name := en.get(i, {}).get("name", "")) and name != row["name"]:
+            row["en"] = name
         if c.get("races"):
             row["races"] = c["races"]
         if c.get("techLevel"):
@@ -249,6 +254,16 @@ def load() -> tuple[dict, list[tuple[str, dict[str, dict]]]]:
     return db["meta"], versions
 
 
+def prints(versions: list[tuple[str, dict[str, dict]]]) -> list:
+    """[version, {minion: [Attack, Health]}], newest first; of an older one, what differs from the one before it."""
+    out, last = [], {}
+    for rules, rows in versions:
+        now = {i: [r["atk"], r["hp"]] for i, r in rows.items() if r["kind"] == "minion"}
+        out.append([rules, {i: x for i, x in now.items() if last.get(i) != x}])
+        last = now
+    return out
+
+
 def save(meta: dict, versions: list[tuple[str, dict[str, dict]]]) -> None:
     settle(versions)
     line = lambda x: json.dumps(x, ensure_ascii=False, separators=(",", ":"))  # noqa: E731
@@ -260,6 +275,7 @@ def save(meta: dict, versions: list[tuple[str, dict[str, dict]]]) -> None:
         gone = {i: back(r, old[i]) if i in old else {"pools": []} for i, r in new.items()}
         older.append(f'{{"rules":"{rules}","cards":{{\n' + ",\n".join(f"{line(i)}:{line(x)}" for i, x in gone.items() if x) + "\n}}")
     HISTORY.write_text("[" + ",\n".join(older) + "]\n", encoding="utf-8")
+    PRINTS.write_text("[" + ",\n".join(json.dumps(x, separators=(",", ":")) for x in prints(versions)) + "]\n", encoding="utf-8")
 
 
 def fetch(url: str) -> bytes:
@@ -392,8 +408,8 @@ def status() -> tuple[str, int]:
     found = games.load()
     odd = [g for g in found if g.rules is None]
     for g in odd[:3]:
-        from taverncompass import trace
-        off = games.odd(trace.states(g.trace), meta["rules"])
+        from taverncompass import rules, trace
+        off = rules.odd(rules.shown(trace.states(g.trace)), meta["rules"])
         print(f"  {g.lobby[:8]} (client {g.trace.get('build', '?')}) shows what the table does not print: "
               + ", ".join(f"{versions[0][1].get(c, {}).get('name_zh', c)} {a}/{h}" for c, a, h in off[:6]))
     if odd:
@@ -415,7 +431,7 @@ def bring(build: int | None) -> tuple[list[str], list[str], dict] | None:
         return None
     versions.insert(0, (str(build), new))
     save(meta, versions)
-    NAMES.write_text(json.dumps(names(zh), ensure_ascii=False, separators=(",", ":"), sort_keys=True), encoding="utf-8")
+    NAMES.write_text(json.dumps(names(en, zh), ensure_ascii=False, separators=(",", ":"), sort_keys=True), encoding="utf-8")
     new = load()[1][0][1]
     said, need = report(new, old)
     print("\n".join(said))
@@ -448,10 +464,10 @@ def auto() -> int:
     if subprocess.run(["tools/check.sh"], cwd=ROOT).returncode:  # the code's own tests keep the version they were written for
         print("left uncommitted: a check failed")
         return 1
-    git("add", *(str(x) for x in (TABLE, HISTORY, NAMES)))  # nothing else that may have changed meanwhile
+    git("add", *(str(x) for x in (TABLE, HISTORY, NAMES, PRINTS)))  # nothing else that may have changed meanwhile
     git("commit", "-m", f"Rules {json.loads(TABLE.read_text())['meta']['rules']}: {len(said)} changes followed from the card data, {len(need)} cards wait for a script\n\n"
         + "\n".join(f"{i} {rows[i]['name']}" for i in need))
-    print("committed; publish it once a game shows the new numbers (python3 tools/patch.py)")
+    print("committed; publish it (docs/release.md): the overlay plays a server that has not changed over by the version before")
     return 0
 
 

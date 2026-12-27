@@ -97,6 +97,7 @@ class TableTest(unittest.TestCase):
         patch.settle(versions)
         self.assertEqual(was, [rows for _, rows in versions])
         self.assertIn(meta["tested"], [r for r, _ in versions])
+        self.assertEqual(json.loads(patch.PRINTS.read_text(encoding="utf-8")), patch.prints(versions))
 
     def test_an_earlier_version_is_what_the_client_had(self):
         """37.2 before its balance patch: Thundering Abomination gave +2/+2."""

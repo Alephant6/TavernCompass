@@ -3,6 +3,7 @@
 	import { browser } from '$app/env';
 	import { untrack } from 'svelte';
 	import { post } from '#lib/api.ts';
+	import { authorName, english, found, guideName, inEnglish, list, nm, t, ts } from '#lib/i18n.ts';
 	import TierPip from '#lib/components/TierPip.svelte';
 	import { GUIDE_FORMAT } from '#lib/links.ts';
 	import type { Check } from '#lib/types.ts';
@@ -10,20 +11,15 @@
 
 	let { data }: { data: PageData } = $props();
 
-	const PLACEHOLDER = `流派：亡灵复生
-赛季：37.2
-种族：亡灵
-核心：……、……、……
-辅助：……
-英雄：……
-成型：7 回合 5 本
-要点：……`;
+	const PLACEHOLDER = t(
+		'流派：亡灵复生\n赛季：37.2\n种族：亡灵\n核心：……、……、……\n辅助：……\n英雄：……\n成型：7 回合 5 本\n要点：……'
+	);
 	const KEY = 'compass-publish';
 	// What each license lets others do, in a player's words.
-	const LICENSE_ZH: Record<string, string> = {
-		'CC0 1.0': '放弃版权，任何人可以随意使用和修改',
-		'CC BY 4.0': '可以转载和修改，但要署你的名',
-		'CC BY-SA 4.0': '可以转载和修改，要署你的名，改后的版本也用这个许可'
+	const LICENSE: Record<string, string> = {
+		'CC0 1.0': t('放弃版权，任何人可以随意使用和修改'),
+		'CC BY 4.0': t('可以转载和修改，但要署你的名'),
+		'CC BY-SA 4.0': t('可以转载和修改，要署你的名，改后的版本也用这个许可')
 	};
 	// Kept in this browser: the author's name and license, and the text not published yet (of a new
 	// guide, or of the improvement of `base`).
@@ -52,18 +48,21 @@
 			return;
 		}
 		timer = setTimeout(async () => {
-			const r = await post<Check>('/api/v3/web/check', body);
+			const r = await post<Check>('/api/web/check', body);
 			if (r.ok) check = r.data;
 		}, 350);
 	});
 
 	// The picker: search the pool, then append the name to the line of the chosen key.
 	const TARGETS = [
-		['核心', 'cards'],
-		['辅助', 'cards'],
-		['英雄', 'heroes'],
-		['饰品', 'trinkets']
+		[t('核心'), 'cards'],
+		[t('辅助'), 'cards'],
+		[t('英雄'), 'heroes'],
+		[t('饰品'), 'trinkets']
 	] as const;
+	// A guide's lines may have their keys in either language: an improved one has those of its author.
+	const isKey = (written: string, key: string) =>
+		ts(written) === key || written.toLowerCase() === inEnglish(key).toLowerCase();
 	let target = $state(0);
 	let pick = $state('');
 	let active = $state(0);
@@ -75,18 +74,21 @@
 			kind === 'cards'
 				? data.pool.cards
 				: data.pool[kind].map((n) => [n, 0, []] as [string, number, string[]]);
-		return rows.filter((r) => r[0].includes(q)).slice(0, 8);
+		return rows.filter((r) => found(q, r[0], nm(r[0]))).slice(0, 8);
 	});
 
 	function add(name: string) {
 		const key = TARGETS[target][0];
 		const lines = text.split('\n');
-		const i = lines.findIndex((l) => /^\s*(\S+?)\s*[:：]/.exec(l)?.[1] === key);
+		const i = lines.findIndex((l) => isKey(/^\s*(\S+?)\s*[:：]/.exec(l)?.[1] ?? '', key));
 		if (i >= 0)
-			lines[i] = lines[i].replace(/[、，,\s]*$/, '') + (/[:：]\s*$/.test(lines[i]) ? '' : '、') + name;
+			lines[i] =
+				lines[i].replace(/[、，,\s]*$/, '') +
+				(/[:：]\s*$/.test(lines[i]) ? (english ? ' ' : '') : english ? ', ' : '、') +
+				name;
 		else {
 			while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
-			lines.push(`${key}：${name}`);
+			lines.push(`${key}${english ? ': ' : '：'}${name}`);
 		}
 		text = lines.join('\n');
 		pick = '';
@@ -100,7 +102,7 @@
 			active = Math.max(active - 1, 0);
 			e.preventDefault();
 		} else if (e.key === 'Enter' && matches[active]) {
-			add(matches[active][0]);
+			add(nm(matches[active][0]));
 			e.preventDefault();
 		} else if (e.key === 'Escape') pick = '';
 	}
@@ -109,52 +111,55 @@
 		e.preventDefault();
 		busy = true;
 		error = '';
-		const r = await post<{ id: string }>('/api/v3/web/guides', { author, text, license, agree });
+		const r = await post<{ id: string }>('/api/web/guides', { author, text, license, agree });
 		busy = false;
 		if (r.status === 201) {
 			localStorage.setItem(KEY, JSON.stringify({ author, license }));
 			await refreshAll();
 			goto(`/guides/${r.data.id}`);
-		} else error = r.data.error ?? r.data.detail ?? `没发出去（${r.status}）`;
+		} else error = r.data.error ?? r.data.detail ?? t('没发出去（{status}）', { status: r.status });
 	}
 </script>
 
-<svelte:head><title>发布攻略 · {data.site.name}</title></svelte:head>
+<svelte:head><title>{t('发布攻略')} · {ts(data.site.name)}</title></svelte:head>
 
 <section class="head">
-	<p class="eyebrow">写攻略</p>
-	<h1>{data.base ? '改进这篇攻略' : '发布流派攻略'}</h1>
+	<p class="eyebrow">{t('写攻略')}</p>
+	<h1>{data.base ? t('改进这篇攻略') : t('发布流派攻略')}</h1>
 	{#if data.base}
 		<p class="sub">
-			改自 <a class="link" href="/guides/{data.base}">{data.baseName}</a>
-			{data.baseAuthor} 原作者的署名会保留
+			{t('改自')} <a class="link" href="/guides/{data.base}">{guideName(data.base, data.baseName)}</a>
+			{t('{author} 原作者的署名会保留', { author: authorName(data.baseAuthor) })}
 		</p>
 	{:else}
 		<p class="sub">
-			一篇写一个流派 每行写“项目：内容” 只发自己写的 <a class="link" href={GUIDE_FORMAT}>格式说明</a>
+			{t('一篇写一个流派 每行写“项目：内容” 只发自己写的')}
+			<a class="link" href={GUIDE_FORMAT}>{t('格式说明')}</a>
 		</p>
 	{/if}
-	<p class="sub">发出去以后，所有社区站和每个连着社区站的浮窗都会收到；浮窗会在对局里按它提示你缺哪张卡</p>
+	<p class="sub">
+		{t('发出去以后，所有社区站和每个连着社区站的浮窗都会收到；浮窗会在对局里按它提示你缺哪张卡')}
+	</p>
 </section>
 
 <div class="cols">
 	<form class="panel editor" onsubmit={publish}>
 		<div class="two">
 			<label>
-				<span class="lab">作者名 <span class="faint">公开显示</span></span>
+				<span class="lab">{t('作者名')} <span class="faint">{t('公开显示')}</span></span>
 				<input class="field" bind:value={author} maxlength="40" autocomplete="nickname" />
 			</label>
 			<label>
-				<span class="lab">许可 <span class="faint">别人可以怎么用</span></span>
+				<span class="lab">{t('许可')} <span class="faint">{t('别人可以怎么用')}</span></span>
 				<select class="field" bind:value={license}>
 					{#each data.site.licenses as l (l)}<option>{l}</option>{/each}
 				</select>
-				{#if LICENSE_ZH[license]}<span class="faint">{LICENSE_ZH[license]}</span>{/if}
+				{#if LICENSE[license]}<span class="faint">{LICENSE[license]}</span>{/if}
 			</label>
 		</div>
 
 		<div class="picker">
-			<div class="seg" role="group" aria-label="加到">
+			<div class="seg" role="group" aria-label={t('加到')}>
 				{#each TARGETS as [label], i (label)}
 					<button type="button" class="chip" aria-pressed={target === i} onclick={() => (target = i)}>
 						{label}
@@ -164,7 +169,11 @@
 			<div class="combo">
 				<input
 					class="field"
-					placeholder="搜{TARGETS[target][1] === 'cards' ? '卡名' : TARGETS[target][0]}，回车加入"
+					placeholder={target < 2
+						? t('搜卡名，回车加入')
+						: target === 2
+							? t('搜英雄，回车加入')
+							: t('搜饰品，回车加入')}
 					bind:value={pick}
 					onkeydown={keys}
 					role="combobox"
@@ -176,10 +185,10 @@
 					<ul id="pick-list" role="listbox" class="list">
 						{#each matches as [name, tier, tribes], i (name)}
 							<li role="option" aria-selected={i === active}>
-								<button type="button" onclick={() => add(name)} onpointerenter={() => (active = i)}>
+								<button type="button" onclick={() => add(nm(name))} onpointerenter={() => (active = i)}>
 									{#if tier}<TierPip {tier} />{/if}
-									<span>{name}</span>
-									{#if tribes.length}<span class="faint">{tribes.join(' ')}</span>{/if}
+									<span>{nm(name)}</span>
+									{#if tribes.length}<span class="faint">{tribes.map((n) => nm(n)).join(' ')}</span>{/if}
 								</button>
 							</li>
 						{/each}
@@ -189,62 +198,70 @@
 		</div>
 
 		<label class="ta">
-			<span class="lab">正文</span>
+			<span class="lab">{t('正文')}</span>
 			<textarea class="field" bind:value={text} placeholder={PLACEHOLDER} spellcheck="false" rows="16"
 			></textarea>
 		</label>
 
 		<label class="agree">
 			<input type="checkbox" bind:checked={agree} />
-			<span>是我自己写的（或改自许可允许修改的攻略），同意按所选许可公开</span>
+			<span>{t('是我自己写的（或改自许可允许修改的攻略），同意按所选许可公开')}</span>
 		</label>
 		{#if error}<p class="err" role="alert">{error}</p>{/if}
 		<div class="submit">
-			<button class="btn btn-gold" disabled={busy || !text.trim()}>{busy ? '发布中…' : '发布'}</button>
+			<button class="btn btn-gold" disabled={busy || !text.trim()}>{busy ? t('发布中…') : t('发布')}</button>
 			{#if check}<span class="status" class:err={!!check.error} class:ok={!check.error}>
-					{check.error || '可以发布'}
+					{check.error || t('可以发布')}
 				</span>{/if}
-			<span class="faint sign">作者身份记在这个浏览器里，换浏览器或清掉本站的 cookie 就算另一位作者</span>
+			<span class="faint sign">
+				{t('作者身份记在这个浏览器里，换浏览器或清掉本站的 cookie 就算另一位作者')}
+			</span>
 		</div>
 	</form>
 
 	<aside class="side">
 		<section class="panel block" aria-live="polite">
-			<h2 class="section-title">检查</h2>
+			<h2 class="section-title">{t('检查')}</h2>
 			{#if !check}
-				<p class="faint">写正文时，这里会检查每个卡名能不能认出来</p>
+				<p class="faint">{t('写正文时，这里会检查每个卡名能不能认出来')}</p>
 			{:else}
 				{#if check.error}
 					<p class="err">{check.error}</p>
 				{:else}
-					<p class="ok">可以发布</p>
+					<p class="ok">{t('可以发布')}</p>
 				{/if}
 				{#if check.name}
 					<p class="pname">
 						<b>{check.name}</b>
-						{#each check.tribes?.length ? check.tribes : ['中立'] as t (t)}<span class="chip">
-								{t}
+						{#each check.tribes?.length ? check.tribes.map((n) => nm(n)) : [t('中立')] as tribe (tribe)}<span
+								class="chip"
+							>
+								{tribe}
 							</span>{/each}
 					</p>
 				{/if}
 				{#if check.core?.length}
-					<h3>核心 <span class="faint num">{check.core.length}</span></h3>
+					<h3>{t('核心')} <span class="faint num">{check.core.length}</span></h3>
 					<div class="chips">
-						{#each check.core as [n, t] (n)}<span class="pc"><TierPip tier={t} size={16} />{n}</span>{/each}
+						{#each check.core as [n, tier] (n)}<span class="pc">
+								<TierPip {tier} size={16} />{nm(n)}
+							</span>{/each}
 					</div>
 				{/if}
 				{#if check.extra?.length}
-					<h3>辅助 <span class="faint num">{check.extra.length}</span></h3>
+					<h3>{t('辅助')} <span class="faint num">{check.extra.length}</span></h3>
 					<div class="chips">
-						{#each check.extra as [n, t] (n)}<span class="pc"><TierPip tier={t} size={16} />{n}</span>{/each}
+						{#each check.extra as [n, tier] (n)}<span class="pc">
+								<TierPip {tier} size={16} />{nm(n)}
+							</span>{/each}
 					</div>
 				{/if}
 				{#if check.heroes?.length}
-					<h3>英雄</h3>
-					<p class="plain">{check.heroes.join('、')}</p>
+					<h3>{t('英雄')}</h3>
+					<p class="plain">{list(check.heroes.map(nm))}</p>
 				{/if}
 				{#if check.unknown?.length}
-					<h3 class="bad">认不出的名字</h3>
+					<h3 class="bad">{t('认不出的名字')}</h3>
 					<div class="chips">
 						{#each check.unknown as n (n)}<span class="chip unknown">{n}</span>{/each}
 					</div>
@@ -252,7 +269,7 @@
 			{/if}
 		</section>
 		<section class="panel block">
-			<h2 class="section-title">完整度</h2>
+			<h2 class="section-title">{t('完整度')}</h2>
 			<div
 				class="meter"
 				role="meter"
@@ -263,7 +280,7 @@
 				<i style:width="{check?.completeness ?? 0}%"></i>
 			</div>
 			<p class="score num">
-				<b>{check?.completeness ?? 0}</b> / 100 <span class="faint">只给你看 不影响发布</span>
+				<b>{check?.completeness ?? 0}</b> / 100 <span class="faint">{t('只给你看 不影响发布')}</span>
 			</p>
 			{#if check?.hints.length}
 				<ul class="hints dots">

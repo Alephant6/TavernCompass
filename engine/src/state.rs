@@ -51,7 +51,7 @@ pub struct Minion {
     pub counter: i32,
     /// Mission progress (37.2): qualifying events seen so far.
     pub mission_progress: i32,
-    /// Mission completed once; a triple resets it (`Minion::reset_mission` / `merge_golden`).
+    /// Mission completed once; a triple resets it (`merge_golden`).
     pub mission_done: bool,
     /// The mark a Timewarped Ship puts on its Discover options (`tw_beasts::crew_mark`).
     pub gift_data: i32,
@@ -164,15 +164,6 @@ impl Minion {
             temp_dr_until: 0,
             summon_dr: Vec::new(),
             gained_rally: Vec::new(),
-        }
-    }
-
-    /// A triple of a Mission minion can complete its Mission again: a finished one starts over,
-    /// unfinished partial progress is kept (the caller sets `mission_progress` before calling).
-    pub fn reset_mission(&mut self) {
-        if self.mission_done {
-            self.mission_done = false;
-            self.mission_progress = 0;
         }
     }
 

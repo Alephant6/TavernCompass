@@ -4,8 +4,8 @@
 
 ## 打包
 
-- `tools/release.py` 用已提交的文件打包并签名（私钥不进仓库，公钥在 `update.RELEASE_KEYS`），出三个包：只有程序的更新包；给新玩家的完整包，再加 Windows Python `runtime/<编号>/` 和 `酒馆罗盘.exe`；社区站的程序（`-node.zip`）。发布的 exe 旁边放 `NOTICE.txt`（MIT 许可要求）。
-- 有 `ai/advisor.safetensors` 就一起打进去；没有时，已装的浮窗保留原来的。网络文件和 `bgsim` 的输入由同一份代码定，要一起换。
+- `tools/release.py` 用已提交的文件打包并签名（私钥不进仓库，公钥在 `update.RELEASE_KEYS`），出四个包：只有程序的更新包；出牌网络（`-net-<指纹>.zip`）；给新玩家的完整包，两样都有，再加 Windows Python `runtime/<编号>/` 和 `酒馆罗盘.exe`；社区站的程序（`-node.zip`）。发布的 exe 旁边放 `NOTICE.txt`（MIT 许可要求）。
+- **网络单独一个包**：它约 35 MB，程序约 3 MB。清单写着网络的指纹（`net.holds`），浮窗手里的不是这一个才去下，下不到就这一版也不换；和程序一起换、一起退回，因为网络和 `bgsim` 的输入由同一份代码定。发布时没有 `ai/advisor.safetensors`，已装的浮窗保留原来的。
 - `酒馆罗盘.exe` 是运行环境里 Python 官方签名的 `pythonw.exe` 的副本，不要换成自己编译的：没签名会被 SmartScreen（Windows 的下载拦截）拦。
 - 部署的副本（`tools/remote/deploy.sh`）写入当时的 `BUILD` 并清掉 `.update`，不动 `runtime/`：和玩家一样从发布页取运行环境。
 
@@ -22,7 +22,7 @@
 浮窗和社区站用同一次发布，版本总是对得上，所以改了 `node/` 也要发布。社区站怎么换、怎么退回见 `node/run.py`，给站长看的说明在 [node/README.md](../node/README.md)。
 
 - `run.py` 在镜像里，自己不会更新：它只用标准库，只靠这几样东西认程序：`BUILD`、`compassnode.app:app`、`taverncompass.commons.store.FORMAT`、`/healthz`。这几样要一直在。
-- **换数据库格式（`store.FORMAT`）的那次发布**，要带 `python -m compassnode convert 旧文件 新文件`，只管从上一个格式转过来；下次换格式时换掉它。没有它，所有社区站都会退回旧版。发布前拿公共社区站的数据库副本试转一次。
+- **换数据库格式（`store.FORMAT`）的那次发布**，要带 `python -m compassnode convert 旧文件 新文件`，只管从上一个格式转过来（上次的写法在 Git 历史里：`git log -- node/compassnode/convert.py`）。没有它，所有社区站都会退回旧版。发布前拿公共社区站的数据库副本试转一次；所有站都换过去以后就删掉。
 - 镜像的 `BUILD` 是构建时刻，所以从 `main` 构建的镜像比之前的发布新，不会被换回旧的。
 
 ## 随炉石开关

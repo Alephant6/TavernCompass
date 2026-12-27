@@ -1,7 +1,9 @@
 """Every opponent (the second window) and the card shown when a leaderboard portrait is hovered."""
 from __future__ import annotations
 
+from .. import cards
 from ..events import BgGame
+from ..i18n import t
 from .base import Cell, Panel, TIER_MARK, ago_text, board_lines, board_summary, hp_text
 
 
@@ -20,15 +22,16 @@ def lobby(game: BgGame, shown: int | None = None) -> Panel | None:
         dead = o.dead_turn is not None
         nxt = o.player_id == game.next_opponent
         act = f"seat:{o.player_id}"
-        when = f"第 {o.dead_turn} 回合出局" if dead else ago_text(game.turn - o.board_turn) if o.board else ""
+        when = t("第 {n} 回合出局|narrow", n=o.dead_turn) if dead \
+            else ago_text(game.turn - o.board_turn, narrow=True) if o.board else ""
         # in leaderboard order already: no place column
-        rows.append([Cell(("▶ " if nxt else "") + (o.hero_name or "?"), "dim" if dead else "bold" if nxt else "", act),
+        rows.append([Cell(("▶ " if nxt else "") + cards.short(o.hero_name or "?"), "dim" if dead else "bold" if nxt else "", act),
                      Cell(when, "dim", act)])
         if o.board and not dead:
             rows.append([Cell("  " + board_summary(o.board, 2), "dim", act)])
         if o.player_id == shown and o.board:
             rows += [[Cell("  " + line, "", act)] for line in board_lines(o.board, per_row=1)]
-    return Panel("lobby", "对手", rows=rows, compact=True)
+    return Panel("lobby", t("对手|title"), rows=rows, compact=True)
 
 
 def leaderboard_slot(width: int, height: int, x: float, y: float) -> int | None:
@@ -64,18 +67,17 @@ def seat_card(game: BgGame, seat: int) -> Panel | None:
     o = game.opponents.get(seat)
     if o is None or game.finished or not game.hero_card:
         return None
-    state = f"第 {o.dead_turn} 回合出局" if o.dead_turn is not None else \
-        f"{hp_text(o.health, o.armor)} 血"
-    rows = [[Cell(f"{state}  {o.tier} 本" + (f"  三连 {o.triples}" if o.triples else ""), "dim")]]
+    state = t("第 {n} 回合出局", n=o.dead_turn) if o.dead_turn is not None else t("{n} 血", n=hp_text(o.health, o.armor))
+    rows = [[Cell(f"{state}  {t('{n} 本', n=o.tier)}" + (f"  {t('三连')} {o.triples}" if o.triples else ""), "dim")]]
     ups = "  ".join(f"{TIER_MARK[t - 1]}{turn}" for t, turn in sorted(o.tier_turns.items()) if 2 <= t <= 7)
     if ups:
-        rows.append([Cell(f"升本 {ups}", "dim")])
+        rows.append([Cell(f"{t('升本|times')} {ups}", "dim")])
     if o.triples_by_tier:
-        rows.append([Cell("三连 " + "  ".join(f"{TIER_MARK[t - 1]}×{n}" for t, n in sorted(o.triples_by_tier.items())),
+        rows.append([Cell(t("三连") + " " + "  ".join(f"{TIER_MARK[t - 1]}×{n}" for t, n in sorted(o.triples_by_tier.items())),
                           "dim")])
     if o.board:
         rows.append([Cell(f"{ago_text(game.turn - o.board_turn)}  {board_summary(o.board)}")])
         rows += [[Cell(line)] for line in board_lines(o.board, per_row=1)]
     else:
-        rows.append([Cell("未交手", "dim")])
+        rows.append([Cell(t("未交手"), "dim")])
     return Panel("seat", o.hero_name or "?", rows=rows)

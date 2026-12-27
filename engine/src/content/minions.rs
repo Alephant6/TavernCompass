@@ -737,6 +737,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         // ------------------------------------------------------------------ deities
         ("BGFYM_000", E), // C'Thun: content::deity_awakened
         (
+            "BGFYM_009",
+            Script {
+                deathrattle: Some(|c, me| c.deity_sleeps(me.side)),
+                ..E
+            },
+        ),
+        (
             "BGFYM_011",
             Script {
                 deathrattle: Some(yshaarj),

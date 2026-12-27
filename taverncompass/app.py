@@ -20,7 +20,8 @@ from . import follow
 from .config import APP_DIR, COMMUNITY_STATS, COMP_RATINGS, LOGS_DIR, load_config, nodes, save_config
 from .gamelog import Keeper
 from .guides import GuideBook
-from .logwatch import Tail, find_hs_dir, fix_log_config, log_config_problem
+from .i18n import preferred, t, use
+from .logwatch import Tail, find_hs_dir, fix_log_config, game_locale, log_config_problem
 from .report import print_guides, print_stats
 from .session import Session
 from .stats import ChainStats, JsonFileStats
@@ -34,7 +35,7 @@ def run_headless(session: Session, tail: Tail | None, seconds: float):
         if session.panel is not shown[0]:
             print(session.panel.text(), flush=True)
         if session.lobby_panel is not shown[1]:
-            print(session.lobby_panel.text() if session.lobby_panel else "[全体对手] —", flush=True)
+            print(session.lobby_panel.text() if session.lobby_panel else f"[{t('对手|title')}] —", flush=True)
         shown[:] = session.panel, session.lobby_panel
 
     end = time.time() + seconds if seconds else None
@@ -83,6 +84,7 @@ def main(argv=None):
 
     APP_DIR.mkdir(parents=True, exist_ok=True)
     cfg = load_config()
+    use(preferred(cfg, game_locale(find_hs_dir(args.hs_dir or cfg.get("hs_dir")))))
     if args.fix_logs:  # the waiting launcher, before Hearthstone starts (a running game reads them at its next start)
         fix_log_config(find_hs_dir(args.hs_dir or cfg.get("hs_dir")))
         return 0
@@ -94,28 +96,28 @@ def main(argv=None):
         print_guides(GuideBook(guide_dir, builtin=builtin, ratings_path=APP_DIR / COMP_RATINGS))
         return code
     if args.share_preview:
-        from .share import game_record, unshared_traces
+        from .share import SEND_WITHIN, game_record, unshared_traces
         for stream in (sys.stdout, sys.stderr):  # a redirected Windows stream would escape the Chinese
             stream.reconfigure(encoding="utf-8")
-        rows = store.unshared()
-        traces = [{"lobby": lobby, "trace": t} for _, found in unshared_traces(store, APP_DIR / LOGS_DIR)
-                  for lobby, _, t in found]
+        since = time.time() - SEND_WITHIN
+        rows = store.unshared(since)
+        traces = [{"lobby": lobby, "trace": t} for _, found in unshared_traces(store, APP_DIR / LOGS_DIR, since)
+                  for lobby, t in found]
         print(json.dumps([game_record(r) for r in rows] + traces, ensure_ascii=False, indent=1))
-        print(f"上面是还没上传的 {len(rows)} 局对局记录和 {len(traces)} 局操作记录（给出牌 AI 学习用）："
-              "不带昵称、账号和具体时间，每局用一把新密钥签名", file=sys.stderr)
+        print(t("上面是还没上传的 {a} 局对局记录和 {b} 局操作记录（给出牌 AI 学习用）：不带昵称、账号和具体时间，也不带能把几局连到一起的东西",
+                a=len(rows), b=len(traces)), file=sys.stderr)
         if not cfg.get("share_enabled", True):
-            print('上传已关闭：要上传，在 config.json 里删掉 "share_enabled": false', file=sys.stderr)
+            print(t('上传已关闭：要上传，在 config.json 里删掉 "share_enabled": false'), file=sys.stderr)
         return 0
     if args.import_items or args.export_items:
         from .commons.store import OverlayStore
         from .commons.sync import export_bundle, import_bundle
         commons = OverlayStore(APP_DIR / "commons.sqlite")
         if args.export_items:
-            print(f"导出了 {export_bundle(commons, Path(args.export_items))} 条社区数据到 {args.export_items}")
+            print(t("导出了 {n} 条社区数据到 {file}", n=export_bundle(commons, Path(args.export_items)), file=args.export_items))
         else:
             got = import_bundle(commons, Path(args.import_items))
-            print(f"新加 {got['new']} 条，已有 {got['known']} 条，不收 {got['refused'] + got['invalid']} 条；"
-                  "开着的浮窗一分钟内会用上")
+            print(t("新加 {n} 条；开着的浮窗一分钟内会用上", n=got["new"]))
         return 0
     stats = ChainStats([JsonFileStats(Path(cfg.get("stats_file", APP_DIR / "hero_stats.json"))),
                         JsonFileStats(APP_DIR / COMMUNITY_STATS)])
@@ -146,8 +148,8 @@ def main(argv=None):
     sys.setswitchinterval(SWITCH)
     hs = find_hs_dir(args.hs_dir or cfg.get("hs_dir"))
     written = fix_log_config(hs)  # as HDT and Firestone do; a running game reads them at its next start
-    problem = log_config_problem(hs) or (None if hs else "找不到炉石的安装目录：在 %APPDATA%\\TavernCompass\\config.json"
-                                                       ' 里写炉石所在的文件夹，比如 "hs_dir": "D:/Hearthstone"')
+    problem = log_config_problem(hs) or (None if hs else t('找不到炉石的安装目录：在 %APPDATA%\\TavernCompass\\config.json'
+                                                         ' 里写炉石所在的文件夹，比如 "hs_dir": "D:/Hearthstone"'))
     from .sim import EXE, NET, AdviceWorker, OddsWorker, Simulator
     sim_exe = Path(__file__).resolve().parent.parent / EXE  # deploy.sh puts it beside the package
     odds = OddsWorker(Simulator(sim_exe)) if cfg.get("simulate", True) and sim_exe.is_file() else None
@@ -156,17 +158,17 @@ def main(argv=None):
     from . import memory
     notice = []  # shown on the idle panel until the first game starts
     if written and memory.IS_WIN and memory.find_pid():
-        notice.append("重启一次炉石，浮窗才能读到对局" if any(p.name == "log.config" for p in written)
-                      else "重启一次炉石，日志才不会在对局中途停")
+        notice.append(t("重启一次炉石，浮窗才能读到对局") if any(p.name == "log.config" for p in written)
+                      else t("重启一次炉石，日志才不会在对局中途停"))
     if "share_enabled" not in cfg and nodes(cfg):  # uploading is on unless turned off: say so once
-        notice.append("对局匿名上传到社区站")
+        notice.append(t("对局匿名上传到社区站"))
         cfg["share_enabled"] = True
         save_config(cfg)
     leave = None
     if follow.available() and not args.headless:
         leave = follow.Leave(lambda: cfg.get(follow.FOLLOW, True), lambda: memory.find_pid() is not None)
         if follow.FOLLOW not in cfg:  # following is on unless turned off: say so once
-            notice.append("以后随炉石自动开关  右键可关")
+            notice.append(t("以后随炉石自动开关  右键可关"))
             cfg[follow.FOLLOW] = True
             save_config(cfg)
         if cfg.get(follow.FOLLOW, True) and not follow.waiter_running():  # started by hand

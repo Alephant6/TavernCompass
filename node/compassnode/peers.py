@@ -5,8 +5,8 @@ address when it knows it (COMPASSNODE_URL); overlays tell the nodes in their con
 (taverncompass.share). A node also tries the public nodes its peers list (peer exchange). Either
 way an address is checked before it is followed or listed: https, every address of its host public
 (so it is no way into a private network and nothing internal shows on the pages), not this node
-itself, and /api/v3/node answers as a node of this protocol within a few seconds and a few
-kilobytes. What such a node then serves is checked item by item like everything else (items.check).
+itself, and it answers as a node of this protocol within a few seconds and a few kilobytes. What such
+a node took in itself is copied and counted only up to a share, as nobody vouches for it (commons.logs).
 Nodes found this way count against MAX_PEERS and are forgotten after PEER_DAYS without an answer.
 """
 from __future__ import annotations
@@ -19,10 +19,9 @@ from collections import Counter
 from datetime import date
 
 from taverncompass.commons import sync
-from taverncompass.commons.store import ItemStore
+from taverncompass.commons.logs import Logs
 
-CHECK_TIMEOUT = 5  # seconds for the /api/v3/node answer of a node to be checked
-CHECK_LIMIT = 64 << 10  # bytes of that answer
+CHECK_TIMEOUT = 5  # seconds for the answer of a node to be checked (Peer.about)
 CHECKS_PER_HOUR = 30  # checks of new addresses, announced or listed by peers, all together
 LEARN_PER_PEER = 3  # new addresses checked from one list at a time (a peer's in a round, an announcement's)
 BACKOFF = (600, 6 * 3600)  # seconds before a peer that failed is tried again: doubling from the first to the second
@@ -38,7 +37,7 @@ class Busy(Refused):
 
 
 class Finder:
-    def __init__(self, db: ItemStore, own: str | None):
+    def __init__(self, db: Logs, own: str | None):
         self.db, self.own = db, own
         self._checks: list[float] = []
         self._told: dict[str, str] = {}  # peer url -> day this node last told it of the nodes it knows
@@ -61,13 +60,13 @@ class Finder:
         return sync.shareable(self.db)
 
     def probed(self, token: str) -> None:
-        """/api/v3/node was asked with this token: when it is one of this node's checks, the
+        """This node was asked with this token: when it is one of its own checks, the
         address checked is this node's own (a node need not know its address: COMPASSNODE_URL)."""
         if token in self._probes:
             self._probes[token] = True
 
     def admit(self, url: str, spend=None, alias: bool = False) -> tuple[str, dict | None]:
-        """Check an address and follow it: ("added", its /api/v3/node answer), or ("known", None)
+        """Check an address and follow it: ("added", its answer about itself), or ("known", None)
         when it already is. `spend`: takes one check from the sender's allowance, False when it is
         spent. A node that states an address of its own is followed there (`alias`: this is that one),
         when it answers there too. Raises Refused, or Busy when no check is left."""
@@ -89,11 +88,11 @@ class Finder:
             if spend is not None and not spend():
                 raise Busy("too many new nodes from this address today")
             self._checks.append(now)
-        peer = sync.Peer(url, timeout=CHECK_TIMEOUT, guarded=True, limit=CHECK_LIMIT, budget=2 * CHECK_TIMEOUT)
+        peer = sync.Peer(url, timeout=CHECK_TIMEOUT, guarded=True, budget=2 * CHECK_TIMEOUT)
         token = secrets.token_hex(16)
         self._probes[token] = False
         try:
-            info = peer.info(probe=token)
+            info = peer.about(probe=token)
         except Exception as e:
             raise Refused(f"no answer: {type(e).__name__}") from None
         finally:
@@ -149,7 +148,7 @@ class Finder:
     def announced(self, url: str | None, listed: list, spend) -> dict:
         """An announcement: the sender's own address (`url`: a node's that knows it) and the
         nodes it knows (`listed`). Once the sender's address passes the check, the nodes its
-        /api/v3/node lists join `listed`. `spend` as in admit. Returns what became of them."""
+        answer lists join `listed`. `spend` as in admit. Returns what became of them."""
         out = {}
         if url is not None:
             try:
@@ -166,20 +165,16 @@ class Finder:
 
     def after_pull(self, peer: sync.Peer) -> None:
         """Once a peer has answered: tell it of the nodes this node knows and of this node's
-        address (once a day), and try the new public nodes it lists."""
+        address (once a day, and at once when it has lost a part of its own log), and try the new public nodes it lists."""
         self._retry.pop(peer.url, None)
         today = date.today().isoformat()
-        if self._told.get(peer.url) != today:
+        if self._told.get(peer.url) != today or peer.astray:
             self._told[peer.url] = today
             try:
                 sync.announce(self.db, peer, self.own)
             except Exception:  # unreachable or busy: the next day's try may do
                 pass
-        try:
-            info = peer.info()
-            listed, name = info.get("peers"), sync.public_url(info.get("url"))
-        except Exception:
-            return
+        listed, name = peer.said.get("peers"), sync.public_url(peer.said.get("url"))
         if peer.guarded and name not in (None, peer.url):  # found under another address of its
             try:
                 self.admit(name, alias=True)

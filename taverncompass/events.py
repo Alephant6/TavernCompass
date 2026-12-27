@@ -4,6 +4,8 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, field
 
+from .i18n import t
+
 RACE_ZH = {"MIXED": "混合", "ALL": "全部",
     "BEAST": "野兽", "DEMON": "恶魔", "DRAGON": "龙", "ELEMENTAL": "元素", "MECHANICAL": "机械",
     "MURLOC": "鱼人", "NAGA": "娜迦", "PIRATE": "海盗", "QUILBOAR": "野猪人", "UNDEAD": "亡灵",
@@ -11,10 +13,8 @@ RACE_ZH = {"MIXED": "混合", "ALL": "全部",
 }
 
 
-def base_hero_id(card_id: str) -> str:
-    """Skins share stats with the base hero: TB_BaconShop_HERO_62_SKIN_A -> TB_BaconShop_HERO_62."""
-    i = card_id.find("_SKIN_")
-    return card_id[:i] if i > 0 else card_id
+def race_name(race: str) -> str:
+    return t(RACE_ZH.get(race, race))
 
 
 @dataclass
@@ -92,7 +92,6 @@ class TurnRecord:
     unspent: int = 0  # gold left when the combat started
     rerolls: int = 0
     freezes: int = 0
-    hero_powers: int = 0
     opponent: int | None = None  # seat (PLAYER_ID) fought
     result: str = ""  # "W", "L", "T"; "" until the combat is resolved
     taken: int = 0  # damage to our hero

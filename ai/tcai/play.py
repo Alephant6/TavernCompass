@@ -11,6 +11,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+import tcarena
 from .model import N_TOKENS, UTILITY
 
 ROWS = (64, 256)  # rows to a pass when playing: larger ones are no faster a row
@@ -132,11 +133,11 @@ class Group:
         self.event.record()
 
     def play(self, into=None):
-        """The arenas play the answers, the samples waiting in them moved out first (`into`: the arrays and
+        """The arenas play the answers, the samples waiting in them moved out first (`into`: the Rows and
         each arena's first row)."""
         if into:
             for (a, _), at in zip(self.arenas, into[1]):
-                a.take(into[0], at)
+                into[0].take(a, at)
         self.event.synchronize()
         foretold = self.places.numpy()
         values = np.stack([foretold[:, :8] @ UTILITY.numpy(), foretold[:, 8]], 1)
@@ -169,7 +170,7 @@ class Turns:
         into = None
         if rows is not None:
             at = [rows.reserve(a.finished(), self.settle) for a, _ in g.arenas]
-            into = rows.bytes, at
+            into = rows, at
         g.answer(nets)
         self.queue.append((g, self.pool.submit(g.go_on, into)))
         tick("net", t)
@@ -197,36 +198,46 @@ def finish(arenas, net, fns, L):
 
 
 class Rows:
-    """An iteration's decisions, each arena's samples written into place as its games end: a million are 8 GB,
-    and there is no room to hold them twice. `room`: how many to expect."""
+    """An iteration's decisions, each arena's samples put into place as its games end. What they saw is most of them (8 KB
+    each) and stays packed as the arena had it, a fifth of that, until somebody asks for some rows. `room`: how many to expect."""
+
+    SEEN = {"floats": np.float16, "cards": np.int16, "mask": bool, "bias": np.float16}
+    ONE = {"action": np.uint8, "logp": np.float32, "value": np.float32, "adv": np.float32, "ret": np.float32, "heed": np.float32, "place": np.uint8,
+           "damage": np.uint8, "stray": np.uint8}
 
     def __init__(self, room, L):
-        self.n = 0
-        one = {"action": np.uint8, "logp": np.float32, "value": np.float32, "adv": np.float32, "ret": np.float32, "heed": np.float32, "place": np.uint8, "damage": np.uint8, "stray": np.uint8, "tried": np.uint8}
-        self.at = {"floats": np.empty((room, L["OBS_FLOATS"]), np.float16), "cards": np.empty((room, L["OBS_CARDS"]), np.int16),
-                   "mask": np.empty((room, L["N_ACTIONS"]), bool), "bias": np.empty((room, L["N_ACTIONS"]), np.float16),
-                   **{k: np.empty(room, t) for k, t in one.items()}}
+        self.n, self.kept = 0, tcarena.Kept()
+        self.width = dict(zip(self.SEEN, (L["OBS_FLOATS"], L["OBS_CARDS"], L["N_ACTIONS"], L["N_ACTIONS"])))
+        self.at = {k: np.empty(room, t) for k, t in self.ONE.items()}
 
     def clear(self):
+        """Forgets them, and gives the memory back."""
         self.n = 0
-
-    def release(self):
-        """Gives the memory back until samples are written again; no arena may be at it."""
-        self.n, self.at = 0, {k: np.empty_like(x) for k, x in self.at.items()}
+        self.kept.clear()
 
     def reserve(self, n, settle):
-        """The first row for `n` samples that an arena writes later. `settle()` waits for those at it."""
+        """The first row for `n` samples that an arena hands over later (`take`). `settle()` waits for those at it."""
         at, self.n = self.n, self.n + n
         if self.n > len(self.at["action"]):
             settle()
             for k, old in self.at.items():
-                self.at[k] = np.empty((self.n + len(old) // 8, *old.shape[1:]), old.dtype)
+                self.at[k] = np.empty(self.n + len(old) // 8, old.dtype)
                 self.at[k][:at] = old[:at]
         return at
 
-    @property
-    def bytes(self):
-        return {k: x.view(np.uint8) for k, x in self.at.items()}
+    def take(self, arena, at):
+        """An arena's samples, into the rows it was given."""
+        arena.take(self.kept, {k: x.view(np.uint8) for k, x in self.at.items()}, at)
+
+    def gather(self, idx, into):
+        """What the decisions `idx` saw, into the arrays `into`: {one of SEEN: array [idx, ..]}. Threads may do it side by side."""
+        self.kept.gather(np.ascontiguousarray(idx, np.int64).view(np.uint8), **{k: x.reshape(-1).view(np.uint8) for k, x in into.items()})
+
+    def seen(self, idx, *names):
+        """The same, as new arrays."""
+        out = [np.empty((len(idx), self.width[k]), self.SEEN[k]) for k in names]
+        self.gather(idx, dict(zip(names, out)))
+        return out
 
     def __getitem__(self, k):
-        return self.at[k][:self.n]
+        return self.seen(np.arange(self.n), k)[0] if k in self.SEEN else self.at[k][:self.n]

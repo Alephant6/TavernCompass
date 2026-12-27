@@ -1,9 +1,9 @@
 """Silent updates from signed releases.
 
 A release has a manifest, latest.json: {"body": "<JSON text>", "sig": "<hex Ed25519 signature of
-the body>"}, the body {"version", "file", "size", "sha256", "python", "runtime", "full", "node"}. Only a
+the body>"}, the body {"version", "file", "size", "sha256", "python", "runtime", "full", "node", "net"}. Only a
 body signed by a key in RELEASE_KEYS counts, so a node or mirror serving releases can withhold one
-but not alter it. It names three zips, all checked against the size and SHA-256 it gives:
+but not alter it. It names up to four zips, all checked against the size and SHA-256 it gives:
 
 - "file", the update: the program folder's files (TOP) and BUILD, run by any Python of at least
   "python". The update holds nothing else, so overlays that run on a Python of their own take it too.
@@ -15,6 +15,9 @@ but not alter it. It names three zips, all checked against the size and SHA-256 
   (and the program, when it is newer) from it.
 - "node" ({"file", "size", "sha256", "python"}), a community node's program, which nodes put in use themselves
   (node/compassnode/release.py, node/run.py).
+- "net" ({"file", "size", "sha256", "holds"}), the advisor's network, many times the size of the program: "holds" is
+  the SHA-256 of the network itself, and only an overlay that has another one, or none, fetches it. It goes in use
+  together with the version that names it, and back with it. The full download has it too.
 
 This thread fetches the manifest and what it needs, checks it and every path in it, and unpacks
 the program into ROOT/.update/<version>/, writing the version into ROOT/.update/ready, and a runtime
@@ -51,6 +54,7 @@ REPO = "https://github.com/lihan3238/TavernCompass/releases"
 # What the update may hold: the program folder's top-level entries, nothing else.
 TOP = {"taverncompass", "guides", "TavernCompass.pyw", "run-console.bat", "README.md", "LICENSE",
        "bgsim.exe", "NOTICE.txt", "advisor.safetensors", "BUILD"}
+NET = "advisor.safetensors"
 FOLDER = "TavernCompass"  # the full download's one top-level folder
 RUNTIMES = "runtime"  # in the program folder: runtime/<id>/, and the launcher's current, ready, trial, bad
 MAX_SIZE = 64 << 20
@@ -108,13 +112,15 @@ def manifest_body(manifest: dict, keys=None) -> dict | None:
         if not any(ed25519.verify(bytes.fromhex(k), body.encode(), sig) for k in keys):
             return None
         rel = json.loads(body)
-        full, rid, node = rel.get("full"), rel.get("runtime"), rel.get("node")
+        full, rid, node, net = rel.get("full"), rel.get("runtime"), rel.get("node"), rel.get("net")
         ok = (isinstance(rel.get("version"), str) and version_key(rel["version"]) > (0,)
               and _file_ok(rel) and isinstance(rel.get("size"), int) and 0 < rel["size"] <= MAX_SIZE
               and (full is None or isinstance(full, dict) and _file_ok(full) and isinstance(full.get("size"), int)
                    and 0 < full["size"] <= MAX_FULL)
               and (node is None or isinstance(node, dict) and _file_ok(node) and isinstance(node.get("size"), int)
                    and 0 < node["size"] <= MAX_SIZE)
+              and (net is None or isinstance(net, dict) and _file_ok(net) and isinstance(net.get("size"), int)
+                   and 0 < net["size"] <= MAX_SIZE and isinstance(net.get("holds"), str))
               and (rid is None or full is not None and isinstance(rid, str) and RUNTIME_ID.fullmatch(rid)))
         return rel if ok else None
     except (KeyError, TypeError, ValueError, AttributeError):
@@ -184,6 +190,25 @@ def unpack(data: bytes, rel: dict, upd: Path, full: bool = False) -> Path:
     return dest
 
 
+def has_net(folder: Path, rel: dict) -> bool:
+    """Whether the network in `folder` is the release's, or the release has none."""
+    try:
+        return rel.get("net") is None or hashlib.sha256((folder / NET).read_bytes()).hexdigest() == rel["net"]["holds"]
+    except OSError:
+        return False
+
+
+def unpack_net(data: bytes, rel: dict, tmp: Path, folder: Path) -> None:
+    """Check a downloaded network against the manifest and put it in `folder`; `tmp`: a folder on the same disk."""
+    if not _matches(data, rel["net"]):
+        raise ValueError("network does not match its manifest")
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        (tmp / (NET + ".tmp")).write_bytes(z.read(NET))
+    os.replace(tmp / (NET + ".tmp"), folder / NET)
+    if not has_net(folder, rel):
+        raise ValueError("network is not the one its manifest says")
+
+
 class Broken(Exception):
     """A runtime that does not run."""
 
@@ -247,6 +272,17 @@ def fetch(url: str, limit: int, version: str, timeout: float = 30) -> bytes:
     return data
 
 
+def restart(root: Path = ROOT) -> None:
+    """Start the launcher again, once this process has gone, to apply a staged release or speak another language; the
+    caller then quits."""
+    exe = Path(sys.executable)
+    if (exe.parent / "pythonw.exe").exists():  # not a console window, even from run-console.bat
+        exe = exe.parent / "pythonw.exe"
+    flags = 0x00000008 | 0x00000200 if sys.platform == "win32" else 0  # DETACHED_PROCESS, NEW_PROCESS_GROUP
+    subprocess.Popen([str(exe), str(root / "TavernCompass.pyw"), "--now", *sys.argv[1:], "--after",
+                      str(os.getpid())], cwd=str(root), creationflags=flags, close_fds=True)  # the overlay, not a waiter
+
+
 class Updater:
     """Checks for releases in the background; .ready is the version or runtime waiting to be applied."""
 
@@ -293,16 +329,6 @@ class Updater:
                 self._log(f"update check failed: {e!r}")
             time.sleep(EVERY)
 
-    def restart(self):
-        """Start the launcher again to apply the staged release, once this process has gone; the
-        caller then quits."""
-        exe = Path(sys.executable)
-        if (exe.parent / "pythonw.exe").exists():  # not a console window, even from run-console.bat
-            exe = exe.parent / "pythonw.exe"
-        flags = 0x00000008 | 0x00000200 if sys.platform == "win32" else 0  # DETACHED_PROCESS, NEW_PROCESS_GROUP
-        subprocess.Popen([str(exe), str(self.root / "TavernCompass.pyw"), "--now", *sys.argv[1:], "--after",
-                          str(os.getpid())], cwd=str(self.root), creationflags=flags, close_fds=True)  # the overlay, not a waiter
-
     def trial_passed(self):
         """This version and runtime have run long enough: the launcher keeps them."""
         for p in (self.upd / "trial", self.root / RUNTIMES / "trial"):
@@ -311,15 +337,21 @@ class Updater:
             except OSError:
                 pass
 
-    def _stage(self, data: bytes, rel: dict, full: bool):
+    def _fetch_net(self, rel: dict, base: str, folder: Path):
         self.upd.mkdir(exist_ok=True)
-        unpack(data, rel, self.upd, full=full)
+        unpack_net(fetch(base.format(version=rel["version"]) + rel["net"]["file"], rel["net"]["size"], self.version), rel, self.upd, folder)
+
+    def _stage(self, data: bytes, rel: dict, base: str, full: bool):
+        self.upd.mkdir(exist_ok=True)
+        dest = unpack(data, rel, self.upd, full=full)
+        if not has_net(self.root, rel) and not has_net(dest, rel):
+            self._fetch_net(rel, base, dest)
         (self.upd / "ready").write_text(rel["version"], encoding="utf-8")
         self.ready = rel["version"]
         self._log(f"release {rel['version']} staged")
 
     def check(self) -> str | None:
-        """Look for a newer release, or the runtime a release names, and stage it; returns the
+        """Look for a newer release, or the runtime or network a release names, and stage it; returns the
         version or runtime staged."""
         bad = self._bad()
         for murl, base in sources(nodes(self.cfg)):
@@ -353,15 +385,24 @@ class Updater:
                     self.ready = rid
                     if newer:
                         try:
-                            self._stage(data, rel, full=True)
+                            self._stage(data, rel, base, full=True)
                         except Exception as e:
                             self._log(f"release {rel['version']} from {murl}: {e!r}")
                     return self.ready
+            if rel["version"] == self.version and not has_net(self.root, rel):  # came with an older updater, or was lost
+                try:
+                    self._fetch_net(rel, base, self.root)
+                except Exception as e:
+                    self._log(f"network of {rel['version']} from {murl}: {e!r}")
+                    continue
+                self._log(f"network of {rel['version']} is here")
+                self.ready = rel["version"]  # the next start uses it
+                return self.ready
             if not newer or tuple(sys.version_info[:2]) < version_key(rel.get("python", "3.12"))[:2]:
                 continue
             try:
                 data = fetch(base.format(version=rel["version"]) + rel["file"], rel["size"], self.version)
-                self._stage(data, rel, full=False)
+                self._stage(data, rel, base, full=False)
             except Exception as e:
                 self._log(f"release {rel['version']} from {murl}: {e!r}")
                 continue

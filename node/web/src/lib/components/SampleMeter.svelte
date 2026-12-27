@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { t } from '#lib/i18n.ts';
+
 	// Effective games against the two thresholds of docs/comp-rating.md: 15 for a tentative tier,
 	// 50 for a firm one.
 	let { n }: { n: number } = $props();
@@ -12,9 +14,11 @@
 
 <div class="sm">
 	<div class="row">
-		<span title="按时间折算的局数：两周前的一局算半局">有效局数</span>
+		<span title={t('按时间折算的局数：两周前的一局算半局')}>{t('有效局数')}</span>
 		<span class="v">
-			<b>{shown}</b>{#if goal}<span class="of">/ {goal}</span>{/if}<span class="of"> 局 </span>
+			<b>{shown}</b>{#if goal}<span class="of">/ {goal}</span>{/if}<span class="of">
+				{t('局', { n: goal || MAX })}
+			</span>
 		</span>
 	</div>
 	<div
@@ -23,14 +27,14 @@
 		aria-valuemin="0"
 		aria-valuemax={MAX}
 		aria-valuenow={Math.min(n, MAX)}
-		aria-label="有效局数"
+		aria-label={t('有效局数')}
 	>
 		<div class="bar" style:width="{fill * 100}%"></div>
-		<i style:left="{(PRELIM / MAX) * 100}%" title="15 局：初步评级"></i>
+		<i style:left="{(PRELIM / MAX) * 100}%" title={t('15 局：初步评级')}></i>
 	</div>
 	<div class="row marks">
-		<span style:left="{(PRELIM / MAX) * 100}%">初步</span>
-		<span style:left="100%">定级</span>
+		<span style:left="{(PRELIM / MAX) * 100}%">{t('初步')}</span>
+		<span style:left="100%">{t('定级')}</span>
 	</div>
 </div>
 

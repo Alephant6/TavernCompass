@@ -38,7 +38,7 @@ def lobby(n, places, boards, day="2026-12-14", build="260263"):
     final = boards[0][max(boards[0])] if boards[0] else []
     return {"v": 1, "mode": "solo", "lobby": f"{n:016x}", "hero": "H0", "place": places[0], "day": day,
             "build": build, "turns": DEAD.get(places[0], 14), "final_board": [[c, 1, 1] for c in final],
-            "my_boards": {str(t): b for t, b in boards[0].items()}, "lobby_heroes": seat}
+            "my_boards": {str(t): b for t, b in boards[0].items()}, "lobby_heroes": seat, "hero_options": [], "hero_locked": []}
 
 
 def comps():
@@ -105,7 +105,7 @@ class RatingTest(unittest.TestCase):
         b["hero"], b["place"] = "H1", 2
         self.assertEqual(len(ratings.merge([a, b])), 8)
         b["lobby_heroes"][1]["place"], b["lobby_heroes"][2]["place"] = 4, 3  # disagrees on H2 and H3
-        self.assertEqual(ratings.merge([a, b]), [])
+        self.assertEqual(ratings.merge([a, b]), ratings.merge([a]))  # the first stands
 
     def test_weights(self):
         s = [ratings.Seat("x", "H", 1, None, True, build, day) for build, day in
@@ -251,8 +251,8 @@ class OverlayTest(unittest.TestCase):
             from taverncompass import events as ev
             g = ev.BgGame()
             g.owned = [A[0][1], B[0][1]]
-            self.assertEqual([m.comp.name for m in book.matches([], g.owned, limit=None)], ["早成", "社区早成", "晚成"])
-            self.assertIn("晚成  1/4  偏弱", block(g, book.matches([], g.owned, limit=None), listing=True).text())
+            self.assertEqual([m.comp.name for m in book.matches([], g.owned)], ["早成", "社区早成", "晚成"])
+            self.assertIn("晚成  1/4  偏弱", block(g, book.matches([], g.owned), listing=True).text())
 
 
 if __name__ == "__main__":

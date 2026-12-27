@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { tierText } from '../format';
+	import { t, ts } from '#lib/i18n.ts';
 
 	// The learned tier of a comp line ("T1", "T1?" while tentative), or how many games it has
 	// while there are too few for one; the author's own rating only as a faint aside.
@@ -18,15 +19,19 @@
 			class="rb"
 			class:large
 			style:--c="var(--color-{tier.toLowerCase()})"
-			title={firm ? `实战评级 ${tier}  ${games} 局` : `初步评级 ${tier}  ${games} 局 对局再多些才定级`}
+			title={firm
+				? t('实战评级 {tier}  {n} 局', { tier, n: games })
+				: t('初步评级 {tier}  {n} 局 对局再多些才定级', { tier, n: games })}
 		>
 			<i aria-hidden="true"></i>{tierText(tier, firm)}
 		</span>
 	{:else}
-		<span class="rb thin" class:large title="有效局数不到 15，还没有实战评级">
-			数据不足<span class="n">{games} 局</span>
+		<span class="rb thin" class:large title={t('有效局数不到 15，还没有实战评级')}>
+			{t('数据不足')}<span class="n">{games} {t('局', { n: games })}</span>
 		</span>
-		{#if author && !large}<span class="author" title="作者自己写的评级">作者评 {author}</span>{/if}
+		{#if author && !large}<span class="author" title={t('作者自己写的评级')}>
+				{t('作者评 {tier}', { tier: ts(author) })}
+			</span>{/if}
 	{/if}
 </span>
 

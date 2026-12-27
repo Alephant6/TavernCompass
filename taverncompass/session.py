@@ -7,12 +7,13 @@ import sys
 import time
 from datetime import datetime
 
-from . import cards, sim
+from . import cards, rules, sim
 from . import events as ev
-from .events import base_hero_id
+from .cards import base_hero_id
 from .game import Tracker
 from .gamelog import lobby_id
 from .guides import GuideBook
+from .i18n import t
 from .panels import base, between, hero, ingame, lobby, tiers
 from .store import Store
 
@@ -39,6 +40,8 @@ class Session:
         self.advisor = advisor  # sim.AdviceWorker, or None: no network beside bgsim
         self.advise_on = True  # the player wants the advice (config "advise")
         self._ask = True  # something the advice is asked with may have changed
+        self.rules = rules.Teller()  # the version of the rules this server plays by: bgsim answers by it
+        self._unread = False  # lines came since the shop was last looked at for it
         self._advice_key = None  # the recruit snapshot asked about
         self._advice = None  # (the advisor's answer, fresh): fresh False while a newer one is coming
         self._matched = None  # (what the guides were matched with, the matches)
@@ -104,9 +107,30 @@ class Session:
             self._handle(e)
         if self.tracker.other_mode != mode and self.live:
             self._trace({"event": "OtherMode", "mode": self.tracker.other_mode})  # None: back to Battlegrounds
+        if self.live:
+            if not lines and self._unread:  # the log is quiet: the shop is whole, buffs and all
+                self._tell_rules()
+            self._unread = bool(lines)
         if lines or self._ask:
             self._ask = False
             self._request_advice()
+
+    def _tell_rules(self) -> None:
+        """The version of the rules by what the shop shows (rules.py), and the simulators' with it."""
+        snap = self.tracker.recruit_snapshot()
+        known = self.rules.unknown
+        if snap is None:
+            return
+        if self.rules.look(snap):
+            for w in (self.odds, self.advisor):
+                if w is not None:
+                    w.sim.rules = "" if self.rules.rules == rules.current() else self.rules.rules
+            self._trace({"event": "Rules", "rules": self.rules.rules})
+            self._odds_key = self._odds_shown = self._advice_key = None
+            self._ask = True
+            self.refresh()
+        if self.rules.unknown and not known:  # once a game
+            print(f"rules: no version prints {self.rules.unknown[:6]}: a patch this program does not have", file=sys.stderr)
 
     def close(self) -> None:
         for e in self.tracker.close():
@@ -181,7 +205,7 @@ class Session:
         absent = set(cards.lobby_tribes()) - set(lobby) if len(lobby) >= 5 else ()  # not before all five are in
         key = (self.guides.stamp, self._guide_pin, frozenset(lobby), frozenset(g.owned))
         if self._matched is None or self._matched[0] != key:  # asked several times a redraw
-            self._matched = key, self.guides.matches(lobby, g.owned, limit=None, pinned=self._guide_pin, absent=absent)
+            self._matched = key, self.guides.matches(lobby, g.owned, pinned=self._guide_pin, absent=absent)
         return self._matched[1]
 
     def refresh(self):
@@ -341,7 +365,7 @@ class Session:
     def _hero_panel(self, g):
         offer = g.hero_offer
         ids = [c for c, _ in offer.options]
-        guided = self.guides.for_heroes({base_hero_id(c) for c in ids}) if self.guides is not None else {}
+        guided = self.guides.for_heroes({base_hero_id(c) for c in ids}, g.lobby_races) if self.guides is not None else {}
         self._set_marks([("hero", *m) for m in hero.hero_marks(offer, guided)])
         p = hero.hero_offer(offer, self.stats.hero_stats(ids), guided)
         p.title = base.watched(p.title, g)
@@ -384,8 +408,8 @@ class Session:
             return
         if isinstance(e, ev.GameStarted):
             self.notice = []
-            p = base.Panel("waiting", "观战 新对局" if g.spectated else "新对局",
-                           rows=[[base.Cell("等待选择英雄…")]] + ([[base.Cell("不计战绩", "dim")]] if g.spectated else []))
+            p = base.Panel("waiting", base.watched(t("新对局"), g),
+                           rows=[[base.Cell(t("等待选择英雄…"))]] + ([[base.Cell(t("不计战绩"), "dim")]] if g.spectated else []))
         elif isinstance(e, ev.HeroOffered) or (isinstance(e, ev.RacesChanged) and not g.hero_card and g.hero_offer):
             p = self._hero_panel(g)
         elif isinstance(e, ev.GameEnded):
@@ -403,6 +427,7 @@ class Session:
             self._seat_shown = None  # back to following the next opponent
         if isinstance(e, ev.GameStarted):
             self._guide_pin, self._guide_list = None, False
+            self.rules.new_game()
         self._set_lobby(lobby.lobby(g, self._seat_shown) or (between.review(g) if g.finished else None), e)
         if isinstance(e, (ev.GameStarted, ev.TierChanged)):
             self._tier_shown = None

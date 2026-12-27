@@ -361,6 +361,28 @@ fn a_deity_wakes_where_the_last_one_died_before_its_reborn() {
 }
 
 #[test]
+fn nzoth_wakes_again_once_three_more_have_died() {
+    // A fight of 2026-12-24: an Infestor and its Tentacles died, N'Zoth woke and died, and three more woke it again.
+    let mut g = game(12);
+    g.players[0].board = ["BG36_098"; 7].map(|c| minion(&mut g, 0, c)).into();
+    g.players[0].deity = Some(hsbg_engine::state::DeityState { card: cid("BGFYM_009"), atk: 5, hp: 6, golden: false, reborn: false });
+    let mut c = combat_ctx(&mut g);
+    let mut die = |card: &str, n: usize| {
+        for _ in 0..n {
+            c.boards[0].iter_mut().find(|m| m.card == cid(card)).unwrap().hp = 0;
+            c.resolve_deaths();
+        }
+        c.boards[0].iter().filter(|m| m.card == cid("BGFYM_009")).map(|m| (m.atk, m.hp)).collect::<Vec<_>>()
+    };
+    assert_eq!(die("BG36_098", 2), []);
+    assert_eq!(die("BG36_098", 1), [(5, 6)]);
+    assert_eq!(die("BG36_098", 1), [(5, 6)], "one that dies while it is awake");
+    assert_eq!(die("BGFYM_009", 1), []);
+    assert_eq!(die("BG36_098", 2), [], "neither that one nor its own death counts");
+    assert_eq!(die("BG36_098", 1), [(5, 6)]);
+}
+
+#[test]
 fn what_start_of_combat_summons_counts_for_who_attacks_first() {
     let first = |seed: u64, tentacle: bool| {
         let mut g = game(seed);

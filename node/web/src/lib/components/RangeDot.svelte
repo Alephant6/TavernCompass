@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { place } from '../format';
+	import { t } from '#lib/i18n.ts';
 	import type { Interval } from '../types';
 	import Tooltip from './Tooltip.svelte';
 
@@ -15,7 +16,7 @@
 <div
 	class="rd"
 	role="img"
-	aria-label="平均第 {place(mean)} 名，{n} 局"
+	aria-label={t('平均第 {place} 名，{n} 局', { place: place(mean), n })}
 	onpointerenter={(e) => (width = e.currentTarget.clientWidth)}
 	onpointerleave={() => (width = 0)}
 >
@@ -51,9 +52,11 @@
 	</svg>
 	{#if width}
 		<Tooltip x={(x(mean) / 100) * width} y={2} {width}>
-			平均 <b>{place(mean)}</b>
-			区间 {place(Math.max(1, interval[0]), 1)}–{place(Math.min(8, interval[1]), 1)}
-			{n} 局
+			{t('平均')} <b>{place(mean)}</b>
+			{t('区间')}
+			{place(Math.max(1, interval[0]), 1)}–{place(Math.min(8, interval[1]), 1)}
+			{n}
+			{t('局', { n })}
 		</Tooltip>
 	{/if}
 </div>

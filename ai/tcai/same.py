@@ -42,8 +42,8 @@ def digests(a, L):
         asked += n
         if m := a.finished():
             rows.clear()
-            a.take(rows.bytes, rows.reserve(m, None))
-            for k in rows.bytes:
+            rows.take(a, rows.reserve(m, None))
+            for k in (*rows.SEEN, *rows.ONE):
                 sums.setdefault(k, hashlib.sha256()).update(rows[k].tobytes())
         ends += [str(x) for x in a.take_games()]
     return asked, len(ends), {k: v.hexdigest()[:8] for k, v in sums.items()}, hashlib.sha256(str(ends).encode()).hexdigest()[:8]

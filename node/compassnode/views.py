@@ -1,4 +1,4 @@
-"""The JSON behind the node's pages (/api/v3/web/...): plain dicts built from the same ItemStore
+"""The JSON behind the node's pages (/api/web/...): plain dicts built from the same ItemStore
 and ratings code the overlay uses. Only what a page shows goes out; keys are cut to their short
 form (items.short_key), as on every page.
 """
@@ -7,13 +7,16 @@ from __future__ import annotations
 from taverncompass import cards, ratings
 from taverncompass.commons import items as it
 from taverncompass.commons import sync
+from taverncompass.english import TEXTS
 from taverncompass.events import RACE_ZH
-from taverncompass.guides import parse, review
+from taverncompass.guides import key_of, parse, review, translated, translations
 from taverncompass.guides import split as split_guides
+from taverncompass.i18n import t
 
 from . import insight
 from .db import Db
 
+AUTHORS = {"匿名": "Anonymous", "Claude（模拟推演）": "Claude (simulated)"}  # who signs our own guides
 LICENSES = ("CC0 1.0", "CC BY 4.0", "CC BY-SA 4.0")
 
 
@@ -49,6 +52,13 @@ def peers(db: Db) -> list[dict]:
     return [{k: p[k] for k in ("url", "checked", "error")} for p in db.peers() if sync.public_url(p["url"]) == p["url"]]
 
 
+def logs(db: Db) -> list[dict]:
+    """The logs this node carries, its own first: whose, how much is in it, how fresh the copy is, and whether it counts in full."""
+    vouched, names, own = db.vouched(), {p["key"]: p["url"] for p in db.peers() if sync.public_url(p["url"]) == p["url"]}, db.key
+    return [{"key": it.short_key(h["key"]), "url": names.get(h["key"]), "own": h["key"] == own,
+             "time": h["time"], "vouched": h["key"] in vouched, **{stream: h[stream][0] for stream in it.TILE}} for h in db.heads()]
+
+
 def totals(db: Db) -> dict:
     return {**db.totals(), "peers": len(peers(db))}
 
@@ -81,7 +91,7 @@ def find(db: Db, gid: str) -> dict | None:
     return next((g for g in db.guides() if g["id"] == gid), None) if it.is_hex(gid, 12) else None
 
 
-def guide(db: Db, g: dict, liked: bool) -> dict:
+def guide(db: Db, g: dict, liked: bool, mine: bool) -> dict:
     """The detail page: the guide's text and fields, its rating by landmark turn, where its
     followers finished, its status (and the guide that takes its place), and every version of its
     line."""
@@ -95,20 +105,24 @@ def guide(db: Db, g: dict, liked: bool) -> dict:
 
     return {**summary(g), "core": by_tier(c.core), "extra": by_tier(c.extra), "trinkets": c.trinkets,
             "heroes": [cards.name_of(h) or h for h in c.heroes], "timing": c.timing, "tips": c.tips,
+            "en": {"timing": en.timing, "tips": en.tips} if (en := translations().get(g["id"])) else None,
             "source": c.source, "license": g["license"], "text": text,
-            "suggest": by_tier(g["suggest"]), "liked": liked, "turns": insight.turn_rows(g["turns"]),
+            "suggest": by_tier(g["suggest"]), "liked": liked, "mine": mine, "turns": insight.turn_rows(g["turns"]),
             "parent": ref(everyone.get(g["parent"])), "by": ref(everyone.get(g["by"])),
             "line": [{"id": x["id"], "name": x["name"], "author": x["author"], "day": x["day"], "likes": x["likes"],
                       "parent": x["parent"], "status": x["status"], "why": ratings.REASONS.get(x["reason"], "")}
                      for x in line]}
 
 
-def draft(db: Db, g: dict) -> str:
-    """A guide to improve: its text minus its author and license lines (the reviser writes their
-    own), with "基于：" naming it."""
-    keep = [line for line in split_guides(db.guide_text(g["id"]))[0].splitlines()
-            if not line.lstrip().startswith(("作者", "许可", "基于", "来源"))]
-    return "\n".join(keep) + f"\n基于：{g['id']}\n"
+def draft(db: Db, g: dict) -> dict:
+    """A guide to improve: its text minus its author and license lines (the reviser writes their own), with "基于："
+    naming it. In both languages, as caches answer everyone alike; a guide with no English of ours stays as written."""
+    text = split_guides(db.guide_text(g["id"]))[0]
+
+    def form(text: str, parent: str) -> str:
+        keep = [line for line in text.splitlines() if key_of(line)[0] not in ("author", "license", "parent", "source")]
+        return "\n".join([*keep, f"{parent}{g['id']}", ""])
+    return {"text": form(text, "基于："), "en": form(translated().get(g["id"], text), "Based on: ")}
 
 
 def check(text: str, author: str, license: str) -> dict:
@@ -122,12 +136,12 @@ def check(text: str, author: str, license: str) -> dict:
         error = str(e)
     comps = parse(full)
     if not comps:
-        return {"error": error or "还没有“流派：”开头的一行", "completeness": 0, "hints": ["先写“流派：名称”"]}
+        return {"error": error or t("还没有“流派：”开头的一行"), "completeness": 0, "hints": [t("先写“流派：名称”")]}
     c = comps[0]
     tiers = cards.tier_by_name()
-    parts = [(len(c.core) >= 3, 30, "核心卡写 3 张以上"), (len(c.tips) >= 40, 25, "要点写写怎么运营（40 字以上）"),
-             (all(c.shape), 15, "成型写几本、第几回合，比如“6 本，第 9 回合前后”"), (bool(c.heroes), 15, "写适合的英雄"),
-             (bool(c.extra), 15, "写辅助卡或过渡卡")]
+    parts = [(len(c.core) >= 3, 30, t("核心卡写 3 张以上")), (len(c.tips) >= 40, 25, t("要点写写怎么运营（40 字以上）")),
+             (all(c.shape), 15, t("成型写几本、第几回合，比如“6 本，第 9 回合前后”")), (bool(c.heroes), 15, t("写适合的英雄")),
+             (bool(c.extra), 15, t("写辅助卡或过渡卡"))]
     return {"error": error, "name": c.name, "tribes": [RACE_ZH.get(t, t) for t in c.tribes],
             "core": [(n, tiers.get(n, 0)) for n in c.core], "extra": [(n, tiers.get(n, 0)) for n in c.extra],
             "heroes": [cards.name_of(h) for h in c.heroes], "unknown": c.unknown,
@@ -169,3 +183,12 @@ def pool() -> dict:
     return {"cards": [[n, t, [RACE_ZH.get(r, r) for r in races.get(n, ()) if r != "ALL"]]
                       for n, t in sorted(cards.tier_by_name().items(), key=lambda kv: (kv[1], kv[0]))],
             "heroes": heroes, "trinkets": trinkets}
+
+
+def names() -> dict:
+    """What the English pages show for the names in every other answer, which stay Chinese: cards, heroes, trinkets and
+    tribes by name; our own guides and who signs them."""
+    table = cards._table()[0].values()
+    out = {r["names"][0]: r["names"][1] for r in sorted(table, key=lambda r: bool(r.get("pool"))) if r["names"][0] != r["names"][1]}
+    return {"cards": {**out, **{zh: TEXTS[zh] for zh in RACE_ZH.values()}},
+            "guides": {i: c.name for i, c in translations().items()}, "authors": AUTHORS}

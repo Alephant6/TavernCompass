@@ -1,7 +1,7 @@
 """Card pictures shown while the mouse rests on a card's name in our windows.
 
 The names are found in the text itself (`card_at`): the panels stay plain text. Pictures are
-HearthstoneJSON's Battlegrounds renders (zhCN), downloaded on first use and kept on disk; a golden
+HearthstoneJSON's Battlegrounds renders in our language, downloaded on first use and kept on disk; a golden
 card has none of its own and shows the plain one. Card art belongs to Blizzard.
 """
 from __future__ import annotations
@@ -14,14 +14,17 @@ import urllib.request
 from functools import lru_cache
 from pathlib import Path
 
-from . import cards
+from . import cards, i18n
 
-URL = "https://art.hearthstonejson.com/v1/bgs/latest/zhCN/{size}x/{card}.png"
+URL = "https://art.hearthstonejson.com/v1/bgs/latest/{locale}/{size}x/{card}.png"
+LOCALE = {i18n.ZH: "zhCN", i18n.EN: "enUS"}
+FOLDER = {i18n.ZH: "cards", i18n.EN: "cards-en"}  # where they are kept (ArtCache), in config.APP_DIR
 # Kinds of card a name in our windows can be; heroes have no picture there (and their names
 # are on the leaderboard anyway).
 KINDS = {"MINION", "BATTLEGROUND_SPELL", "SPELL", "BATTLEGROUND_TRINKET", "BATTLEGROUND_QUEST_REWARD",
          "BATTLEGROUND_ANOMALY"}
 SHORTEST = 3  # a name this short or longer counts anywhere; shorter ones only if in the shop pool
+LETTER = re.compile("[A-Za-z]{2}")
 GOLDEN = re.compile(r"_G(t\d*)?$")  # BG19_010_G, its token BG19_010_Gt (not BG34_Giant_001)
 
 
@@ -37,6 +40,7 @@ def names() -> dict[str, str]:
         name = row.get("name", "")
         if row.get("type") in KINDS and (len(name) >= SHORTEST or row.get("pool")) and len(name) >= 2:
             out.setdefault(name, cid)
+            out.setdefault(cards.short(name), cid)
     return out
 
 
@@ -53,7 +57,8 @@ def card_at(text: str, k: int) -> str | None:
     for n in range(min(_longest(), len(text)), 1, -1):
         for i in range(max(0, k - n + 1), min(k, len(text) - n) + 1):
             cid = index.get(text[i:i + n])
-            if cid is not None:
+            if cid is not None and not LETTER.fullmatch(text[i - 1:i] + text[i:i + 1]) \
+                    and not LETTER.fullmatch(text[i + n - 1:i + n + 1]):  # not a part of a longer word
                 return cid
     return None
 
@@ -108,7 +113,7 @@ class ArtCache:
                 card, size = self._queue[-1]  # the latest asked: the one under the mouse now
             ok = False
             try:
-                data = self._fetch(URL.format(size=size, card=card))
+                data = self._fetch(URL.format(locale=LOCALE[i18n.language()], size=size, card=card))
                 if data[:8] == b"\x89PNG\r\n\x1a\n":
                     p = self.folder / str(size) / f"{card}.png"
                     p.parent.mkdir(parents=True, exist_ok=True)

@@ -265,7 +265,7 @@ class World:
                                "dead_turn": o["dead"] if gone or me["place"] == 1 else None, "boards": dict(seen[j])})
             records.append({"v": 1, "mode": "solo", "lobby": lobby_id, "hero": me["hero"], "place": me["place"],
                             "day": day.isoformat(), "build": str(self.build), "turns": me["last"],
-                            "final_board": [[c, 1, 1] for c in my[str(me["last"])]], "my_boards": my,
+                            "hero_options": [], "hero_locked": [], "final_board": [[c, 1, 1] for c in my[str(me["last"])]], "my_boards": my,
                             "lobby_heroes": others})
         return players, records
 
@@ -478,15 +478,15 @@ def spearman(xs, ys) -> float | None:
 
 
 def share_of(n: int) -> int:
-    """OverlayStore.share for a day of n games."""
-    return st.day_share(n / 256, SAMPLE_GAMES)
+    """OverlayStore's share of a day of n games, in 65536ths."""
+    return st.share_of(n, SAMPLE_GAMES)
 
 
 def rated(sample: list) -> list:
-    """The records ItemStore.records gives the ratings: of each day, those whose id falls below the
-    share that keeps RATE_GAMES ("slot": the id's place, 0-255, of a simulated record)."""
-    n0 = Counter(r["day"] for r in sample if r["slot"] == 0)
-    return [r for r in sample if r["slot"] < st.day_share(n0[r["day"]], st.RATE_GAMES)]
+    """The records ItemStore.records gives the ratings: of each day, those in the tiles whose hash falls below the
+    share that keeps RATE_GAMES ("slot": the hash's place, 0-65535, of a simulated record)."""
+    got = Counter(r["day"] for r in sample)
+    return [r for r in sample if r["slot"] < st.share_of(round(got[r["day"]] * 65536 / r["of"]), st.RATE_GAMES)]
 
 
 def run(players: int, days: int, seed: int, knobs: dict | None = None, log=print, dump=None,
@@ -512,10 +512,10 @@ def run(players: int, days: int, seed: int, knobs: dict | None = None, log=print
         lib.new(START - timedelta(days=rng.randint(1, 20)), kind)
     records_day = players * GAMES_PER_PLAYER
     share = share_of(records_day)
-    keep = share / 256
+    keep = share / 65536
     up = 1 + 7 * min(0.3, players / WORLD_PLAYERS)
     lobbies_day = records_day / up * (1 - (1 - keep) ** up)
-    log(f"{records_day} games a day, the overlay keeps {share}/256: {lobbies_day:.0f} lobbies a day")
+    log(f"{records_day} games a day, the overlay keeps {share}/65536: {lobbies_day:.0f} lobbies a day")
     sample: list[dict] = []
     events = {}
     nerfed, born, before = [], [], {}
@@ -551,7 +551,7 @@ def run(players: int, days: int, seed: int, knobs: dict | None = None, log=print
         for _ in range(n):
             u = 1 + sum(rng.random() < (up - 1) / 7 for _ in range(7))
             _players, recs = world.lobby(day, u)
-            sample += [{**ratings.rated_part(r), "slot": rng.randrange(share)} for i, r in enumerate(recs)
+            sample += [{**ratings.rated_part(r), "slot": rng.randrange(share), "of": share} for i, r in enumerate(recs)
                        if i == 0 or rng.random() < keep]
         if d < 6 or d % EVAL_EVERY:
             continue

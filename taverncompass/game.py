@@ -112,6 +112,14 @@ def _side_input(game: Game, hero, minions, ctrl, tier, deity_ent=None, deity_dbf
     return out
 
 
+def _name(e) -> str:
+    return cards.called(e.card_id, e.name)
+
+
+def _named(e) -> tuple[str, str]:
+    return e.card_id, _name(e)
+
+
 def _merged(e) -> str:
     """The Magnetic minion merged into another that this enchantment is ("" for any other): the game
     marks it MAGNETIC, with the minion's dbf id in tag 1489. Not every one is "<card>e", and "<card>e3"
@@ -426,8 +434,6 @@ class Tracker:
             rec.rerolls += 1
         elif e.card_id.startswith(FREEZE):
             rec.freezes += 1
-        elif e.tag("CARDTYPE") == "HERO_POWER":
-            rec.hero_powers += 1
 
     def on_screen(self, game: Game, tag: str, value: str):
         if self.game is None:
@@ -496,7 +502,7 @@ class Tracker:
         bg = self.game
         if bg is None or bg.finished or (own := game.own_names()) and c.player not in own:
             return
-        opts = [(game.entity(e).card_id, game.entity(e).name) for e in c.entity_ids]
+        opts = [_named(game.entity(e)) for e in c.entity_ids]
         src = game.entities.get(c.source_id) if c.source_id is not None else None
         is_hero = c.choice_type == "MULLIGAN" and all(game.entity(e).tag("CARDTYPE") in (None, "HERO") for e in c.entity_ids)
         existing = next((o for o in ([bg.hero_offer] if bg.hero_offer else []) + bg.offers if o.choice_id == c.id), None)
@@ -520,7 +526,7 @@ class Tracker:
         bg = self.game
         if bg is None or bg.finished:  # a new game's header arrives before its GameType line
             return
-        picked = [(game.entity(e).card_id, game.entity(e).name) for e in c.chosen_ids]
+        picked = [_named(game.entity(e)) for e in c.chosen_ids]
         if bg.hero_offer and c.id == bg.hero_offer.choice_id:
             bg.hero_offer.picked = picked
             if picked:
@@ -546,7 +552,7 @@ class Tracker:
         ho = bg.hero_offer
         if ho is not None and not ho.picked and e.id in ho.entity_ids:
             # a reroll replaces the card of an offered hero entity in place
-            opts = [(game.entity(i).card_id, game.entity(i).name) for i in ho.entity_ids]
+            opts = [_named(game.entity(i)) for i in ho.entity_ids]
             if opts != ho.options:
                 ho.options, ho.locked = opts, self._locked(game, ho)
                 self._emit(ev.HeroOffered, ho)
@@ -769,7 +775,7 @@ class Tracker:
             return None
         me = self._my_side(game)
         me.pop("hand", None)
-        me["hero"] = ev.base_hero_id(me["hero"])  # skins are their hero
+        me["hero"] = cards.base_hero_id(me["hero"])  # skins are their hero
         for m, e in zip(me["minions"], (e for e in _play_minions(game) if e.tag("CONTROLLER") == pid)):
             if e.tag("INTERACTABLE_OBJECT") == "0":  # its Activate is used up until next turn
                 m["used"] = 1
@@ -782,7 +788,7 @@ class Tracker:
             if e.tag("CARDTYPE") == "MINION":
                 return _minion_input(e, enchants.get(str(e.id), ()))
             hero = e.tag("CARDTYPE") == "HERO"  # Friendly Wager's choices: skins are their hero
-            return {"card": ev.base_hero_id(e.card_id) if hero else e.card_id, "spell": True, "data": _num(e, "TAG_SCRIPT_DATA_NUM_1")}
+            return {"card": cards.base_hero_id(e.card_id) if hero else e.card_id, "spell": True, "data": _num(e, "TAG_SCRIPT_DATA_NUM_1")}
 
         pos = lambda e: int(e.tag("ZONE_POSITION", "0") or 0)  # noqa: E731
         hand = sorted((e for e in self._minions.values() if e.tag("ZONE") == "HAND" and e.tag("CONTROLLER") == pid), key=pos)
@@ -818,7 +824,7 @@ class Tracker:
         opponents = []
         for seat, o in sorted(bg.opponents.items()):
             seen = bg.opponent_side(seat)
-            opponents.append({"seat": seat, "hero": ev.base_hero_id(o.hero_card), "tier": o.tier, "armor": o.armor,
+            opponents.append({"seat": seat, "hero": cards.base_hero_id(o.hero_card), "tier": o.tier, "armor": o.armor,
                               "health": o.health - o.armor if o.health is not None else None,
                               "dead": o.dead_turn is not None, "place": o.place or 0, "triples": o.triples,
                               "lost": max(0, o.before - o.health) if None not in (o.before, o.health) else 0,
@@ -1024,7 +1030,7 @@ class Tracker:
         pid, shop_phase = str(game.local_player_id), self._shop_phase(game)
         owned, golden, shop, board, slots, ours = [], [], [], [], [], set()
         for e in sorted(self._minions.values(), key=lambda e: (e.tag("ZONE"), int(e.tag("ZONE_POSITION", "0") or 0))):
-            name = e.name or game.card_names.get(e.card_id, "") or cards.name_of(e.card_id)
+            name = _name(e)
             if e.tag("CARDTYPE") != "MINION":  # a Tavern spell for sale
                 if shop_phase and e.tag("CONTROLLER") != pid:
                     slots.append(name)
@@ -1091,7 +1097,7 @@ class Tracker:
         leaderboard = e.tag("ZONE") == "SETASIDE" and e.tag("CONTROLLER") != str(game.local_player_id)
         if e.card_id and "HERO" in e.card_id and GHOST_HERO not in e.card_id and (leaderboard or not o.hero_card):
             o.hero_card = e.card_id
-            o.hero_name = e.name or game.card_names.get(e.card_id, "") or cards.name_of(e.card_id)
+            o.hero_name = _name(e)
         t, place = e.tag("PLAYER_TECH_LEVEL"), e.tag("PLAYER_LEADERBOARD_PLACE")
         if t and t.isdigit() and int(t) > o.tier:  # copies made earlier can carry an older tier
             o.tier = int(t)
@@ -1124,7 +1130,7 @@ class Tracker:
     def _minion(game: Game, e) -> ev.Minion:
         first = e.tag("CARDRACE", "")  # the card table knows second tribes; the log gives only the first
         races = tuple(cards.races_of(e.card_id)) or ((first,) if first not in IGNORED_RACES - {"ALL"} else ())
-        return ev.Minion(e.card_id, e.name or game.card_names.get(e.card_id, "") or cards.name_of(e.card_id),
+        return ev.Minion(e.card_id, _name(e),
                          _num(e, "ATK"), _num(e, "HEALTH") - _num(e, "DAMAGE"), races,
                          cards.tier_of(e.card_id) or _num(e, "TECH_LEVEL"), _golden(e),
                          tuple(k for k in ev.KEYWORD_ZH if e.tag(k) not in (None, "0")))
@@ -1134,7 +1140,7 @@ class Tracker:
         bg = self.game
         hero = self._local_hero(game)
         if not bg.hero_card and hero is not None and "HERO" in hero.card_id and hero.tag("CARDTYPE") == "HERO":
-            bg.hero_card, bg.hero_name = hero.card_id, hero.name or game.card_names.get(hero.card_id, "")
+            bg.hero_card, bg.hero_name = hero.card_id, _name(hero)
 
     def _is_own_hero(self, game: Game, e, hero) -> bool:
         """The local hero, or a copy of it: at death the place is written to a SETASIDE copy."""

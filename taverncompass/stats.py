@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from .events import base_hero_id
+from .cards import base_hero_id
 
 
 @dataclass

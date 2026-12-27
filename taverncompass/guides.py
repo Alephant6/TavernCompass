@@ -1,10 +1,12 @@
-"""Comp guides: plain-text files (docs/guide-format.md).
+"""Comp guides: plain-text files (docs/guide-format.md), in Chinese or English.
 
 A file holds one or more comps. Each line is "key：value" (a full-width or ASCII colon);
-a line without a known key continues the previous value. "流派" starts a new comp; keys
+a line without a known key continues the previous value. "流派" ("Comp") starts a new comp; keys
 before the first comp (作者, 来源, 许可, 赛季) apply to every comp in the file. Card,
-trinket and hero names are matched to the card table; names that match nothing are kept
-in Comp.unknown so the player can fix them.
+trinket and hero names, in either language, are matched to the card table and come out in ours
+(i18n.language); names that match nothing are kept in Comp.unknown so the player can fix them.
+What a guide says in its own words stays as its author wrote it, but for those this program has
+in English (`translations`).
 
 A comp is named by a hash of its own text (`comp_id`), the same on every node and machine, so
 copies from anywhere merge; "基于：<id>" makes it a revision of another comp.
@@ -18,8 +20,9 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
-from . import cards
+from . import cards, english, i18n
 from .events import RACE_ZH
+from .i18n import listed, t
 
 KEYS = {
     "流派": "name", "名称": "name", "作者": "author", "来源": "source", "许可": "license",
@@ -27,18 +30,23 @@ KEYS = {
     "辅助": "extra", "辅助卡": "extra", "过渡": "early", "可选": "extra", "饰品": "trinkets",
     "英雄": "heroes", "推荐英雄": "heroes", "成型": "timing", "时机": "timing",
     "要点": "tips", "思路": "tips", "运营": "tips", "评级": "rating", "强度": "rating", "基于": "parent",
+    "comp": "name", "author": "author", "source": "source", "license": "license", "season": "season",
+    "tribes": "tribes", "core": "core", "support": "extra", "early": "early", "trinkets": "trinkets",
+    "heroes": "heroes", "timing": "timing", "tips": "tips", "rating": "rating", "based on": "parent",
 }
 FILE_KEYS = ("author", "source", "license", "season")
 LIST_KEYS = ("tribes", "core", "extra", "early", "trinkets", "heroes")
 TRIBES = {**{v: k for k, v in RACE_ZH.items() if k not in ("MIXED", "ALL")},
-          "龙族": "DRAGON", "野猪": "QUILBOAR", "畸变": "ABERRATION", "纳迦": "NAGA", "机甲": "MECHANICAL"}
-TIER_RE = re.compile(r"([1-7])\s*本")
-TURN_RE = re.compile(r"(?:第\s*)?(\d{1,2})\s*回合")
-LINE_RE = re.compile(r"^\s*([^\s:：]{1,6})\s*[:：]\s*(.*)$")
+          "龙族": "DRAGON", "野猪": "QUILBOAR", "畸变": "ABERRATION", "纳迦": "NAGA", "机甲": "MECHANICAL",
+          **{english.TEXTS[v].lower(): k for k, v in RACE_ZH.items() if k not in ("MIXED", "ALL")}}
+TIER_RE = re.compile(r"([1-7])\s*本|\btier\s*([1-7])", re.I)
+TURN_RE = re.compile(r"(\d{1,2})\s*回合|\bturn\s*(\d{1,2})", re.I)
+KEY_RE = re.compile(r"^\s*([^:：]{1,10}?)\s*[:：]\s*(.*)$")
+LINE_RE = re.compile(r"^\s*([^\s:：]{1,6})\s*[:：]\s*(.*)$")  # what `comp_id` evens out: another pattern, other ids
 SPLIT_RE = re.compile(r"[、，,；;/／|]+|\s{2,}")
 WORD_RE = re.compile(r"[、，,；;/／|：:\s]+")  # what separates the names a tip mentions
-IGNORED = re.compile(r"[\s·•・.。'\"“”‘’（）()]")
-HOWTO_NAME = "_格式说明.txt"  # files whose name starts with "_" are not read
+IGNORED = re.compile(r"[\s·•・.。,，'\"“”‘’（）()]")
+HOWTO_NAME = "_格式说明.txt|file"  # files whose name starts with "_" are not read
 HOWTO = """# 酒馆罗盘的流派攻略文件（本文件以“_”开头，不会被读取）
 #
 # 在这个文件夹里放 .txt 或 .md 文件（UTF-8 编码），一个文件可以写多个流派。
@@ -95,18 +103,18 @@ class Comp:
     own: bool = False  # read from the player's own folder (GuideBook)
     learned: dict | None = None  # its rating and status from the games (taverncompass.ratings, GuideBook.ratings_path)
 
-    @property
-    def mentioned(self) -> set:
-        """The words of the tips: a card the tips name in full ("小时空扭曲可选：时空扭曲匪贼、…")."""
-        return {w for w in WORD_RE.split(self.tips) if w}
+    def mentions(self, card_id: str) -> bool:
+        """Whether the tips name the card in full, in either language ("小时空扭曲可选：时空扭曲匪贼、…")."""
+        zh, en = cards.names_of(card_id)
+        return zh in WORD_RE.split(self.tips) or bool(en and re.search(rf"\b{re.escape(en)}\b", self.tips))
 
     @property
     def shape(self) -> tuple[int, int]:
         """(tavern tier, turn) it is together by, read from 成型 ("6 本，第 10 回合前后": the highest
         tier and the first turn named); 0 for what it does not say."""
-        tiers = [int(t) for t in TIER_RE.findall(self.timing)]
+        tiers = [int(a or b) for a, b in TIER_RE.findall(self.timing)]
         turn = TURN_RE.search(self.timing)
-        return (max(tiers) if tiers else 0, int(turn.group(1)) if turn else 0)
+        return (max(tiers) if tiers else 0, int(turn[1] or turn[2]) if turn else 0)
 
     def support_at(self, turn: int) -> list:
         """The support cards worth a look on `turn`: the early ones (过渡) only before the turn the
@@ -137,13 +145,20 @@ def comp_id(block: str) -> str:
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:12]
 
 
+def key_of(line: str) -> tuple[str | None, str]:
+    """(the field a line gives, its value); None: it goes on with the one before."""
+    m = KEY_RE.match(line)
+    key = KEYS.get(m[1].lower()) if m else None
+    return (key, m[2].strip()) if key else (None, line.strip())
+
+
 def _key(name: str) -> str:
     return IGNORED.sub("", name).lower()
 
 
 @lru_cache(maxsize=1)
 def _index():
-    """Normalized name -> official name, per kind: pool cards, trinkets, minions out of the pool;
+    """Normalized name, of either language -> ours, per kind: pool cards, trinkets, minions out of the pool;
     and hero name -> card ids."""
     by_id, _ = cards._table()
     pool, trinkets, heroes, out = {}, {}, {}, {}
@@ -151,14 +166,15 @@ def _index():
         name = row.get("name", "")
         if not name:
             continue
-        if row.get("pool"):
-            pool[_key(name)] = name
-        elif row.get("type") == "BATTLEGROUND_TRINKET":
-            trinkets[_key(name)] = name
-        elif row.get("type") == "HERO" and "_SKIN_" not in cid:
-            heroes.setdefault(_key(name), []).append(cid)
-        elif row.get("type") == "MINION":
-            out[_key(name)] = name
+        for k in dict.fromkeys(map(_key, row["names"])):
+            if row.get("pool"):
+                pool[k] = name
+            elif row.get("type") == "BATTLEGROUND_TRINKET":
+                trinkets[k] = name
+            elif row.get("type") == "HERO" and "_SKIN_" not in cid:
+                heroes[k] = (*heroes.get(k, ()), cid)
+            elif row.get("type") == "MINION":
+                out[k] = name
     for k in pool:
         out.pop(k, None)
     return pool, trinkets, heroes, out
@@ -171,8 +187,18 @@ def _resolve(name: str, table: dict):
         return None
     if k in table:
         return table[k]
-    hits = [v for n, v in table.items() if k in n]
-    return hits[0] if len(hits) == 1 else None
+    hits = {v for n, v in table.items() if k in n}
+    return hits.pop() if len(hits) == 1 else None
+
+
+def _matched(names: list[str], table: dict):
+    """(name, what it is in the table or None) of each. A comma can be part of a name ("Goldrinn, the Great Wolf"):
+    two pieces that are one card's whole name together are one."""
+    i = 0
+    while i < len(names):
+        both = table.get(_key("".join(names[i:i + 2]))) if i + 1 < len(names) else None
+        yield (names[i], both or _resolve(names[i], table))
+        i += 2 if both else 1
 
 
 def parse(text: str, file: str = "") -> list[Comp]:
@@ -188,15 +214,13 @@ def parse(text: str, file: str = "") -> list[Comp]:
     for line in text.splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
-        m = LINE_RE.match(line)
-        key = KEYS.get(m.group(1)) if m else None
+        key, value = key_of(line)
         if key is None:  # a continuation line
             target = raw if raw is not None else defaults
             if last and last in target:
                 sep = "、" if last in LIST_KEYS else "\n"
-                target[last] += sep + line.strip()
+                target[last] += sep + value
             continue
-        value = m.group(2).strip()
         if key == "name":
             finish()
             raw = {"name": value}
@@ -219,8 +243,7 @@ def split(text: str) -> list[str]:
     for line in text.splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
-        m = LINE_RE.match(line)
-        if m and KEYS.get(m.group(1)) == "name":
+        if key_of(line)[0] == "name":
             blocks.append([])
         (blocks[-1] if blocks else header).append(line)
     return ["\n".join(header + b) + "\n" for b in blocks]
@@ -238,20 +261,34 @@ def _build(raw: dict, defaults: dict, file: str) -> Comp:
         return [n.strip() for n in SPLIT_RE.split(raw.get(key, "")) if n.strip()]
 
     for n in names("tribes"):
-        t = TRIBES.get(IGNORED.sub("", n))
-        (c.tribes.append(t) if t else c.unknown.append(n))
+        tribe = TRIBES.get(_key(n)) or TRIBES.get(_key(n).removesuffix("s"))
+        (c.tribes.append(tribe) if tribe else c.unknown.append(n))
     for key, table in (("core", pool), ("extra", pool), ("early", pool), ("trinkets", trinkets)):
-        for n in names(key):
-            hit = _resolve(n, table)
+        for n, hit in _matched(names(key), table):
             (getattr(c, key).append(hit) if hit else c.unknown.append(n))
             if hit and key == "early":  # support cards too
                 c.extra.append(hit)
             if not hit and key == "core" and out.get(_key(n)):  # a card that left the pool (a new season)
                 c.lost.append(out[_key(n)])
-    for n in names("heroes"):
-        hit = _resolve(n, heroes)
+    for n, hit in _matched(names("heroes"), heroes):
         (c.heroes.extend(hit) if hit else c.unknown.append(n))
     return c
+
+
+@lru_cache(maxsize=1)
+def translations() -> dict[str, Comp]:
+    """Our own guides in English: id -> its name, timing and tips. The file is in the guide format, "Based on" naming
+    the guide each is a translation of."""
+    return {i: parse(text)[0] for i, text in translated().items()}
+
+
+@lru_cache(maxsize=1)
+def translated() -> dict[str, str]:
+    """Their texts, each standing alone: id -> English."""
+    try:
+        return {parse(text)[0].parent: text for text in split(ENGLISH.read_text(encoding="utf-8"))}
+    except OSError:
+        return {}
 
 
 @dataclass
@@ -260,13 +297,19 @@ class Match:
     have: list  # core cards owned (board or hand)
     missing: list  # core cards not owned that this lobby can still offer
     gone: list = field(default_factory=list)  # core cards not owned whose tribes are not in this lobby
-
     fit: float = 0.0  # how close the cards owned are to the comp (see `fit`)
+    lacks: list = field(default_factory=list)  # tribes it needs that are not in this lobby
+    recommended: bool = False  # one to go for now (GuideBook.matches)
 
     @property
     def core(self) -> int:
         """Core cards this game can have."""
         return len(self.have) + len(self.missing)
+
+    @property
+    def out(self) -> bool:
+        """This lobby cannot bring it together: a tribe it needs is not there, or most of its core is not."""
+        return bool(self.lacks) or len(self.gone) * 2 > len(self.comp.core)
 
 
 def review(comp: Comp) -> tuple[list, list]:
@@ -275,12 +318,12 @@ def review(comp: Comp) -> tuple[list, list]:
     its author (the community site shows them). ai/tcai/audit.py adds how its core plays."""
     bad, look = [], []
     if len(comp.core) < 2:
-        bad.append("核心不到 2 张")
+        bad.append(t("核心不到 2 张"))
     if comp.lost:
-        (bad if len(comp.lost) >= len(comp.core) else look).append("核心已退环境：" + "、".join(comp.lost))
+        (bad if len(comp.lost) >= len(comp.core) else look).append(t("核心已退环境：{cards}", cards=listed(cards.shown(comp.lost))))
     far = outside(comp)
     if len(far) * 2 > len(comp.core):
-        look.append("核心多半是没写的种族：" + "、".join(far))
+        look.append(t("核心多半是没写的种族：{cards}", cards=listed(cards.shown(far))))
     return bad, look
 
 
@@ -301,6 +344,9 @@ def fit(comp: Comp, owned: set) -> float:
             + 0.1 * sum(1 for n in owned if tribes & set(of.get(n, ()))))
 
 
+ENGLISH = Path(__file__).parent / "data/guides_en.txt"
+BEST = 3  # comps recommended: on real players' boards the one they ended with was among these 84% of the time (`fit`)
+TOP = ("T0", "T1")  # the best tiers (ratings.tier)
 RETIRED = "_作废.txt"  # beside the guides that ship: the ids of those no longer offered, wherever a copy comes from, each with why
 COMMUNITY_DIR = "社区"  # subfolder the community sync fills (taverncompass.share); the player's files stay apart
 
@@ -337,7 +383,7 @@ class GuideBook:
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
             if not any(self.folder.iterdir()):
-                (self.folder / HOWTO_NAME).write_text(HOWTO, encoding="utf-8-sig")
+                (self.folder / t(HOWTO_NAME)).write_text(english.HOWTO if i18n.english() else HOWTO, encoding="utf-8-sig")
         except OSError:
             pass
 
@@ -360,13 +406,15 @@ class GuideBook:
             try:
                 text = p.read_text(encoding="utf-8-sig")
             except (OSError, UnicodeDecodeError) as e:
-                self.errors.append(f"{p.name}：无法读取（{type(e).__name__}，请存成 UTF-8）")
+                self.errors.append(t("{file}：无法读取（{error}，请存成 UTF-8）", file=p.name, error=type(e).__name__))
                 continue
             found = parse(text, p.name)
             if not found:
-                self.errors.append(f"{p.name}：没有找到“流派：”开头的段落")
+                self.errors.append(t("{file}：没有找到“流派：”开头的段落", file=p.name))
             for c in found:
                 c.own = p.parent == self.folder
+                if i18n.english() and (en := translations().get(c.id)):
+                    c.name, c.timing, c.tips = en.name, en.timing, en.tips
                 comps.setdefault(c.id, c)
         learned = {}
         if self.ratings_path:
@@ -393,41 +441,47 @@ class GuideBook:
         self.comps = [c for c in self.everything if shown(c)]
         return True
 
-    def for_heroes(self, hero_ids) -> dict:
-        """Base hero card id -> names of comps that recommend it."""
+    def for_heroes(self, hero_ids, lobby_races=()) -> dict:
+        """Base hero card id -> names of comps that recommend it, but those of a tribe this lobby lacks."""
         out: dict = {}
         for c in self.comps:
+            if len(lobby_races) >= 5 and not set(c.tribes) <= set(lobby_races):
+                continue
             for h in c.heroes:
                 if h in hero_ids:
                     out.setdefault(h, []).append(c.name)
         return out
 
-    def matches(self, lobby_races, owned_names, limit: int | None = 2, pinned: str | None = None,
-                absent=()) -> list[Match]:
-        """Comps whose tribes are all in the lobby, by how close the cards owned are (`fit`; the
-        mistaken ones (`review`) and the player's own retired ones after the rest), then by the share of
-        the core owned, then by the rating learned from games (for those that have a tier), then by how
-        many players the games saw play it when nothing owned fits it, then in the files' order. Core
-        cards of the tribes `absent` (ruled out of the lobby) cannot come unless owned already: a comp
-        that lost more than half its core to them is left out. The comp the player picked (`pinned`, a
-        Comp.key) comes first whatever the lobby."""
+    def matches(self, lobby_races, owned_names, pinned: str | None = None, absent=()) -> list[Match]:
+        """Every comp, the ones to go for first. The comp the player picked (`pinned`, a Comp.key) leads whatever the
+        lobby; those this lobby cannot bring together (Match.out) end the list, before them the mistaken ones
+        (`review`) and the player's own retired ones. The rest: a comp a core card (or as much, `fit`) is owned of by how
+        close the cards owned are; before that those whose whole core can come first, then by how close, by the rating
+        learned from games (for those that have a tier), by how many players the games saw play it, and in the files'
+        order. Core cards of the tribes `absent` (ruled out of the lobby) cannot come unless owned already. A partial
+        lobby rules nothing out.
+
+        Recommended: of the comps whose whole core can come, the BEST closest ones; while nothing owned says anything
+        yet, those the games surely put at the top."""
         lobby = set(lobby_races)
         owned = set(owned_names)
         out = []
         for i, c in enumerate(self.comps):
-            first = c.key == pinned
-            if not first and len(lobby) >= 5 and not set(c.tribes) <= lobby:  # a partial lobby rules nothing out
-                continue
             have = [n for n in c.core if n in owned]
             lacking = [n for n in c.core if n not in owned]
             gone = [n for n in lacking if not cards.can_appear(n, absent)]
-            if not first and len(gone) * 2 > len(c.core):
-                continue
-            m = Match(c, have, [n for n in lacking if n not in gone], gone, fit(c, owned))
-            rated = c.learned.get("delta", 0.0) if c.learned and c.learned.get("tier") else 0.0
-            seen = (c.learned or {}).get("games") or 0
-            retired = bool(c.learned and c.learned.get("status") == "retired")  # the player's own, shown anyway
-            out.append((not first, retired or bool(review(c)[0]), -m.fit, -(len(have) / m.core) if m.core else 0, rated,
-                        0 if m.fit else -seen, i, m))
+            m = Match(c, have, [n for n in lacking if n not in gone], gone, fit(c, owned),
+                      [r for r in c.tribes if r not in lobby] if len(lobby) >= 5 else [])
+            learned = c.learned or {}
+            rated = learned.get("delta", 0.0) if learned.get("tier") else 0.0
+            poor = learned.get("status") == "retired" or bool(review(c)[0])  # retired: the player's own, shown anyway
+            close = m.fit >= 1
+            m.recommended = not (m.out or m.gone or poor) and (close or bool(learned.get("firm")) and learned.get("tier") in TOP)
+            out.append((c.key != pinned, m.out, poor, not close, not close and bool(m.gone), -m.fit,
+                        -(len(have) / m.core) if m.core else 0, rated, 0 if m.fit else -(learned.get("games") or 0), i, m))
         out.sort(key=lambda r: r[:-1])
-        return [r[-1] for r in out[:limit]]
+        found = [r[-1] for r in out]
+        best = sorted((m for m in found if m.recommended and m.fit >= 1), key=lambda m: -m.fit)[:BEST]
+        for m in found:  # by what is owned as soon as that says something
+            m.recommended = any(m is b for b in best) if best else m.recommended
+        return found

@@ -5,6 +5,7 @@ import sys
 import tkinter as tk
 from tkinter import font as tkfont
 
+from .i18n import t
 from .panels.base import SEP, Panel
 
 COLORS = {"": "#e8e6e3", "bold": "#e8e6e3", "dim": "#8b93a1", "gold": "#e0b252", "good": "#6fcf97", "bad": "#eb6f6f",
@@ -173,7 +174,7 @@ class Overlay:
         self.buttons = buttons
         self.titlebar = tk.Frame(win, bg=HEADER_BG)
         self.titlebar.pack(fill="x")
-        self.header = tk.Label(self.titlebar, text="酒馆罗盘", bg=HEADER_BG, fg=COLORS["gold"], font=self.bold,
+        self.header = tk.Label(self.titlebar, text=t("酒馆罗盘"), bg=HEADER_BG, fg=COLORS["gold"], font=self.bold,
                                anchor="w", padx=10, pady=4)
         self.header.pack(side="left", fill="x", expand=True)
         self.buttonbar = tk.Frame(self.titlebar, bg=HEADER_BG, padx=6)
@@ -325,8 +326,8 @@ class Overlay:
             return
         self.popup.open(e.x_root, e.y_root, lambda: [
             *(self.menu_items() if self.menu_items else []),
-            ("展开" if self.collapsed else "折叠", None, self._toggle), None,
-            ("退出酒馆罗盘", None, self.root.quit)])
+            (t("展开") if self.collapsed else t("折叠"), None, self._toggle), None,
+            (t("退出酒馆罗盘"), None, self.root.quit)])
 
     def _toggle(self):
         self.collapsed = not self.collapsed
@@ -550,7 +551,7 @@ class Overlay:
                 for w in self.body.grid_slaves(row=g):
                     w.grid_remove()
         arrow = "▼" if self._page < self._pages - 1 else "▲"
-        self._cell(f"{arrow} 第 {self._page + 1}/{self._pages} 页  点击翻页", "dim", r, 0, self.small, width, PAGE)
+        self._cell(f"{arrow} {t('第 {a}/{b} 页  点击翻页', a=self._page + 1, b=self._pages)}", "dim", r, 0, self.small, width, PAGE)
 
     def render(self, panel: Panel):
         if self._panel is None or panel.title != self._panel.title:
@@ -793,7 +794,7 @@ class PopupMenu:
             parts[1].pack(side="left", fill="x", expand=True)
             if on is not None:
                 state = "gold" if on else "dim"
-                parts.append(tk.Label(line, text="开" if on else "关", font=self.small, bg=CHIP_BG[state],
+                parts.append(tk.Label(line, text=t("开") if on else t("关"), font=self.small, bg=CHIP_BG[state],
                                       fg=COLORS[state], padx=5))
                 parts[-1].pack(side="right", padx=(12, 8))
             for w in parts:

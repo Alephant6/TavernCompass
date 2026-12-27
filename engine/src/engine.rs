@@ -242,9 +242,6 @@ impl Game {
         }
     }
 
-    pub fn player_tier(&self, p: PlayerId) -> u8 {
-        self.players[p].tier
-    }
 }
 
 /// Compact per-entry data of `Game::universe` for pool draws: they run for every Tavern
@@ -385,7 +382,6 @@ pub struct SideState {
     pub last_attacker: EntityId,
     /// The awakened Deity on the board this combat (0 = none).
     pub deity_eid: EntityId,
-    pub deity_waiting: bool,
     /// Friendly minions that died this combat, in order.
     pub dead: Vec<DeadRecord>,
     pub tier: u8,
@@ -2481,16 +2477,11 @@ impl<'g> Ctx<'g> {
             .unwrap_or(self.g.cfg.deity_threshold)
     }
 
-    /// N'Zoth: "Return to sleep. Reawakens after N friendly Aberrations die." Reset this combat's
-    /// Deity bookkeeping so `check_deity` can summon it again in the same combat.
-    pub fn deity_to_sleep(&mut self, side: Side) {
-        if !self.combat {
-            return;
-        }
-        self.cs[side].deity_awakened = false;
-        self.cs[side].aberration_deaths = 0;
-        self.cs[side].deity_eid = 0;
-        self.cs[side].deity_waiting = false;
+    /// N'Zoth: "Return to sleep. After 3 friendly Aberrations (except Deities) die, reawaken." Only those that die from now
+    /// on count (its own death and those before it do not: both fights with two wakes in the logs, 2026-12-24).
+    pub fn deity_sleeps(&mut self, side: Side) {
+        let s = &mut self.cs[side];
+        (s.deity_awakened, s.aberration_deaths, s.deity_eid) = (false, 0, 0);
     }
 
     /// Wakes the side's Deity at `pos` when enough Aberrations have died.
@@ -2574,16 +2565,6 @@ impl<'g> Ctx<'g> {
             let at = i.min(shop.len());
             shop.insert(at, crate::state::ShopSlot::new(sid, Item::Minion(m)));
         }
-    }
-
-    /// Trigger a board minion's Deathrattles now (BG34_Giant_500 Huhuran: "Whenever you play a
-    /// Deathrattle or Rally minion, trigger its Deathrattles and Rallies").
-    pub fn trigger_deathrattles_now(&mut self, side: Side, eid: EntityId, pos: usize) {
-        let Some(m) = self.minion(eid).cloned() else {
-            return;
-        };
-        self.run_deathrattles(side, &m, pos);
-        self.resolve_deaths();
     }
 
     /// Trigger a minion's Rally without it attacking (target = defender if any, else 0).
@@ -3941,21 +3922,6 @@ impl<'g> Ctx<'g> {
         });
     }
 
-    /// Append `n` random Bounty spells at `price` to the Tavern (SYS-BOUNTY:
-    /// BG37_232 Ruthless Pursuer, BG37_Giant_233 Looter).
-    pub fn append_bounty_slots(&mut self, side: Side, n: usize, price: i32) {
-        let Some(p) = self.owner[side] else { return };
-        const BOUNTIES: [&str; 5] = ["BG33_811", "BG33_812", "BG33_813", "BG33_814", "BG33_815"];
-        for _ in 0..n {
-            let id = BOUNTIES[self.g.rng.below(BOUNTIES.len())];
-            let card = db().id(id);
-            let sid = self.g.alloc_eid();
-            let mut slot = crate::state::ShopSlot::new(sid, Item::spell(card));
-            slot.price = Some(price);
-            self.g.players[p].shop.push(slot);
-        }
-    }
-
     /// A Growing Ooze (BG36_305) was discarded: "If you discard this, give your minions and Deity
     /// +2/+1. Improve future Growing Oozes." Each Ooze discarded before adds the base again; the
     /// Oozes themselves stay 2/1.
@@ -4057,13 +4023,6 @@ impl<'g> Ctx<'g> {
     pub fn discount_next_battlecry(&mut self, side: Side, n: i32) {
         if let Some(p) = self.player(side) {
             p.next_battlecry_discount = p.next_battlecry_discount.saturating_add(n);
-        }
-    }
-
-    /// "Refresh this" for an Activate minion (BG37_011 Scaled Sovereign).
-    pub fn refresh_activations(&mut self, eid: EntityId) {
-        if let Some(m) = self.minion_mut(eid) {
-            m.activations = 0;
         }
     }
 

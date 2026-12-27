@@ -152,7 +152,7 @@ def play(args, net, L, folder):
     rows, other = (Rows(args.decisions + args.decisions // 8, L) for _ in range(2))  # one is written to the disk while the other fills
 
     def write(rows, b):
-        save(folder / f"{b:03}.npz", {k: rows[k] for k in rows.at})
+        save(folder / f"{b:03}.npz", {k: rows[k] for k in (*rows.SEEN, *rows.ONE)})
         print(json.dumps({"played": b, "n": rows.n, "seconds": round(time.time() - t)}), flush=True)
 
     def fill():

@@ -1,47 +1,48 @@
-"""Copying items between stores: over HTTP from any node (docs/protocol.md), or through a file.
+"""Copying the logs of the nodes from any of them: over HTTP (docs/protocol.md), from a static copy, or from a file.
 
-Pulling compares buckets first (kind and day, games and traces also by the last hex digit of
-the id, with a hash of their ids), the way BitTorrent peers compare piece hashes: a bucket whose
-hash has not changed since the last visit is skipped, of a changed one the peer lists what came to it
-since, and the items this store has neither kept nor refused are fetched (of an overlay's games, only
-its sample: OverlayStore). Items travel as the bytes both sides keep (items.pack). Every fetched item
-is checked again here (items.check), so a peer can withhold items but never forge or alter them. Pushing sends a store's own items to a node, which checks them the same way.
+A node says in one answer what it is and the signed head of every log it carries (Peer.about). A head says how long the log
+is and what it hashes to, so a store asks only for what came since, and takes it only when it hashes to the head
+(logs.py): a peer can keep something back, but the head shows it, and it cannot alter anything or make it up. What is
+asked for never changes: a page of a chain, a tile, the first so many items of a tile. So caches in front of a node answer for it,
+and files on any web server do as well (export_bundle).
 
-Nodes found automatically (peer exchange, announcements) are reached only at https addresses
-that resolve to public networks, without redirects; every response is bounded in size and time.
-Nodes and overlays also tell the nodes they talk to of the public nodes they know (announce):
-what one side knows, the other learns.
+Nodes found automatically (peer exchange, announcements) are reached only at https addresses that resolve to public
+networks, without redirects; every response is bounded in size and time, from the first byte of the connection on. Of the
+logs such a node carries only those are taken that the store carries already, and its own. Nodes and overlays also tell the nodes they talk to of the public
+nodes they know (announce): what one side knows, the other learns.
 """
 from __future__ import annotations
 
-import gzip
+import http.client
 import ipaddress
 import json
 import random
+import secrets
 import socket
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 import zlib
 from collections import Counter
-from datetime import date, timedelta
 from pathlib import Path
 
+from . import chain
 from . import items as it
-from .store import ItemStore, bucket_key, parse_key
+from .chain import PAGE, Forked
+from .logs import MAX_PART, MAX_RAW, MAX_TILES, Logs
 
-USER_AGENT = "TavernCompass/3"
-API = "/api/v3"
-IDS_PER_CALL = 50  # bucket keys per ids request, about (a node takes 100)
-IDS_PER_BATCH = 100_000  # ids per ids request, as the listing counts them (a busy day's bucket still fits)
-ITEMS_PER_CALL = 200  # items per get request
-TRACES_PER_CALL = 50  # traces: at most 1 MB each, and MAX_RESPONSE in one answer
-PUSH_PER_CALL = 50
-MAX_RESPONSE = 64 << 20  # bytes of one response, after decompression (a trace is about 8 KB, at most 1 MB)
+USER_AGENT = "TavernCompass/4"
+API = "/api/v4"
+MAX_RESPONSE = 64 << 20  # bytes of one response, after decompression (a tile of traces is about 450 KB)
+MAX_ABOUT = 1 << 20  # bytes of a node's answer about itself (a head is about 700)
 PEER_TIME = 900  # seconds all the calls to one peer may take together (a pull goes on the next time)
-PACKED = "application/x-taverncompass"  # items.joined
+FOUND_TIME = 180  # and to one found automatically
+CALL_TIME = 120  # and one call, however steadily bytes come in: 1 MB at 9 KB/s
 MAX_PEERS = 64  # nodes a store follows or tries that it found itself (peer exchange, announcements)
+MAX_HEADS = 1000  # logs a node may say it carries
 ANNOUNCE_PEERS = 100  # addresses in one announcement (a node takes no more)
 ALLOW_LOCAL = False  # tests: let found nodes be plain http on this machine or its network
 
@@ -50,69 +51,109 @@ class Peer:
     """One node's HTTP API. `guarded`: a node found automatically, reached only at public
     addresses (public_url, check_addresses) and never through a redirect."""
 
-    def __init__(self, url: str, timeout: float = 20, guarded: bool = False, limit: int = MAX_RESPONSE,
-                 budget: float = PEER_TIME):
-        self.url = url.rstrip("/")
-        self.timeout = timeout
+    def __init__(self, url: str, timeout: float = 20, guarded: bool = False, budget: float | None = None):
+        self.url = self.name = url.rstrip("/")
+        self.timeout = timeout  # seconds without a byte
         self.guarded = guarded
-        self.limit = limit
-        self.until = time.monotonic() + budget
-        self.gzip = False  # the node takes gzip request bodies: it says Accept-Encoding: gzip (RFC 7694)
-        self.newest = None  # the newest day in its bucket listing (pull)
+        self.until = time.monotonic() + (budget or (FOUND_TIME if guarded else PEER_TIME))
+        self.said: dict = {}  # its last answer about itself
+        self.got: dict[tuple, tuple] = {}  # tiles fetched to be compared with what the store had of them (_links), for _tile
+        self.newest = 0  # when the newest head it has of a log that counts was signed (pull)
+        self.ours = False  # whether it has shown what it has of the store's own log
+        self.astray = False  # whether it shows less of its own log than the store has, or something else: it is told so (announce)
 
     def spent(self) -> bool:
         """Whether the time left is too short for another call."""
         return self.until - time.monotonic() < self.timeout
 
-    def _call(self, path: str, body=None):
-        left = self.until - time.monotonic()
+    def _call(self, path: str, data: bytes | None = None, kind: str = "application/json", limit: int = MAX_RESPONSE) -> bytes | None:
+        """What it answers, of at most `limit` bytes; None: it has no such thing."""
+        left = min(self.until - time.monotonic(), CALL_TIME)
         if left <= 0:
             raise TimeoutError("peer took too long")
         if self.guarded:
             check_addresses(self.url)
-        packed = isinstance(body, bytes)  # items, compressed as they are
-        data = body if packed or body is None else json.dumps(body, separators=(",", ":")).encode()
-        req = urllib.request.Request(self.url + API + path, method="POST" if data is not None else "GET")
-        req.add_header("User-Agent", USER_AGENT)
-        req.add_header("Accept-Encoding", "gzip")
+        req = urllib.request.Request(self.url + API + path, data, {"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"})
         if data is not None:
-            req.add_header("Content-Type", PACKED if packed else "application/json")
-            if self.gzip and len(data) > 1024 and not packed:
-                data = gzip.compress(data, 6)
-                req.add_header("Content-Encoding", "gzip")
-            req.data = data
-        opener = _GUARDED if self.guarded else _OPENER
-        with opener.open(req, timeout=min(self.timeout, left)) as r:
-            if "gzip" in r.headers.get("Accept-Encoding", ""):
-                self.gzip = True
-            raw = _read(r, self.limit, self.until)
-            if r.headers.get("Content-Type") == PACKED:
-                return raw
-        return json.loads(raw or b"null")
+            req.add_header("Content-Type", kind)
+        with _Line(req, left, self.guarded) as line:
+            try:
+                with (_GUARDED if self.guarded else _OPENER).open(req, timeout=min(self.timeout, left)) as r:
+                    got = _read(r, limit)
+                if line.cut:  # an end without a length looks like any other
+                    raise TimeoutError("peer took too long")
+                return got
+            except urllib.error.HTTPError as e:
+                e.close()
+                if e.code == 404:
+                    return None
+                raise
+            except (OSError, ValueError, http.client.HTTPException) as e:
+                if line.cut:
+                    raise TimeoutError("peer took too long") from None
+                raise e if isinstance(e, (OSError, ValueError)) else OSError(f"{type(e).__name__}: {e}")
 
-    def info(self, probe: str | None = None) -> dict:
-        """/api/v3/node; `probe`: a one-time token in the query (a node checking an address sees
-        its own token come in when the address is its own; caches do not answer it)."""
-        return self._call("/node" + (f"?probe={probe}" if probe else ""))
+    def about(self, probe: str | None = None) -> dict:
+        """What it is, the nodes it knows and the heads of the logs it carries. `probe`: a one-time token in the query (a
+        node checking an address sees its own token come in when the address is its own; caches do not answer it)."""
+        try:
+            said = json.loads(self._call("/node.bin" + (f"?probe={probe}" if probe else ""), limit=MAX_ABOUT) or b"null")
+        except RecursionError:
+            said = None
+        if not isinstance(said, dict):
+            raise ValueError("not a node")
+        self.said = said
+        return said
 
-    def buckets(self, since: str | None = None) -> dict:
-        return self._call("/buckets" + (f"?since={since}" if since else ""))["buckets"]
+    def links(self, key: str, stream: str, page: int, count: int) -> tuple[bytes, list[tuple[str, bytes]]] | None:
+        """The first `count` tiles of a page of a log's chain: (the tip before them, [(day, hash)])."""
+        data = self._call(f"/chain/{key}/{stream}/{page}-{count}.bin", limit=PAGE * 64)
+        return None if data is None else chain.read_page(data, count)
 
-    def ids(self, after: dict[str, str]) -> tuple[str, dict[str, list[str]]]:
-        """(the peer's cursor now, {bucket key: ids that came to it after the cursor given with it})."""
-        r = self._call("/ids", {"buckets": after})
-        n = it.SHORT
-        return str(r["cursor"])[:40], {k: [v[i:i + n] for i in range(0, len(v), n)] for k, v in r["buckets"].items()
-                                  if isinstance(v, str)}
+    def items(self, key: str, stream: str, tile: int, a: int, b: int, sure: bool = True) -> tuple[list[bytes], bytes] | None:
+        """Items a..b of a tile, and the same as they came, packed. Those of a log nobody vouches for (`sure` False) may be
+        no larger than MAX_PART, and MAX_RAW unpacked."""
+        data = self._call(f"/items/{key}/{stream}/{tile}/{a}-{b}.bin", limit=MAX_RESPONSE if sure else MAX_PART)
+        if data is None:
+            return None
+        lines = it.unpack(data, stream, b - a, None if sure else MAX_RAW)
+        if len(lines) != b - a:
+            raise ValueError("not the items asked for")
+        return lines, data
 
-    def get(self, shorts: list[str]) -> list[bytes]:
-        return it.split(self._call("/items/get", {"ids": "".join(shorts)}))
+    def push(self, stream: str, lines: list[bytes]) -> list[str]:
+        """Send items; what became of each: "new", "known", "later" (not today), "refused", or what is wrong with it."""
+        got = json.loads(self._call(f"/push/{stream}", it.pack(lines), "application/octet-stream") or b"null")
+        if not isinstance(got, dict) or not isinstance(got.get("results"), list) or len(got["results"]) != len(lines):
+            raise ValueError("bad answer")
+        return [str(x) for x in got["results"]]
 
-    def push(self, packed: list[bytes]) -> dict:
-        return self._call("/items", it.joined(packed))
+    def announce(self, url: str | None, peers: list[str], head: dict | None = None) -> dict:
+        said = ({"url": url} if url else {}) | {"peers": peers} | ({"head": head} if head else {})
+        return json.loads(self._call("/announce", json.dumps(said).encode(),
+                                     limit=MAX_ABOUT) or b"null")
 
-    def announce(self, url: str | None, peers: list[str]) -> dict:
-        return self._call("/announce", ({"url": url} if url else {}) | {"peers": peers})
+
+class FilePeer(Peer):
+    """The files of export_bundle in one zip: what a node would answer."""
+
+    def __init__(self, path):
+        super().__init__("")  # no node to follow
+        self.name = secrets.token_hex(8)
+        self.zip = zipfile.ZipFile(path)
+
+    def _call(self, path, data=None, kind="", limit=MAX_RESPONSE):
+        try:
+            info = self.zip.getinfo((API + path)[1:])
+        except KeyError:
+            return None
+        if info.file_size > limit:
+            raise TooLarge("file too large")
+        return self.zip.read(info)
+
+
+class TooLarge(ValueError):
+    pass
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -120,43 +161,128 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # a 3xx becomes an error
 
 
-_OPENER = urllib.request.build_opener()
-_GUARDED = urllib.request.build_opener(_NoRedirect)
+class _Redirect(urllib.request.HTTPRedirectHandler):
+    """To where a node the owner chose sends (http to https, an alias): in the time of the same request."""
+
+    def redirect_request(self, req, *args, **kwargs):
+        new = super().redirect_request(req, *args, **kwargs)
+        if new is not None:
+            new.line = req.line
+        return new
 
 
-def _read(r, limit: int, until: float) -> bytes:
-    """The body of a response, decompressed, at most `limit` bytes and read before `until`."""
+class _Line:
+    """The connection of one request, cut when its time is up, whatever it is at (a handshake, the headers, the body): the
+    timeout of a socket starts again with every byte. `guarded`: to no address of the node that is not public."""
+
+    def __init__(self, req, seconds: float, guarded: bool):
+        self.until, self.guarded, self.host = time.monotonic() + seconds, guarded, req.host.rpartition("@")[2]
+        self.cut, self.sockets = False, []
+        self.timer = threading.Timer(seconds, self._cut)
+        self.timer.daemon = True
+        req.line = self
+
+    def __enter__(self):
+        self.timer.start()
+        return self
+
+    def __exit__(self, *_):
+        self.timer.cancel()
+        for s in self.sockets:
+            s.close()
+
+    def _cut(self) -> None:
+        self.cut = True
+        for s in self.sockets:
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:  # it ended by itself
+                pass
+
+    def connect(self, address, timeout=None, source_address=None):
+        """What http.client calls to connect (socket.create_connection). Through a proxy `address` is the proxy's."""
+        node = urllib.parse.urlsplit(f"//{self.host}").hostname == address[0].lower()
+        error = OSError(f"{address[0]} has no address")
+        for family, kind, proto, _, to in socket.getaddrinfo(*address, type=socket.SOCK_STREAM):
+            if self.guarded and node and not _public(ipaddress.ip_address(to[0].split("%")[0])):
+                raise OSError(f"{address[0]} resolves to a non-public address")
+            left = self.until - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("peer took too long")
+            s = socket.socket(family, kind, proto)
+            try:
+                s.settimeout(min(timeout, left))
+                s.connect(to)
+                s.settimeout(timeout)
+                self.sockets.append(s.dup())  # TLS takes the socket itself over
+                if self.cut:
+                    raise TimeoutError("peer took too long")
+                return s
+            except OSError as e:
+                s.close()
+                error = e
+        raise error
+
+
+class _Timed:
+    def do_open(self, http_class, req, **args):
+        def make(*a, **k):
+            c = http_class(*a, **k)
+            c._create_connection = req.line.connect
+            return c
+        return super().do_open(make, req, **args)
+
+
+class _Http(_Timed, urllib.request.HTTPHandler):
+    pass
+
+
+class _Https(_Timed, urllib.request.HTTPSHandler):
+    pass
+
+
+_OPENER = urllib.request.build_opener(_Http, _Https, _Redirect)
+_GUARDED = urllib.request.build_opener(_Http, _Https, _NoRedirect)
+
+
+def _read(r, limit: int) -> bytes:
+    """The body of a response, decompressed, at most `limit` bytes."""
     unzip = zlib.decompressobj(31) if r.headers.get("Content-Encoding") == "gzip" else None
     out, n, raw = [], 0, 0
     while True:
-        chunk = r.read(1 << 16)
+        chunk = r.read1(1 << 16)
         if not chunk:
             break
         raw += len(chunk)
         if unzip is not None:
             chunk = unzip.decompress(chunk, limit - n + 1)
             if unzip.unconsumed_tail:
-                raise ValueError("response too large")
+                raise TooLarge("response too large")
         n += len(chunk)
         if n > limit or raw > limit:
-            raise ValueError("response too large")
-        if time.monotonic() > until:
-            raise TimeoutError("peer took too long")
+            raise TooLarge("response too large")
         out.append(chunk)
+    if r.length:
+        raise OSError("the response ends early")
     return b"".join(out)
 
 
 def _public(ip) -> bool:
-    if ip.version == 6 and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped
+    if ip.version == 6:  # an IPv4 address in an IPv6 one (mapped, NAT64, "compatible") is where it leads
+        inner = ip.ipv4_mapped or (ipaddress.IPv4Address(int(ip) & 0xffffffff)
+                                   if ip in _NAT64 or int(ip) >> 32 == 0 and int(ip) > 1 else None)
+        ip = inner or ip
     return ALLOW_LOCAL or (ip.is_global and not ip.is_multicast)
+
+
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
 
 def public_url(url) -> str | None:
     """`url` as the address of a node that may be found automatically, listed and tried:
     https://host[:port] with no path, credentials or query, the host not a name or address of a
     private network. Returns it normalized, or None."""
-    if not isinstance(url, str) or len(url) > 200:
+    if not isinstance(url, str) or len(url) > 200 or not url.isascii():
         return None
     try:
         u = urllib.parse.urlsplit(url.strip())
@@ -191,124 +317,238 @@ def check_addresses(url: str) -> None:
 
 
 def compatible(info) -> bool:
-    """Whether /api/v3/node's answer is from a node that speaks this protocol."""
+    """Whether Peer.about's answer is from a node that speaks this protocol."""
     software = info.get("software") if isinstance(info, dict) else None
     return isinstance(software, str) and (software == USER_AGENT or software.startswith(USER_AGENT + "."))
 
 
-def _listed(key, kinds, store: ItemStore) -> tuple[str, str, str] | None:
-    """(kind, day, tail) of a listed bucket this store takes, or None (another kind, a malformed
-    key, a day out of range or past what the store keeps)."""
-    p = parse_key(key)
-    if p is None or p[0] not in kinds:
-        return None
-    kind, day, _ = p
-    if not it.FIRST_DAY <= date.fromisoformat(day) <= date.today() + timedelta(days=1) or not store.keeps(kind, day):
-        return None
-    return p
-
-
-def pull(store: ItemStore, peer: Peer, kinds=it.KINDS, since: str | None = None) -> Counter:
-    """Copy into `store` what `peer` serves of `kinds` and the store has not decided on yet (in
-    the buckets of `since` and later, when given). When the peer's time runs out first, the next pull goes
-    on from there: what came is kept, and the buckets not finished are listed again."""
-    got = Counter()
-    store.add_peer(peer.url, auto=peer.guarded)
-    listing = peer.buckets(since)
-    if not isinstance(listing, dict):
-        raise ValueError("bad bucket listing")
-    remote = {}
-    for k, v in listing.items():
-        p = _listed(k, kinds, store)
-        if p and isinstance(v, list) and len(v) == 2 and isinstance(v[0], int) and isinstance(v[1], str):
-            remote[k] = (p, v[0], v[1])
-    peer.newest = max((p[1] for p, _, _ in remote.values()), default=None)
-    ask = _Asker(store, peer)
-    # A store that keeps a sample of a day (OverlayStore) sizes it from one part of the day: that part first
-    first = {}
-    for k, ((kind, day, tail), _, h) in remote.items():
-        ref = store.reference(kind)
-        if ref and ref != tail and ref.endswith(tail):
-            seen, cursor = store.seen_bucket(peer.url, k)
-            if seen.partition("|")[0] != h:
-                first[bucket_key(kind, day, ref)] = cursor
-    for keys in _chunks(list(first), IDS_PER_CALL):
-        if peer.spent():
-            return got
-        got += ask.fetch({k: first[k] for k in keys})
-    batch, after, size = [], {}, 0
-    for k in sorted(remote):
-        if peer.spent():
-            return got
-        (kind, day, tail), n, h = remote[k]
-        part = store.takes(kind, day, tail)
-        mark = h if part is None else h + "|" + ",".join(part)  # what is taken of it, noted per peer
-        seen, cursor = store.seen_bucket(peer.url, k)
-        if seen == mark:
+def pull(store: Logs, peer: Peer, streams=tuple(it.TILE)) -> Counter:
+    """Bring `store` up to what `peer` has of `streams`: {"new": items}. When the peer's time runs out first, the next pull
+    goes on from there: what came is kept."""
+    said = peer.about()
+    if not compatible(said):
+        raise ValueError("not a node of this protocol")
+    own, chosen = said.get("key"), not peer.guarded
+    if peer.url:
+        store.add_peer(peer.url, auto=peer.guarded)
+        store.meet(peer.url, own, said.get("vouches"), said.get("was"))
+    kept = store.head(own) if it.is_hex(own, 64) and own != store.key else None  # of its own log
+    peer.astray = kept is not None
+    vouched, got, heads, lacking = store.vouched(), Counter(), {}, set()
+    logs = said.get("logs")
+    for head in logs[:MAX_HEADS] if isinstance(logs, list) else ():
+        key = head.get("key") if isinstance(head, dict) else None
+        if not isinstance(key, str) or key in heads or not store.carries(key) and not (chosen or key == own):
             continue
-        want = [k] if part is None else [w for w in (bucket_key(kind, day, t) for t in part) if w not in first]
-        if want and (part is not None or store.settled_hash(k) != h):
-            if mark.partition("|")[2] != seen.partition("|")[2]:
-                cursor = ""  # other parts of it than last time
-            after |= dict.fromkeys(want, cursor)
-            size += max(0, n)
-        batch.append((k, mark))
-        if len(after) >= IDS_PER_CALL or size >= IDS_PER_BATCH:
-            got += ask.fetch(after, batch)
-            batch, after, size = [], {}, 0
-    got += ask.fetch(after, batch)
-    return got
-
-
-def _chunks(items: list, n: int):
-    return (items[i:i + n] for i in range(0, len(items), n))
-
-
-class _Asker:
-    """Fetches what buckets hold from one peer during one pull."""
-
-    def __init__(self, store: ItemStore, peer: Peer):
-        self.store, self.peer = store, peer
-        self.cursor = None  # the peer's at the first answer of this pull: what comes later is listed next time
-
-    def fetch(self, after: dict[str, str], batch=()) -> Counter:
-        """The items that came to the buckets `after` names since the cursors it gives; then marks the
-        buckets of `batch` as fetched from."""
-        store, peer, got = self.store, self.peer, Counter()
-        if after or batch and self.cursor is None:
-            cursor, listed = peer.ids(after)
-            self.cursor = cursor if self.cursor is None else self.cursor
-            wanted = dict.fromkeys(x for k in after for x in listed.get(k, ()))
-            size = TRACES_PER_CALL if any(k.startswith("trace/") for k in after) else ITEMS_PER_CALL
-            for chunk in _chunks(store.unknown(wanted), size):
+        try:
+            if head != store.head(key):  # one it took was checked then
+                chain.check_head(head)
+        except it.Rejected:
+            continue
+        if not store.room(head, heads):
+            continue
+        if key in vouched:
+            peer.newest = max(peer.newest, head["time"])
+        if key == own and kept:
+            peer.astray = any(head[stream][0] < kept[stream][0] for stream in it.TILE)
+        if key == store.key:
+            peer.ours = True
+            store.witness(head)
+        if store.asked(peer.name, (key, "bad")):
+            continue
+        heads[key] = head
+        with _apart(store, peer, head, heads, key in vouched):
+            for stream in streams:
+                if not _links(store, peer, head, stream, key in vouched):
+                    lacking.add((key, stream))
+                if key in vouched:
+                    _earlier(store, peer, key, stream)
+    for stream in streams:
+        for key, tile in store.missing(stream, peer.name, heads):
+            if key in heads:  # not found to have two histories meanwhile
                 if peer.spent():
                     return got
-                items = peer.get(chunk)
-                if len(items) < len(chunk) // 2:
-                    raise ValueError("the peer does not serve the items it lists")
-                got += store.add_many(items, origin=peer.url)
-        for k, mark in batch:
-            store.mark_bucket(peer.url, k, mark, self.cursor)
-        return got
+                with _apart(store, peer, heads[key], heads, key in vouched):
+                    got["new"] += _tile(store, peer, key, stream, tile, key in vouched)
+        for key, head in list(heads.items()):
+            if peer.spent():
+                return got
+            if (key, stream) in lacking or not store.wants_tail(key, stream):
+                continue
+            with _apart(store, peer, head, heads, key in vouched):
+                got["new"] += _open_tile(store, peer, head, stream, key in vouched)
+    for head in heads.values():
+        store.set_head(head)
+    return +got
 
 
-def push(store: ItemStore, peer: Peer) -> Counter:
-    """Send `peer` what was made here and it has not been sent yet."""
+class _apart:
+    """What is wrong with one log holds up no other. When a peer shows another history of it than the store has, nothing is
+    taken of that; one's own goes on in another log. What a log nobody vouches for has that is not taken (it may be too
+    large) ends that log for today: whoever passes it on may have it in smaller parts, and is no liar."""
+
+    def __init__(self, store: Logs, peer: Peer, head: dict, heads: dict, sure: bool):
+        self.store, self.peer, self.head, self.heads, self.sure = store, peer, head, heads, sure
+
+    def __enter__(self):
+        pass
+
+    def __exit__(self, kind, e, tb):
+        key = self.head["key"]
+        if kind is not None and issubclass(kind, ValueError) and not self.sure:
+            self.heads.pop(key, None)
+            self.store.ask(self.peer.name, (key, "bad"))
+            return True
+        if kind is not Forked:
+            return False
+        self.heads.pop(key, None)
+        if key == self.store.key:
+            self.store.new_log(self.store.agreed())
+        else:
+            self.peer.astray |= key == self.peer.said.get("key")
+            self.store.set_forked(key, self.head, *e.args)
+        return True
+
+
+def _links(store: Logs, peer: Peer, head: dict, stream: str, sure: bool) -> bool:
+    """The chain of a stream up to its head: every tile's hash, checked against the tip its node signed. False: this peer has
+    not kept the part that joins what the store has. What a store has of a chain begins with what the first peer had
+    (_earlier), or with the last MAX_TILES tiles when nobody vouches for the log (`sure`)."""
+    key, (n, tip, _, _) = head["key"], head[stream]
+    tiles, tip = n // it.TILE[stream], bytes.fromhex(tip)
+    had = store.full_tiles(key, stream)
+    if had is None and tiles == 0 or had and tiles <= had[0]:
+        ours = store.tip(key, stream, tiles)
+        if ours not in (None, tip):
+            raise Forked(store.head(key))
+        return True
+    cut, first, links, base = store.cut(stream), tiles, [], b""
+    while first and (first > had[0] if had else not links or links[0][0] >= cut and (sure or len(links) < MAX_TILES)):  # the newest pages first
+        page = (first - 1) // PAGE
+        got = peer.links(key, stream, page, first - page * PAGE)
+        if got is None:
+            if had or not links:
+                return False
+            break
+        base, links, first = got[0], got[1] + links, page * PAGE
+    if chain.fold(base, links)[-1] != tip or first == 0 and base != chain.genesis(key, stream):
+        raise ValueError("a chain that does not lead to its head")
+    if had:
+        skip = had[0] - first
+        if (chain.fold(base, links[:skip]) or [base])[-1] != had[1]:
+            raise Forked(store.head(key))
+        first, base, links = had[0], had[1], links[skip:]
+    # The tile open here is full there: is it the same? Before anything of another history is taken. (Of a log nobody vouches for
+    # _tile finds it out: a peer may show many at once, each as large as may be.)
+    at = had[0] if had else 0
+    if sure and first == at and (ids := store.tail_ids(key, stream, at)) and (got := _whole(peer, key, stream, at, sure)):
+        now = [it.line_id(x) for x in got[0]]
+        if chain.tile_hash(now) != links[0][1]:
+            raise ValueError("items that are not what their log says")
+        if now[:len(ids)] != ids:
+            raise Forked(store.head(key))
+        peer.got[key, stream, at] = got
+    store.extend(key, stream, first, base, links)
+    return True
+
+
+def _earlier(store: Logs, peer: Peer, key: str, stream: str) -> None:
+    """The part of a chain before what the store has of it: the peer it came from had not kept that, and this one may have.
+    It leads to the tip the store has."""
+    begin, what = store.begins(key, stream), (key, stream, "earlier")
+    if begin is None or store.asked(peer.name, what):
+        return
+    store.ask(peer.name, what)
+    (first, tip), cut, links, base = begin, store.cut(stream), [], b""
+    while first and (not links or links[0][0] >= cut):
+        page = (first - 1) // PAGE
+        got = peer.links(key, stream, page, first - page * PAGE)
+        if got is None:
+            break
+        base, links, first = got[0], got[1] + links, page * PAGE
+    if links:
+        if chain.fold(base, links)[-1] != tip or first == 0 and base != chain.genesis(key, stream):
+            raise ValueError("a chain that does not lead to its head")
+        store.extend(key, stream, first, base, links)
+
+
+def _whole(peer: Peer, key: str, stream: str, tile: int, sure: bool) -> tuple[list[bytes], bytes] | None:
+    """The items of a full tile; None: the peer has not got them, or more than is taken of a log nobody vouches for."""
+    try:
+        return peer.items(key, stream, tile, 0, it.TILE[stream], sure)
+    except (it.Rejected, TooLarge):
+        if sure:
+            raise
+        return None
+
+
+def _tile(store: Logs, peer: Peer, key: str, stream: str, tile: int, sure: bool) -> int:
+    """The items of a full tile."""
+    what = key, stream, tile
+    got = peer.got.pop(what, None) or _whole(peer, key, stream, tile, sure)
+    if got is None:
+        store.ask(peer.name, what)
+        return 0
+    ids, had = [it.line_id(x) for x in got[0]], store.tail_ids(key, stream, tile)
+    if chain.tile_hash(ids) != store.tile(key, stream, tile):
+        raise ValueError("items that are not what their log says")
+    if had != ids[:len(had)]:
+        raise Forked(store.head(key))
+    store.fill(key, stream, tile, *got)
+    store.ask(peer.name, what)
+    return len(ids) - len(had)
+
+
+def _open_tile(store: Logs, peer: Peer, head: dict, stream: str, sure: bool) -> int:
+    """The items of the tile still open."""
+    key, (n, _, day, want) = head["key"], head[stream]
+    tile, count, want = n // it.TILE[stream], n % it.TILE[stream], bytes.fromhex(want)
+    if (store.full_tiles(key, stream) or (0,))[0] != tile:  # our copy is ahead
+        if store.says(head, stream) is False:
+            raise Forked(store.head(key))
+        return 0
+    ids, what = store.tail_ids(key, stream, tile), (key, stream, tile, "open")
+    if len(ids) >= count:
+        if chain.tile_hash(ids[:count]) != want:
+            raise Forked(store.head(key))
+        if store.tail_holes(key, stream, tile) and not store.asked(peer.name, what):  # another peer may have those
+            store.ask(peer.name, what)
+            got = peer.items(key, stream, tile, 0, count, sure)
+            if got is not None and [it.line_id(x) for x in got[0]] == ids[:count]:
+                store.mend_tail(key, stream, tile, got[0])
+        return 0
+    got = peer.items(key, stream, tile, len(ids), count, sure)
+    if got is None or chain.tile_hash(ids + [it.line_id(x) for x in got[0]]) != want:
+        got = peer.items(key, stream, tile, 0, count, sure) if ids else got  # a static copy has no other part
+        if got is None:
+            return 0
+        now = [it.line_id(x) for x in got[0]]
+        if chain.tile_hash(now) != want:
+            raise ValueError("items that are not what their log says")
+        if ids != now[:len(ids)]:
+            raise Forked(store.head(key))
+        got = got[0][len(ids):], b""
+    store.append_tail(key, stream, tile, len(ids), day, got[0])
+    return len(got[0])
+
+
+def push(store: Logs, peer: Peer, lobby: str) -> Counter:
+    """Send `peer` what was made here of one lobby, a game and its trace, and has not been sent to it: what became of each.
+    What comes in together stands side by side in the node's log, for everyone to see: a player's games of a week must not."""
     got = Counter()
-    for chunk in _chunks(store.unpushed(peer.url), PUSH_PER_CALL):
-        r = peer.push([data for _, data in chunk])
-        store.mark_pushed(peer.url, chunk[-1][0])
-        got.update({k: v for k, v in r.items() if k in ("new", "known", "refused", "invalid") and isinstance(v, int)})
+    for n, stream in store.unsent(peer.url).get(lobby, ()):
+        result, = peer.push(stream, [store.outgoing(n)])
+        got[result if result in ("new", "known", "later", "refused") else "invalid"] += 1
+        if result == "later":
+            break
+        store.mark_sent(peer.url, n)
     return got
 
 
-def learn_peers(store: ItemStore, peer: Peer) -> list[str]:
+def learn_peers(store: Logs, peer: Peer) -> list[str]:
     """Peer exchange: remember the public nodes `peer` lists, up to MAX_PEERS found this way. Returns the
     new ones."""
-    try:
-        listed = peer.info().get("peers") or []
-    except (OSError, ValueError, AttributeError):
-        return []
+    listed = peer.said.get("peers")
     known = {p["url"] for p in store.peers()}
     room = MAX_PEERS - sum(p["auto"] for p in store.peers())
     new = []
@@ -321,28 +561,30 @@ def learn_peers(store: ItemStore, peer: Peer) -> list[str]:
     return new
 
 
-def shareable(store: ItemStore) -> list[str]:
-    """The nodes a store tells others of (a node's /api/v3/node, announcements): public https
+def shareable(store: Logs) -> list[str]:
+    """The nodes a store tells others of (a node's answer about itself, announcements): public https
     addresses that answered at the last try."""
     return [p["url"] for p in store.peers() if not p["error"] and p["ok"] and public_url(p["url"]) == p["url"]]
 
 
-def announce(store: ItemStore, peer: Peer, own: str | None = None) -> dict | None:
+def announce(store: Logs, peer: Peer, own: str | None = None) -> dict | None:
     """Tell `peer` of the nodes the store knows (shareable, but `peer` itself; ANNOUNCE_PEERS at
-    random when there are more), and of `own`, a node's public address when it has one. Nothing
-    to tell: nothing is sent."""
+    random when there are more), of `own`, a node's public address when it has one, and what the store has of the log of
+    `peer`: it may have lost that (Logs.witness). Nothing to tell: nothing is sent."""
     listed = [u for u in shareable(store) if u != peer.url]
     if len(listed) > ANNOUNCE_PEERS:
         listed = random.sample(listed, ANNOUNCE_PEERS)
-    return peer.announce(own, listed) if own or listed else None
+    key = peer.said.get("key")
+    head = store.head(key) if it.is_hex(key, 64) else None
+    return peer.announce(own, listed, head) if own or listed or head else None
 
 
-def sync_with(store: ItemStore, peer: Peer | str, kinds=it.KINDS, since: str | None = None) -> Counter:
+def sync_with(store: Logs, peer: Peer | str, streams=tuple(it.TILE)) -> Counter:
     """Pull from one node (a Peer, or the url of a node the owner chose) and note how it went
     (for the peers list)."""
     peer = Peer(peer) if isinstance(peer, str) else peer
     try:
-        got = pull(store, peer, kinds, since)
+        got = pull(store, peer, streams)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         store.peer_checked(peer.url, f"{type(e).__name__}: {e}"[:200])
         raise
@@ -350,16 +592,31 @@ def sync_with(store: ItemStore, peer: Peer | str, kinds=it.KINDS, since: str | N
     return got
 
 
-# --- bundles: items in a file, for any channel (a chat group, a USB stick) -----------------------
-def export_bundle(store: ItemStore, path: Path, kinds=it.KINDS) -> int:
-    """Write the store's items as they are kept (items.joined)."""
-    n = 0
-    with open(path, "wb") as f:
-        for data in store.packed(kinds):
-            f.write(it.joined([data]))
-            n += 1
+# --- bundles: what a node answers, as files ---------------------------------------------------------
+def export_bundle(store: Logs, path: Path) -> int:
+    """Write what this store can pass on as a zip of files, each what a node answers at that address: for any channel (a chat
+    group, a USB stick), and unpacked on any web server it is a node that only answers. Returns how many items."""
+    n, heads = 0, store.heads()
+    vouches = [*store.vouches(), *({store.key} - {None})]  # whoever chooses the copy trusts who made it
+    with zipfile.ZipFile(path, "w") as z:  # stored as it is: the items are packed already
+        def put(name: str, data: bytes | None) -> bool:
+            if data is not None:
+                z.writestr(f"{API[1:]}{name}", data)
+            return data is not None
+        put("/node.bin", json.dumps({"software": USER_AGENT, "key": None, "vouches": vouches, "was": [], "peers": shareable(store),
+                                     "logs": heads}).encode())
+        for head in heads:
+            for stream, size in it.TILE.items():
+                at, tiles, count = f"{head['key']}/{stream}", head[stream][0] // size, head[stream][0] % size
+                for page in range((tiles + PAGE - 1) // PAGE):
+                    k = min(PAGE, tiles - page * PAGE)
+                    put(f"/chain/{at}/{page}-{k}.bin", store.links(head["key"], stream, page, k))
+                for tile in range(tiles + 1):
+                    k = size if tile < tiles else count
+                    if k and put(f"/items/{at}/{tile}/0-{k}.bin", store.items(head["key"], stream, tile, 0, k)):
+                        n += k
     return n
 
 
-def import_bundle(store: ItemStore, path: Path) -> Counter:
-    return store.add_many(it.split(Path(path).read_bytes()), origin="file")
+def import_bundle(store: Logs, path: Path) -> Counter:
+    return pull(store, FilePeer(path))

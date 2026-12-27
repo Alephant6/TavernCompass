@@ -7,6 +7,7 @@ display (WSLg works). Chinese text uses Microsoft YaHei from the Windows fonts f
 is there, at 125% scaling (a common 1080p desktop setting), so sizes match the real overlay:
   python3 tools/preview.py OUT_DIR [--guides DIR] [--pick COMP] [--advisor NET] [--readme]
 The README's picture: python3 tools/preview.py OUT_DIR --guides guides --pick 圣盾机械 --advisor NET --readme
+(in English: --lang en --pick "Shield Mechs").
 --advisor: the advice of a network (ai/tcai/export.py) from the built bgsim at each shop moment.
 """
 import argparse
@@ -66,7 +67,7 @@ def screen(path: Path, shots: dict, marks=()):
     parts (from HDT's geometry), and the labels put on shop cards: any overlap shows."""
     from PIL import Image, ImageDraw
 
-    from taverncompass import layout
+    from taverncompass import i18n, layout
     rect = (0, 0, 1920, 1080)
     img = Image.new("RGB", (1920, 1080), "#2b2f36")
     d = ImageDraw.Draw(img)
@@ -83,10 +84,11 @@ def screen(path: Path, shots: dict, marks=()):
     d.rectangle([1003, 680, 1291, 972], outline="#8a3b6e", width=2)  # hero power zone
     d.rectangle([1536, 356, 1676, 464], outline="#8a8a3b", width=2)  # anomaly icon
     font = label_font(22)
-    for text, xy, color in (("排行榜", (244, 128), "#8a6d3b"), ("酒馆", (490, 266), "#3b6e8a"),
-                            ("你的随从", (490, 682), "#3b8a5a"), ("手牌", (630, 886), "#6a5a8a"),
-                            ("英雄和技能", (1013, 688), "#8a3b6e"), ("规则", (1546, 322), "#8a8a3b"),
-                            ("游戏画面（4:3）", (x0 + 12, 1040), "#555b66")):
+    en = i18n.english()  # what the outlines are of
+    for text, xy, color in (("Leaderboard" if en else "排行榜", (244, 128), "#8a6d3b"), ("Tavern" if en else "酒馆", (490, 266), "#3b6e8a"),
+                            ("Your minions" if en else "你的随从", (490, 682), "#3b8a5a"), ("Hand" if en else "手牌", (630, 886), "#6a5a8a"),
+                            ("Hero and power" if en else "英雄和技能", (1013, 688), "#8a3b6e"), ("Anomaly" if en else "规则", (1546, 322), "#8a8a3b"),
+                            ("The game (4:3)" if en else "游戏画面（4:3）", (x0 + 12, 1040), "#555b66")):
         d.text(xy, text, fill=color, font=font)
     placed = {}
     for key in ("main", "guide", "banner", "lobby", "tiers"):
@@ -115,9 +117,12 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--guides", help="a guides folder to show comps from")
     ap.add_argument("--pick", metavar="COMP", help="the guide the player has picked, by name, from turn 4 on")
-    ap.add_argument("--readme", action="store_true", help="also write docs/images/overlay.png (the turn-9 screen)")
+    ap.add_argument("--readme", action="store_true", help="also write docs/images/overlay.png (--lang en: overlay-en.png), the turn-9 screen")
+    ap.add_argument("--lang", choices=("zh", "en"), default="zh")
     ap.add_argument("--advisor", help="the advisor's network (safetensors) for the built sim/target/release/bgsim")
     args = ap.parse_args()
+    from taverncompass import i18n
+    i18n.use(args.lang)  # before any name is read
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp())
@@ -201,7 +206,7 @@ def main():
     if args.readme:
         from PIL import Image
         img = Image.open(out / "4-turn9-shop-screen.png").resize((1280, 720), Image.LANCZOS)
-        dest = ROOT / "docs" / "images" / "overlay.png"
+        dest = ROOT / "docs" / "images" / ("overlay-en.png" if args.lang == "en" else "overlay.png")
         dest.parent.mkdir(parents=True, exist_ok=True)
         img.save(dest, optimize=True)
         print(dest)

@@ -5,6 +5,7 @@ guides the player picked and the cards they lit.
   python3 tools/review.py TRACE.jsonl [SEED]     (default: the last game in the trace)
 """
 import json
+import re
 import statistics
 import sys
 from datetime import datetime
@@ -27,7 +28,7 @@ def main():
         text = r["fight"] if "fight" in r else " ".join(c["text"] for row in r["panel"]["rows"] for c in row)
         if ev == "CombatStarted":
             open_at, got = secs(r["t"]), False
-        elif open_at is not None and ("本场 胜" in text or (ev == "FightStrip" and " 胜 " in text)):
+        elif open_at is not None and re.search(r"(胜|Win) +\d", text):
             odds_in += not got
             got = True
         elif open_at is not None and ev in ("ScreenCaughtUp", "ScreenTimeout", "GameEnded"):
@@ -43,7 +44,7 @@ def main():
     flips = sum(1 for a, b in zip(panels, panels[1:]) if a["panel"]["kind"] != b["panel"]["kind"])
     print(f"panel kind changes: {flips}")
     guide = [r for r in live if r["seed"] == seed and r["event"] == "Guide"]
-    comps = list(dict.fromkeys(r["guide"].removeprefix("攻略 ").split("  ")[0] for r in guide if r["guide"].startswith("攻略 ")))
+    comps = list(dict.fromkeys(m[1] for r in guide if (m := re.match(r"(?:攻略|Guide) (.+?)  ", r["guide"]))))
     lit = {style: [x for r in guide for x in r["lit"].get(style, [])] for style in ("hot", "gold")}
     picks = list(dict.fromkeys(c["text"] for r in panels if r["panel"]["kind"] == "ingame"
                                for row in r["panel"]["rows"] for c in row if c["style"] == "hot"))

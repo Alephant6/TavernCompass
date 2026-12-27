@@ -1,0 +1,175 @@
+# Our own guides (guides/) in English: name, timing and tips, "Based on" naming the guide each one translates
+# (guides.translations; tests/test_i18n.py checks that each guide in use has one and that the cards it names exist).
+
+Comp: Spell Beasts
+Tips: Final board: Great Direwolf, Sewer Lord ×2, Banana Slamma, Ribbiting Magician, Titus Rivendare
+  Minor Timewarp picks: Timewarped Cub, Timewarped Rylak
+  Major Timewarp picks: Timewarped Cage Gnawer, Timewarped Lab Rat, Timewarped Sabercat
+Based on: bc3bc343ce7e
+
+Comp: Scaling Dragons (Scaled Sovereign)
+Tips: Final board: Felfire Conjurer, Scaled Sovereign, Twilight Traverser, Efficient Engineer ×2, Drakkari Enchanter
+  Minor Timewarp picks: Timewarped Vaelastrasz, Timewarped Traverser
+  Major Timewarp picks: Timewarped Prismscale, Timewarped Mount, Timewarped Engineer
+Based on: 73af6750f0ee
+
+Comp: Neutral Blades
+Tips: Final board: Blade Collector, Efficient Engineer ×2, Eclectic Musician, Defense Mechanism, Drakkari Enchanter
+Based on: 89beadcf6f2b
+
+Comp: Hand Murlocs
+Tips: Final board: Young Murk-Eye, Hackerfin, Brann Bronzebeard, Drakkari Enchanter, Apprentice of Sefin, Primitive Painter
+  Young Murk-Eye triggers the Battlecries beside it at the end of your turn: put Battlecry minions like Hackerfin on both sides
+  Hackerfin gives +3/+2 once more for each different Bonus Keyword in your warband; Apprentice of Sefin adds a keyword every turn
+  Minor Timewarp picks: Timewarped Scourfin, Timewarped Bassgill, Timewarped Mycologist
+  Major Timewarp picks: Timewarped Astrogill, Timewarped Painter, Timewarped Mrrrglr
+Based on: 6c6ff22cc902
+
+Comp: Shield Mechs
+Tips: Final board: Divine Sparkbot, Light Generator, Deflect-o-Bot, Bot Launcher, Kangor's Apprentice, Scrap Scraper
+  Light Generator: each time a friendly minion loses Divine Shield, your Tavern spells give +2 more Attack this game
+  Magnetize Prosthetic Hand and Annoy-o-Module to your Mechs: the more Reborn and Divine Shield, the faster Light Generator grows
+  Bot Launcher gives two Magnetic Mechs after 5 friendly minions lose Divine Shield
+  Major Timewarp picks: Timewarped Grease Bot
+Based on: 33719983b154
+
+Comp: Scaling Quilboar
+Tips: Final board: Earthsong Shaman ×2, Efficient Engineer, Sanguine Refiner, Drakkari Enchanter, Sanguine Champion
+  Earthsong Shaman plays one more Blood Gem for each Bonus Keyword it has: Temple Keeper gives it keywords
+  Minor Timewarp picks: Timewarped Piper, Timewarped Jazzer, Timewarped Scrapsmith
+  Major Timewarp picks: Timewarped Endurer, Timewarped Bristler, Timewarped Bonker
+Based on: 02f4a2815809
+
+Comp: Growing Ooze
+Tips: Final board: Ominous Ooze, Mindbender Ghur'sha, Shambling Shadowfiend, Faceless Necromancer, Titus Rivendare, Underrot Infestor
+  Mindbender Ghur'sha gives your other minions +4/+4 for each card you discard; Shambling Shadowfiend pays Gold back for discards
+  Not in the regular pool: Growing Ooze
+  Minor Timewarp picks: Timewarped Necromancer, Timewarped Willbreaker
+  Major Timewarp picks: Timewarped K'Thir, Timewarped Voidpriest
+Based on: 0b8e9fab11f1
+
+Comp: Attack Undead
+Tips: Final board: Forsaken Weaver, Handless Forsaken ×2, Sky Admiral Rogers, Proud Privateer, Shipwrecked Rascal
+  Sky Admiral Rogers and Shipwrecked Rascal give Bounties, Proud Privateer casts them twice; every Tavern spell gives your Undead +3 Attack this game
+  Magnetize Prosthetic Hand to an Undead for Reborn
+  Minor Timewarp picks: Timewarped Deathswarmer, Timewarped Pillager, Timewarped Festergut
+  Major Timewarp picks: Timewarped Anub'arak, Timewarped Geist, Timewarped Nightmare
+Based on: 6fcb7b6356d6
+
+Comp: Goldrinn Beasts
+Tips: Final board: Goldrinn, the Great Wolf, Sewer Lord ×2, Titus Rivendare, Monstrous Macaw, Banana Slamma
+  Goldrinn's Deathrattle gives your Beasts +6/+6 this game; Titus Rivendare triggers it twice
+  Monstrous Macaw triggers your left-most Deathrattle when it attacks: keep Goldrinn left-most
+  Minor Timewarp picks: Timewarped Saurolisk, Timewarped Cub
+  Major Timewarp picks: Timewarped Hawkstrider, Timewarped Tamuzo, Timewarped Goldrinn
+Based on: ced794119582
+
+Comp: Self-damage Demons
+Timing: Tichondrius at Tier 6, around turn 10
+Tips: Final board: Tichondrius ×2, Dream Inquisitor ×2, Malchezaar, Prince of Dance, Soul Rewinder, Drakkari Enchanter
+  Each time you take damage, Tichondrius grows all your Demons, and by more every turn; Drakkari Enchanter improves it twice
+  Hurt yourself: Dream Inquisitor costs 1 Health per Tavern spell you cast, Malchezaar makes two Refreshes a turn cost Health
+  Soul Rewinder gives the Health back and you keep the stats; Ashen Corruptor or Timewarped Archimonde do too. Always keep one on board: without it you lose about 10 Health a turn
+  Major Timewarp picks: Timewarped Archimonde
+  Minor Timewarp picks: Timewarped Kil'rek
+Based on: d2b1f023fc43
+
+Comp: Keyword Quilboar
+Timing: Temple Keeper and Voidtouched Geopriestess at Tier 5, Sanguine Champion at Tier 6; around turn 10
+Tips: Final board: Temple Keeper ×2, Voidtouched Geopriestess ×2, Sanguine Champion ×2, Mantid Queen
+  Temple Keeper activates for (0) every turn and gives another minion 2 Bonus Keywords: for each, every Voidtouched Geopriestess plays 2 Blood Gems on each of your other minions
+  Sanguine Champion: your Blood Gems give +1/+1 more this game, on its Battlecry and again on its Deathrattle
+  Strongest around turn 10, then others slowly catch up
+  Minor Timewarp picks: Timewarped Scrapsmith, Timewarped Piper, Timewarped Jazzer
+  Major Timewarp picks: Timewarped Gem Smuggler, Timewarped Endurer, Timewarped Lil' Quilboar
+Based on: 28a71338ac2f
+
+Comp: Bounty Pirates
+Timing: Proud Privateer at Tier 5, Sky Admiral Rogers and Wizened Captain at Tier 6; around turn 11
+Tips: Final board: Sky Admiral Rogers ×2, Wizened Captain ×2, Proud Privateer ×2, Shipwrecked Rascal
+  Sky Admiral Rogers gives a Bounty for every 10 Gold you spend, Proud Privateer casts Bounties twice, and each cast makes Wizened Captain buff all your Pirates
+  You want two of each core card: spend on finding them first, buy few other Pirates
+  Minor Timewarp picks: Timewarped Pagle, Timewarped Cutlassier, Timewarped Nellie's Ship
+  Major Timewarp picks: Timewarped Collector, Timewarped Deliverer, Timewarped Peggy, Timewarped Raider
+Based on: 0c4d5b5db353
+
+Comp: Growth Undead
+Timing: Bloodfin Scholar at Tier 5, Forsaken Weaver and Balinda Stonehearth at Tier 6; around turn 10
+Tips: Never play Tumultuous Growth: keep it as the left-most Tavern spell in your hand. Bloodfin Scholar casts a copy of it at the end of every turn
+  Final board: Balinda Stonehearth, Forsaken Weaver ×2, Handless Forsaken, Bloodfin Scholar ×2, with Prosthetic Hand magnetized to an Undead
+  Every Tavern spell cast gives your Undead +3 Attack this game, also the random ones from Tumultuous Growth; Balinda Stonehearth casts those aimed at a minion once more
+  Drakkari Enchanter triggers Bloodfin Scholar once more: use it until the second Forsaken Weaver comes
+  Random spells may sell or transform Bloodfin Scholar, and the more you cast the sooner: bring two and do not count on them late
+  From turn 12 on do not replace a lost Bloodfin Scholar. Take Undead like Deathly Striker, Harmless Bonehead, Risen Rider or Mummifier: the Attack you saved up counts for new ones too. Always keep Forsaken Weaver and Handless Forsaken
+  Minor Timewarp picks: Timewarped Reflector
+  Timewarped Reflector can stand anywhere: a spell cast on Bloodfin Scholar is cast again on the minion to its left. Those casts are not yours, so Balinda Stonehearth does not double them
+Based on: 3f7c96422999
+
+Comp: Tea Set Murlocs (Gatekeeper Amalgam)
+Timing: Shamanic Tidecaller and Bloodfin Scholar at Tier 5, Gatekeeper Amalgam and Balinda Stonehearth at Tier 6; around turn 10
+Tips: Never play Command the Elements: keep it as the left-most Tavern spell in your hand. Bloodfin Scholar casts a copy of it at the end of every turn, which gives you 4 more to play next turn
+  Final board: Gatekeeper Amalgam, Balinda Stonehearth, Shamanic Tidecaller ×2, Bloodfin Scholar ×2, Gorloc Gardener
+  Cast them all on Gatekeeper Amalgam: it counts as every type, Murloc too, so each cast makes every Shamanic Tidecaller give the Murlocs in your hand and warband +3/+4, and the Amalgam casts a Misplaced Tea Set as well; Balinda Stonehearth does all of it twice
+  Minor Timewarp picks: Timewarped Mycologist, Timewarped Contortionist
+Based on: 1f8d4f204c8b
+
+Comp: Keyword Hybrid (Quilboar, Elementals)
+Timing: Temple Keeper at Tier 5, Desert Duelist at Tier 6; around turn 10
+Tips: Final board: Brutal Bristlethorn ×2, Desert Duelist ×2, Temple Keeper, Voidtouched Geopriestess ×2
+  Temple Keeper activates for (0) every turn and gives another minion 2 Bonus Keywords: for each, every Desert Duelist gives your warband +6/+6 and every Voidtouched Geopriestess plays 2 Blood Gems on each of your other minions
+  Brutal Bristlethorn also gains a keyword of its own for every 5 Gold you spend, so spend all of it
+  No Desert Duelist yet: Sanguine Champion fills in. No Brutal Bristlethorn yet: a second Temple Keeper
+Based on: 70f9b4fb1611
+
+Comp: Keyword Elementals
+Timing: Temple Keeper and Wave Watcher at Tier 5, Desert Duelist at Tier 6; around turn 10
+Tips: Final board: Desert Duelist ×2, Tsunami Surfer, Temple Keeper ×2, Wave Watcher, Drakkari Enchanter
+  Temple Keeper activates for (0) every turn and gives another minion 2 Bonus Keywords: for each, every Desert Duelist gives your warband +6/+6. Wave Watcher repeats for each different keyword on your board
+  Nothing replaces Temple Keeper; if Desert Duelist, Tsunami Surfer or Wave Watcher is missing, take a second copy of the other two
+  Minor Timewarp picks: Timewarped Sellemental, Timewarped Snow Elemental, Timewarped Avalanche Caller
+  Major Timewarp picks: Timewarped Thunder Knight, Timewarped Trumpeter
+Based on: 5fb7422727aa
+
+Comp: Full-board Undead
+Timing: Scaretaker at Tier 4, Titus Rivendare at Tier 5, Catacomb Crasher at Tier 6; around turn 11
+Tips: Final board: Prosthetic Hand, Catacomb Crasher ×2, Scaretaker ×2, Titus Rivendare, Balinda Stonehearth
+  Scaretaker costs 1 Gold a turn and gives another Undead "Deathrattle: Summon a 1/1 Skeleton". Balinda Stonehearth adds two, Titus Rivendare triggers them once more: put them all on the minion that dies first
+  Each Skeleton that finds no room makes Catacomb Crasher give your warband +3/+2 for good, so keep the board full
+  Prosthetic Hand matters most: magnetize it to the Undead with the Deathrattles, Reborn plays the whole string again
+  Minor Timewarp picks: Timewarped Pillager, Timewarped Radio Star, Timewarped Festergut
+  Major Timewarp picks: Timewarped Sergeant, Timewarped Warghoul
+Based on: 3e7c0765fdcd
+
+Comp: Tavern Feast (Imp-lusionist)
+Timing: Imp-lusionist and Shadowdancer at Tier 4, Balinda Stonehearth at Tier 6; around turn 10
+Tips: Final board: Imp-lusionist ×2, Shadowdancer, Devilish Distractor, Balinda Stonehearth, Titus Rivendare ×2
+  Shadowdancer's Deathrattle gives Staff of Enrichment: minions in the Tavern have +2/+2 this game. Any spell cast on Devilish Distractor gives them +1/+2 more
+  Imp-lusionist's Deathrattle gives Methodical Madness: a Demon consumes 2 minions in the Tavern for their stats and Bonus Keywords. Cast it on Devilish Distractor: the Tavern grows first, then gets eaten
+  Balinda Stonehearth casts these twice and two Titus Rivendare give two more of each: the later, the bigger the bite
+Based on: 33f16fbd6d6f
+
+Comp: Evoker and Poet Dragons
+Timing: Persistent Poet at Tier 4, Fire-forged Evoker at Tier 6; around turn 10
+Tips: Final board: Fire-forged Evoker, Persistent Poet, Runic Arcanist, Persistent Poet, Fire-forged Evoker, Scaled Sovereign, Runic Arcanist
+  Fire-forged Evoker gives all your Dragons stats at the start of combat, and +2/+2 more for good with each Tavern spell you cast: buy every cheap spell
+  Dragons beside Persistent Poet keep the stats they gain in combat: put those you want to grow on both sides of it
+  No Fire-forged Evoker or Persistent Poet yet: use Felfire Conjurer. No Runic Arcanist yet: Ignition Specialist gives 2 spells a turn
+  Major Timewarp picks: Timewarped Centurion, Timewarped Mirror Mage
+Based on: e8ab608d7e5e
+
+Comp: Upheaver Elementals
+Timing: Wave Watcher and Drakkari Enchanter at Tier 5, Land Upheaver at Tier 6; around turn 10
+Tips: Final board: Tsunami Surfer, Crackling Cyclone, Land Upheaver, Wave Watcher ×2, Drakkari Enchanter, Thunder Knight
+  Land Upheaver's Deathrattle gives all your Elementals stats, more for each Elemental card you played this game: play every Elemental you see, then sell it
+  Wave Watcher gives your Elementals +4/+3 at the end of your turn, repeated for each different Bonus Keyword on board, and Drakkari Enchanter doubles it; Crackling Cyclone alone brings two, Divine Shield and Windfury
+  Strongest around turn 10, then others slowly catch up: get there early and deal damage while you lead
+  Land Upheaver stands to the left and dies first; Crackling Cyclone fights on with the stats
+Based on: 4d89b02ebb19
+
+Comp: Neutral Blades
+Timing: Tier 5, around turn 10
+Tips: Final board: Blade Collector, Efficient Engineer ×2, Eclectic Musician, Defense Mechanism, Drakkari Enchanter
+  Eclectic Musician gives a minion of each type +4/+3 at the end of your turn, and +4/+3 more each time it triggers; Drakkari Enchanter triggers it twice (two do not add up, a golden one makes it three)
+  Efficient Engineer triggers the Musician again for 1 Gold, doubled while Drakkari Enchanter is there: save those few Gold every turn
+  The whole core is Tier 5, no need for Tier 6: find these three first, anyone fills the rest, and the more types the more minions gain (Blade Collector counts as a Pirate, the Engineer as a Dragon, Defense Mechanism as a Mech)
+Based on: 61a7cc3e1c7f

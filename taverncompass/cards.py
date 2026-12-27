@@ -1,13 +1,16 @@
-"""Battlegrounds card table (zhCN), built by tools/patch.py from HearthstoneJSON.
+"""Battlegrounds card table, built by tools/patch.py from HearthstoneJSON.
 
-The log names most entities itself; this table covers what it gives only as ids (the
-anomaly and deity dbfIds) and what it leaves out (second tribes of dual-tribe minions).
+Names come from here by card id, in the language this program speaks (i18n.language), not from the log, which has
+them in the client's. It also covers what the log leaves out (second tribes of dual-tribe minions).
 """
 from __future__ import annotations
 
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
+
+from . import i18n
 
 PATH = Path(__file__).parent / "data" / "bg_cards.json"
 
@@ -18,6 +21,9 @@ def _table() -> tuple[dict, dict]:
         by_id = json.loads(PATH.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         by_id = {}
+    for row in by_id.values():  # "names": in both languages, Chinese first; "name": in ours
+        row["names"] = (row["name"], row.pop("en", row["name"]))
+        row["name"] = row["names"][i18n.language() == i18n.EN]
     return by_id, {row["dbf"]: (cid, row) for cid, row in by_id.items()}
 
 
@@ -31,6 +37,58 @@ def name_of_dbf(dbf: int | None) -> str:
 def name_of(card_id: str) -> str:
     row = _table()[0].get(card_id)
     return row["name"] if row else ""
+
+
+def short(name: str) -> str:
+    """As players say it, for the narrow windows: "Goldrinn, the Great Wolf" is Goldrinn."""
+    return name.split(", ")[0]
+
+
+def names_of(card_id: str) -> tuple[str, str]:
+    """(Chinese, English)."""
+    row = _table()[0].get(card_id)
+    return row["names"] if row else ("", "")
+
+
+@lru_cache(maxsize=1)
+def _english() -> dict[str, str]:
+    return {r["names"][0]: r["names"][1] for r in _table()[0].values()}
+
+
+def shown(names) -> list[str]:
+    """Card names as the reader's texts name them: on a node, whose names are Chinese, the reader may be English."""
+    return [_english().get(n, n) for n in names] if i18n.english() else list(names)
+
+
+def called(card_id: str, logged: str = "") -> str:
+    """What a card in the game is called: as the log does a hero's skin goes by the hero's own name; `logged` (the
+    log's) for what the table does not have."""
+    return name_of(base_hero_id(card_id)) or logged
+
+
+@lru_cache(maxsize=None)
+def hero_known_as(card_id: str) -> str:
+    """The part of a hero's name players say: 伊莉斯·逐星 is 伊莉斯; in English, where titles come first (Captain Eudora,
+    The Curator), the words most of the hero's skins share, of a long name the last of them; without skins the last one
+    before "the" and "of"."""
+    base = base_hero_id(card_id)
+    name = short(name_of(base))
+    if not i18n.english():
+        return name.split("·")[0]
+    words = [w for w in name.split() if w.lower() not in ("the", "of")]
+    skins = [r["name"].replace(",", " ").split() for cid, r in _table()[0].items() if cid.startswith(base + "_SKIN_")]
+    if not skins or not words:
+        return re.split(" the | of ", name)[0].split(" ")[-1]
+    n = {w: sum(w in s for s in skins) for w in words}
+    shared = [w for w in words if n[w] >= 0.5 * max(n.values())]
+    known = " ".join(shared)
+    return known if len(known) <= 10 else shared[-1]
+
+
+def base_hero_id(card_id: str) -> str:
+    """Skins share stats with the base hero: TB_BaconShop_HERO_62_SKIN_A -> TB_BaconShop_HERO_62."""
+    i = card_id.find("_SKIN_")
+    return card_id[:i] if i > 0 else card_id
 
 
 def is_magnetic(card_id: str) -> bool:

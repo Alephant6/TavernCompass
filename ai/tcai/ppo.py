@@ -54,16 +54,16 @@ class Batch:
     """An iteration's decisions, on the host, and the way of some of them to the card."""
 
     COLUMNS = {"floats": torch.float16, "cards": torch.int16, "mask": torch.bool, "action": torch.uint8, "logp": torch.float32,
-               "bias": torch.float16, "adv": torch.float32, "ret": torch.float32, "heed": torch.float32, "place": torch.uint8, "damage": torch.uint8, "stray": torch.bool, "tried": torch.bool}
+               "bias": torch.float16, "adv": torch.float32, "ret": torch.float32, "heed": torch.float32, "place": torch.uint8, "damage": torch.uint8, "stray": torch.bool}
 
     def __init__(self, rows, net):
-        self.n = rows.n
-        self.of = {k: rows[k] for k in self.COLUMNS}
-        self.of.update({k: self.of[k].astype(bool) for k in ("stray", "tried")})
+        self.n, self.rows = rows.n, rows
+        self.of = {k: rows[k] for k in self.COLUMNS if k not in rows.SEEN}
+        self.of["stray"] = self.of["stray"].astype(bool)
         self.value = rows["value"]
         self.tokens = np.empty(self.n, np.uint8)
         for i in range(0, self.n, 65536):
-            self.tokens[i:i + 65536] = net.present(rows["cards"][i:i + 65536]).sum(1)
+            self.tokens[i:i + 65536] = net.present(rows.seen(np.arange(i, min(i + 65536, self.n)), "cards")[0]).sum(1)
         adv = rows["adv"]  # how much better than foretold it turned out
         self.of["adv"] = (adv - adv.mean()) / (adv.std() + 1e-6)
 
@@ -84,8 +84,9 @@ class Feed:
 
     def gather(self, b, idx, slot):
         slot[1].synchronize()  # the card has read what was there
-        for k, x in slot[0].items():
-            np.take(b.of[k], idx, 0, x.numpy(), "clip")
+        b.rows.gather(idx, {k: slot[0][k].numpy() for k in b.rows.SEEN})
+        for k, x in b.of.items():
+            np.take(x, idx, 0, slot[0][k].numpy(), "clip")
         return slot
 
     def __call__(self, b, parts):
@@ -103,7 +104,7 @@ class Feed:
             x = {k: v.to("cuda", non_blocking=True) for k, v in here.items()}
             event.record()
             yield (finite(x["floats"]), x["cards"].long(), x["mask"], x["action"].long(), x["logp"], x["bias"].float(), x["adv"], x["ret"], x["heed"],
-                   x["place"].long() - 1, x["damage"].long(), x["stray"], x["tried"])
+                   x["place"].long() - 1, x["damage"].long(), x["stray"])
 
 
 def explained(b):
@@ -197,9 +198,6 @@ def main():
     ap.add_argument("--critic-lr", type=float, default=1e-4)
     ap.add_argument("--critic-first", type=int, default=8, help="iterations a new critic learns alone")
     ap.add_argument("--tactics", type=json.loads, default={}, help="other weights for lobbies.TACTICS, as JSON")
-    ap.add_argument("--teach", type=float, default=0.0, help="weight of what the engine finds out about a buff's targets (tactics.rs) as a lesson for the network")
-    ap.add_argument("--tried", type=float, default=1.0, help="share of the buffs whose targets are still tried out from round --tried-from on: trying takes most of the time")
-    ap.add_argument("--tried-from", type=int, default=0)
     ap.add_argument("--entropy", type=float, default=0.002)
     ap.add_argument("--magnet", type=float, default=0.02, help="weight of KL(policy || average network)")
     ap.add_argument("--ema", type=float, default=0.995, help="the average network's decay per update")
@@ -293,7 +291,7 @@ def main():
         """The policy's loss (the first half of the rows), the value heads' (the rest) and their parts. With a critic
         the values are its own business, and the network's are read off without moving what the policy stands on."""
         h = len(batch[0]) // 2
-        f, c, m, action, logp0, bias, adv, ret, heed, place, dmg, stray, tried = batch
+        f, c, m, action, logp0, bias, adv, ret, heed, place, dmg, stray = batch
         foretold = lambda name, v, d: {  # noqa: E731
             f"{name}vl": F.cross_entropy(v.float(), place[h:], label_smoothing=args.place_smoothing),
             f"{name}tl": F.mse_loss(expected_utility(v.float()), ret[h:]), f"{name}dl": F.cross_entropy(d.float(), dmg[h:])}
@@ -309,13 +307,9 @@ def main():
                 logits, (v, d, k) = train_fn(f[:h], c[:h], tokens)[0], heads_fn(f[h:], c[h:], tokens)
             else:
                 logits, v, d, k = train_fn(f, c, tokens)
-                if args.teach:  # what the engine found out about a buff's targets, for the network to know by itself
-                    want, say = (F.log_softmax(x[h:].float().masked_fill(~m[h:], -1e9), -1) for x in (bias, logits))
-                    s["teach"] = ((want.exp() * (want - say)).sum(-1) * tried[h:]).sum() / tried[h:].sum().clamp(min=1)
-                    loss = loss + args.teach * s["teach"]
                 with torch.no_grad():  # how far the policy moved, over decisions like any other
                     r = F.log_softmax((logits[h:].float() + bias[h:]).masked_fill(~m[h:], -1e9), -1).gather(1, action[h:, None]).squeeze(1) - logp0[h:]
-                    s["moved"] = ((r.exp() - 1 - r) * ~(stray | tried & bool(args.teach))[h:]).mean()
+                    s["moved"] = ((r.exp() - 1 - r) * ~stray[h:]).mean()
                 logits, v, d, k = logits[:h], v[h:], d[h:], k[h:]
             if args.heed:  # only the seats that play by a guide
                 led = heed[h:].isfinite()
@@ -381,7 +375,6 @@ def main():
             opponent = old_fn
         turns.settle()
         for a in chain(*kinds.values()):
-            a.set_tried(args.tried if it >= args.tried_from else 1.0)
             a.set_heed(heed_weight)
         SPENT.clear()
         rows.clear()
@@ -433,7 +426,7 @@ def main():
             tmp.replace(ckpt)
         if it % args.eval_every == 0:
             b = None  # the exams need the room that the samples take
-            rows.release()
+            rows.clear()
             rec.update(evaluation())
             torch.cuda.empty_cache()
         write(rec)

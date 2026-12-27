@@ -1,47 +1,42 @@
-"""Items: the units of community data (docs/protocol.md). Each one certifies itself, so it can
-travel through any node, file or peer and still be checked by whoever receives it:
+"""Items: the units of community data (docs/protocol.md). An item is one line of canonical JSON, and its id is
+the SHA-256 of that line. There are three streams of them:
 
-    {"h": header, "b": body, "s": signature}
-    header = {"v": 2, "kind", "author": public key (hex), "day": "YYYY-MM-DD",
-              "body": sha256 of the canonical body (hex), "nonce": int}
-    id     = sha256 of the canonical header (hex); it must start with DIFFICULTY[kind] zero bits
-    s      = Ed25519 signature of the id's 32 bytes by the author's key
+    game    the anonymous record of a game (taverncompass.share.game_record)
+    trace   {"lobby", "trace"}: a game's decisions, for training
+    post    {"v", "kind", "author", "day", "body", "sig"}: what someone says under a key of their own: a guide, a like of
+            one, or taking back one's own guide
 
-As in a Bitcoin block header, the header commits to the body by its hash, so mining the nonce
-hashes only the small header. Canonical JSON: keys sorted, no spaces, UTF-8.
+Games and traces carry no signature: nobody stands behind them but the node that took them in, whose signed log (chain.py)
+fixes what it took. A post is signed by its author's key, so nobody else can speak for them.
 
-Kept and sent, an item is packed (pack): the header's fields as bytes, without what follows from the
-body, and the body compressed. A store sends the bytes it keeps. An item is named by its short id,
-the last SHORT hex digits of its id.
+Items are kept and sent packed, many together (pack). An item a store does not pass on (a guide taken back, one the node's
+owner hides) leaves its id in its place, a hole, so what it is part of still hashes the same.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import lzma
-import os
-import struct
-import zlib
 from dataclasses import dataclass
 from datetime import date, timedelta
-from pathlib import Path
 
 from .. import cards
 from ..guides import Comp, parse as parse_guide
+from ..i18n import listed, t
 from . import ed25519
 
-VERSION = 2
-KINDS = ("game", "trace", "guide", "like", "retract")
-DIFFICULTY = {"game": 18, "trace": 18, "guide": 20, "like": 16, "retract": 12}  # leading zero bits of the id
-MAX_BODY = {"game": 64 * 1024, "trace": 1024 * 1024, "guide": 8 * 1024, "like": 256, "retract": 256}
+VERSION = 3  # of a post
+TILE = {"game": 256, "trace": 64, "post": 256}  # the streams, and how many items of each make a tile (chain.py)
+KINDS = ("guide", "like", "retract")  # of posts
+MAX_LINE = {"game": 32 * 1024, "trace": 1024 * 1024, "post": 10 * 1024}  # bytes of an item
+MAX_GUIDE = 8 * 1024 - 64
+MAX_CORE = 12  # core cards of a guide: rating one takes every choice of three of them
+MAX_INT = 1 << 40  # no number of a game is larger
 FIRST_DAY = date(2024, 1, 1)
-SHORT = 16  # hex digits of a short id
 TRACE_FROM = 9  # the first trace format that holds whole states; nothing reads the ones before it
-HEAD = struct.Struct(">BHQ32s64s")  # kind (its place in KINDS), days since FIRST_DAY, nonce, author, signature
-LENGTH = struct.Struct(">I")  # before each packed item of a response or a file
-# What the bodies are compressed with is part of the format: a change needs a new API version (sync.API)
-WORDS = (Path(__file__).parent / "words.bin").read_bytes()  # deflate's preset dictionary: card ids, a guide, three game records
-LZMA = [{"id": lzma.FILTER_LZMA2, "preset": 6, "dict_size": 1 << 20, "pb": 0, "nice_len": 273}]  # traces: long, much repeated
+SIGNED = b"taverncompass-post:"  # before a post's bytes: a signature under a post is no signature under a head
+# What items are packed with is part of the format: a change needs a new API version (sync.API)
+LZMA = [{"id": lzma.FILTER_LZMA2, "preset": 6, "dict_size": 1 << 23, "pb": 0, "nice_len": 273}]
 
 
 class Rejected(ValueError):
@@ -49,26 +44,8 @@ class Rejected(ValueError):
 
 
 def canonical(obj) -> bytes:
-    return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-
-
-def sha256_hex(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def zero_bits(hex_id: str) -> int:
-    n = int(hex_id, 16)
-    return 256 - n.bit_length()
-
-
-def number(digits: str) -> int:
-    """Up to 16 hex digits (a short id, the start of a key, a lobby) as the signed integer a store
-    keeps: ordered as the digits are, and the last digits are its lowest bits."""
-    return int(digits, 16) - (1 << 63)
-
-
-def digits(number: int, n: int = SHORT) -> str:
-    return f"{number + (1 << 63):0{n}x}"
+    """The one way to write it. ValueError for what no browser would read back: NaN, half a surrogate pair."""
+    return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
 def is_hex(s, n: int) -> bool:
@@ -94,236 +71,226 @@ class Identity:
             raise ValueError("a secret key is 64 hex digits")
         return cls(bytes.fromhex(secret_hex))
 
-    def for_game(self, lobby: str) -> "Identity":
-        """The key that signs one game: derived from this key and the lobby, so a player's games
-        cannot be linked to each other or to their guides, and sending a game twice gives the same
-        author (one record per author and lobby)."""
-        return Identity(hashlib.sha256(b"taverncompass-game-key:" + self.secret + lobby.encode()).digest())
-
-    @classmethod
-    def load(cls, path: Path) -> "Identity":
-        """This installation's key, made on first use (identity.json, next to the games)."""
-        try:
-            return cls.from_hex(json.loads(Path(path).read_text(encoding="utf-8"))["secret"])
-        except (OSError, ValueError, KeyError, TypeError):
-            ident = cls.new()
-            tmp = Path(path).with_suffix(".tmp")
-            tmp.write_text(json.dumps({"secret": ident.secret.hex(), "note": "private: do not share or upload"}),
-                           encoding="utf-8")
-            os.replace(tmp, path)
-            return ident
-
 
 def short_key(public_hex: str) -> str:
     """How a key is shown next to a name: its first 8 hex digits."""
     return public_hex[:8]
 
 
-def mine(header: dict, bits: int) -> dict:
-    """Find a nonce that gives the header's id `bits` leading zero bits (proof of work)."""
-    h = dict(header, nonce=0)
-    raw = canonical(h)
-    marker = b'"nonce":0'
-    i = raw.index(marker) + len(b'"nonce":')
-    prefix, suffix = raw[:i], raw[i + 1:]
-    base = hashlib.sha256(prefix)
-    target = 1 << (256 - bits)
-    n = 0
-    while True:
-        d = base.copy()
-        d.update(str(n).encode() + suffix)
-        if int.from_bytes(d.digest(), "big") < target:
-            h["nonce"] = n
-            return h
-        n += 1
+def line_id(line: bytes) -> bytes:
+    """An item's id; of a hole, the one it holds."""
+    return bytes.fromhex(line.decode()) if is_hole(line) else hashlib.sha256(line).digest()
 
 
-def make(ident: Identity, kind: str, body: dict, day: str | None = None) -> dict:
-    """A signed item, ready to send. Costs DIFFICULTY[kind] bits of work (about a second for a guide)."""
-    check_body(kind, body, day or date.today().isoformat())
-    header = {"v": VERSION, "kind": kind, "author": ident.public, "day": day or date.today().isoformat(),
-              "body": sha256_hex(canonical(body))}
-    header = mine(header, DIFFICULTY[kind])
-    iid = sha256_hex(canonical(header))
-    return {"h": header, "b": body, "s": ed25519.sign(ident.secret, bytes.fromhex(iid)).hex()}
+def is_hole(line: bytes) -> bool:
+    return len(line) == 64 and line[:1] != b"{"
 
 
-def pack(item: dict) -> bytes:
-    """An item as it is kept and sent."""
-    h, body = item["h"], canonical(item["b"])
-    if h["kind"] == "trace":
-        body = lzma.compress(body, format=lzma.FORMAT_RAW, filters=LZMA)
-    else:
-        z = zlib.compressobj(9, zlib.DEFLATED, -15, 9, zdict=WORDS)
-        body = z.compress(body) + z.flush()
-    return HEAD.pack(KINDS.index(h["kind"]), (date.fromisoformat(h["day"]) - FIRST_DAY).days, h["nonce"],
-                     bytes.fromhex(h["author"]), bytes.fromhex(item["s"])) + body
+def pack(lines) -> bytes:
+    """Items (or holes) as they are kept and sent."""
+    return lzma.compress(b"\n".join(lines), format=lzma.FORMAT_RAW, filters=LZMA)
 
 
-def body_of(data: bytes) -> dict:
-    """The body in packed bytes, which may not be longer than its kind allows."""
+def unpack(data: bytes, stream: str, most: int | None = None, size: int | None = None) -> list[bytes]:
+    """The items packed in `data`, at most `most` (a tile's, when not given), each no longer than its stream allows, and
+    all of them no longer than `size`."""
+    most = most or TILE[stream]
+    z = lzma.LZMADecompressor(lzma.FORMAT_RAW, filters=LZMA)
     try:
-        kind = KINDS[data[0]]
-        z = lzma.LZMADecompressor(lzma.FORMAT_RAW, filters=LZMA) if kind == "trace" \
-            else zlib.decompressobj(-15, zdict=WORDS)
-        return json.loads(z.decompress(data[HEAD.size:], MAX_BODY[kind] + 1))
-    except (IndexError, zlib.error, lzma.LZMAError, ValueError, EOFError, RecursionError):
-        raise Rejected("not an item") from None
+        raw = z.decompress(data, min(size or 1 << 40, most * (MAX_LINE[stream] + 1)))
+    except (lzma.LZMAError, EOFError):
+        raise Rejected("not packed items") from None
+    lines = raw.split(b"\n") if raw else []
+    if not z.eof or len(lines) > most or any(len(x) > MAX_LINE[stream] or is_hole(x) and not is_hex(x.decode("latin-1"), 64) for x in lines):
+        raise Rejected("not packed items")
+    return lines
 
 
-def unpack(data: bytes) -> dict:
-    """The item in packed bytes. Says nothing of whether it is genuine (check)."""
-    body = body_of(data)
+def _no_number(name: str):
+    raise ValueError(name)
+
+
+def read(line: bytes, logged: bool = False) -> dict:
+    """The JSON object in a line, which must be written the canonical way: one item has one id. `logged`: it is in a log,
+    where its id stands already; then only what could not be written out again is refused."""
     try:
-        kind, day, nonce, author, sig = HEAD.unpack_from(data)
-        return {"h": {"v": VERSION, "kind": KINDS[kind], "author": author.hex(), "body": sha256_hex(canonical(body)),
-                      "day": (FIRST_DAY + timedelta(days=day)).isoformat(), "nonce": nonce}, "b": body, "s": sig.hex()}
-    except struct.error:
-        raise Rejected("not an item") from None
+        x = json.loads(line.decode("utf-8"), parse_constant=_no_number)  # of bytes json would take half a surrogate pair
+        if isinstance(x, dict) and (logged and b"\\u" not in line or canonical(x) == line):
+            return x
+    except (ValueError, RecursionError):
+        pass
+    raise Rejected("not an item")
 
 
-def joined(packed) -> bytes:
-    """Packed items as one response, request or file: each after its length."""
-    return b"".join(LENGTH.pack(len(p)) + p for p in packed)
-
-
-def split(data: bytes) -> list[bytes]:
-    out, i = [], 0
-    while i < len(data):
-        if i + LENGTH.size > len(data):
-            raise ValueError("cut short")
-        n = LENGTH.unpack_from(data, i)[0]
-        i += LENGTH.size
-        if i + n > len(data):
-            raise ValueError("cut short")
-        out.append(data[i:i + n])
-        i += n
-    return out
-
-
+# --- posts ---------------------------------------------------------------------------------------
 @dataclass
-class Checked:
-    """An item that passed every check. `subject`: what it is about, as hex digits (check_body)."""
-    id: str
+class Post:
     kind: str
     author: str
     day: str
-    item: dict
-    subject: str
-    size: int  # bytes of its body, not compressed
-
-    @property
-    def short(self) -> str:
-        return self.id[-SHORT:]
+    body: str  # a guide's text; the comp id a like or a retract is for
+    subject: str  # the comp id it is about: of one author a store shows one post of a kind and subject
 
 
-def check(item, today: date | None = None) -> Checked:
-    """Everything a receiver can check alone: shape, body hash, work, signature, body rules."""
-    if not isinstance(item, dict) or not isinstance(item.get("h"), dict) or not isinstance(item.get("b"), dict):
-        raise Rejected("not an item")
-    h, b, s = item["h"], item["b"], item.get("s")
-    if set(h) != {"v", "kind", "author", "day", "body", "nonce"} or h["v"] != VERSION:
-        raise Rejected("unknown item version")
-    kind = h["kind"]
-    if kind not in KINDS:
-        raise Rejected("unknown kind")
-    if not is_hex(h["author"], 64) or not is_hex(s, 128) or not isinstance(h["nonce"], int) \
-            or not 0 <= h["nonce"] < 1 << 64:
-        raise Rejected("bad author, signature or nonce")
-    raw = canonical(b)
-    if len(raw) > MAX_BODY[kind]:
-        raise Rejected("body too large")
-    if h["body"] != sha256_hex(raw):
-        raise Rejected("body does not match its hash")
-    try:
-        day = date.fromisoformat(str(h["day"]))
-    except ValueError:
-        raise Rejected("bad day") from None
-    if not FIRST_DAY <= day <= (today or date.today()) + timedelta(days=1):
-        raise Rejected("day out of range")
-    iid = sha256_hex(canonical(h))
-    if zero_bits(iid) < DIFFICULTY[kind]:
-        raise Rejected("not enough work")
-    if not ed25519.verify(bytes.fromhex(h["author"]), bytes.fromhex(iid), bytes.fromhex(s)):
+def make_post(ident: Identity, kind: str, body: str, day: str | None = None) -> bytes:
+    """A signed post, as a line."""
+    post = {"v": VERSION, "kind": kind, "author": ident.public, "day": day or date.today().isoformat(), "body": body}
+    if kind == "guide":
+        check_guide(body)
+    return canonical(post | {"sig": ed25519.sign(ident.secret, SIGNED + canonical(post)).hex()})
+
+
+def read_post(line: bytes, signed: bool = True) -> Post:
+    """What a post says, when its shape is right (`signed`: and its signature). A guide's card names are the business of
+    the node that takes it (check): another store's card table may be older or newer."""
+    x = read(line)
+    if set(x) != {"v", "kind", "author", "day", "body", "sig"} or x["v"] != VERSION or x["kind"] not in KINDS:
+        raise Rejected("unknown post")
+    if not is_hex(x["author"], 64) or not is_hex(x["sig"], 128) or not isinstance(x["body"], str):
+        raise Rejected("bad author, signature or body")
+    _check_day(x["day"])
+    if signed and not ed25519.verify(bytes.fromhex(x["author"]), SIGNED + canonical({k: v for k, v in x.items() if k != "sig"}),
+                                     bytes.fromhex(x["sig"])):
         raise Rejected("bad signature")
-    return Checked(iid, kind, h["author"], h["day"], item, check_body(kind, b, h["day"]), len(raw))
+    return Post(x["kind"], x["author"], x["day"], x["body"], _subject(x["kind"], x["body"]))
 
 
-# --- bodies ------------------------------------------------------------------------------------
-def _is_hero(card_id: str) -> bool:
+def _subject(kind: str, body: str) -> str:
+    if kind == "guide":
+        comps = parse_guide(body)
+        if len(comps) != 1 or len(comps[0].core) > MAX_CORE:
+            raise Rejected("bad guide")
+        return comps[0].id
+    if not is_hex(body, 12):
+        raise Rejected("bad " + kind)
+    return body
+
+
+def tomorrow() -> str:
+    """The last day anything can be of: somewhere it has begun."""
+    return (date.today() + timedelta(days=1)).isoformat()
+
+
+def is_day(day) -> bool:
+    """A date up to tomorrow, as we write it (fromisoformat reads other forms too, which do not sort)."""
+    try:
+        return isinstance(day, str) and FIRST_DAY.isoformat() <= day <= tomorrow() and date.fromisoformat(day).isoformat() == day
+    except ValueError:
+        return False
+
+
+def _check_day(day) -> None:
+    if not is_day(day):
+        raise Rejected("bad day")
+
+
+# --- games and traces ------------------------------------------------------------------------------
+def check(stream: str, line: bytes, day: str | None = None) -> None:
+    """What a node asks of an item before it takes it into its log, on `day`. The stores that copy the log only check its
+    hashes: what an item says is checked again by whoever reads it (check_record, the trainer)."""
+    if len(line) > MAX_LINE[stream]:
+        raise Rejected("too large")
+    if stream == "post":
+        post = read_post(line)
+        if day and abs((date.fromisoformat(post.day) - date.fromisoformat(day)).days) > 1:
+            raise Rejected("bad day")
+        if post.kind == "guide":
+            check_guide(post.body)
+    elif stream == "game":
+        check_record(read(line))
+    else:
+        # Only the frame: the trace's own format (taverncompass.trace) has its own version and is read by the
+        # trainer, so it can change without changing what is valid here.
+        x = read(line)
+        trace = x.get("trace")
+        if set(x) != {"lobby", "trace"} or not is_hex(x["lobby"], 16) or not isinstance(trace, dict) \
+                or type(trace.get("v")) is not int or trace["v"] < TRACE_FROM:
+            raise Rejected("bad trace")
+
+
+BOARDS = {"#": [str]}  # card ids by turn
+RECORD = {  # what each field of a game record holds: [of these], {"#": of these, by turn}, {field: ..}, or one value, perhaps not known
+    "tribes": [str], "anomaly": int, "hero_options": [str], "hero_locked": [str], "turns": int, "tier_turns": {"#": int}, "comp": str,
+    "picks": [{"turn": int, "category": str, "source": str, "options": [str], "picked": [str]}],
+    "final_board": [(str, int, int)], "my_boards": BOARDS,
+    "lobby_heroes": [{"hero": str, "place": int, "tier": int, "triples": int, "dead_turn": int, "boards": BOARDS}],
+    "turn_log": [dict.fromkeys(("turn", "tier", "gold", "unspent", "rerolls", "freezes", "taken", "dealt", "health"), int) | {"result": str}],
+}
+
+
+def _all_fit(values, shape) -> bool:
+    if shape is str:  # most of a record: a look at each value would take ten times as long
+        return {str, type(None)}.issuperset(map(type, values))
+    return all(_fits(v, shape) for v in values)
+
+
+def _fits(x, shape) -> bool:
+    if type(shape) is list:
+        return type(x) is list and _all_fit(x, shape[0])
+    if type(shape) is tuple:
+        return type(x) is list and len(x) == len(shape) and all(map(_fits, x, shape))
+    if type(shape) is dict:
+        if type(x) is not dict:
+            return False
+        if "#" in shape:
+            return (not x or (keys := "".join(x)).isascii() and keys.isdigit() and 0 < min(map(len, x)) and max(map(len, x)) < 4) \
+                and _all_fit(x.values(), shape["#"])
+        return all(k in x and _fits(x[k], s) for k, s in shape.items())
+    return x is None or type(x) is shape and (shape is str or -MAX_INT < x < MAX_INT)
+
+
+def is_hero(card_id: str) -> bool:
     row = cards._table()[0].get(card_id)
     return bool(row) and row.get("type") == "HERO"
 
 
-def check_body(kind: str, b: dict, day: str) -> str:
-    """The rules of each kind's body. Returns its subject, at most 16 hex digits: of one author a store
-    keeps one item of a kind and subject (the lobby of a game or trace, a guide's comp id, the comp a
-    like is for, the item a retract takes back)."""
-    if kind == "game":
-        check_record(b, day)
-        return b["lobby"]
-    if kind == "trace":
-        # Only the frame: the trace's own format (taverncompass.trace) has its own version and is
-        # read by the trainer, so it can change without changing what is valid here.
-        t = b.get("trace")
-        if set(b) != {"lobby", "trace"} or not is_hex(b["lobby"], 16) or not isinstance(t, dict) \
-                or not isinstance(t.get("v"), int) or isinstance(t["v"], bool) or t["v"] < TRACE_FROM:
-            raise Rejected("bad trace")
-        return b["lobby"]
-    if kind == "guide":
-        return check_guide(b.get("text")).id
-    if kind == "like":
-        if set(b) != {"guide"} or not is_hex(b["guide"], 12):
-            raise Rejected("bad like")
-        return b["guide"]
-    if set(b) != {"item"} or not is_hex(b["item"], 64):
-        raise Rejected("bad retract")
-    return b["item"][-SHORT:]
-
-
-def check_record(r: dict, day: str) -> None:
-    """A game record (taverncompass.share.game_record): the fields the statistics use."""
-    build, mode = str(r.get("build", "")), r.get("mode")
-    if r.get("v") != 1 or not build.isdigit() or mode not in ("solo", "duos"):
+def check_record(r: dict, fields=tuple(RECORD)) -> None:
+    """A game record (taverncompass.share.game_record): every field that the statistics read is what they take it for, or one
+    record would stop those of every node and overlay that holds it. Whether the hero is one is asked when it is read
+    (is_hero): a node of an older card table still takes the game. `fields`: for a reader that reads only these."""
+    build, mode = r.get("build"), r.get("mode")
+    if r.get("v") != 1 or not isinstance(build, str) or not build.isascii() or not build.isdigit() or len(build) > 9 or mode not in ("solo", "duos"):
         raise Rejected("bad record version, build or mode")
-    if r.get("day") != day:
-        raise Rejected("record day differs from the item's")
+    _check_day(r.get("day"))
     lobby, hero, place = r.get("lobby"), r.get("hero"), r.get("place")
     if not is_hex(lobby, 16):
         raise Rejected("bad lobby id")
-    if not isinstance(hero, str) or not _is_hero(hero):
-        raise Rejected("unknown hero")
+    if not isinstance(hero, str) or not hero or len(hero) > 60:
+        raise Rejected("bad hero")
     top = 4 if mode == "duos" else 8
     if not isinstance(place, int) or isinstance(place, bool) or not 1 <= place <= top:
         raise Rejected("bad place")
-    for key in ("hero_options", "hero_locked"):
-        heroes = r.get(key) or []
-        if not isinstance(heroes, list) or not all(isinstance(o, str) for o in heroes) or len(heroes) > 8:
-            raise Rejected("bad hero options")
-    if not isinstance(r.get("final_board") or [], list):
-        raise Rejected("bad final board")
+    for key in fields:
+        if key not in r or not _fits(r[key], RECORD[key]):
+            raise Rejected(f"bad {key}")
+    if any(o is None for key in ("hero_options", "hero_locked") for o in r[key]) or len(r["hero_options"]) > 8:
+        raise Rejected("bad hero options")
+    if len(r["lobby_heroes"]) > 7:
+        raise Rejected("bad lobby")
 
 
 def check_guide(text) -> Comp:
     """One comp, signed with an author name and a license, every card name known."""
     if not isinstance(text, str):
         raise Rejected("bad guide")
-    if len(text.encode()) > MAX_BODY["guide"] - 64:
-        raise Rejected("攻略太长：最多 8 KB，约 2700 个汉字")
+    if len(text.encode("utf-8", "replace")) > MAX_GUIDE:
+        raise Rejected(t("攻略太长：最多 8 KB，约 2700 个汉字"))
     comps = parse_guide(text)
     if len(comps) != 1:
-        raise Rejected("一篇只能写一个流派（以“流派：”开头）")
+        raise Rejected(t("一篇只能写一个流派（以“流派：”开头）"))
     c = comps[0]
     if not c.author.strip():
-        raise Rejected("请写作者名")
+        raise Rejected(t("请写作者名"))
     if not c.license.strip():
-        raise Rejected("请写许可（比如 CC0 1.0）")
+        raise Rejected(t("请写许可（比如 CC0 1.0）"))
     if len(c.core) < 2:
-        raise Rejected("核心卡至少要能认出 2 张")
+        raise Rejected(t("核心卡至少要能认出 2 张"))
+    if len(c.core) > MAX_CORE:
+        raise Rejected(t("核心卡最多 {n} 张，其余写进辅助卡", n=MAX_CORE))
     if c.unknown:
-        raise Rejected("这些名字对不上卡牌：" + "、".join(c.unknown))
+        raise Rejected(t("这些名字对不上卡牌：{names}", names=listed(c.unknown)))
     if c.parent and not is_hex(c.parent, 12):
-        raise Rejected("“基于”要写原攻略的 12 位编号")
+        raise Rejected(t("“基于”要写原攻略的 12 位编号"))
     return c
 
 
@@ -333,7 +300,7 @@ def with_header(text: str, author: str, license: str) -> str:
     c = parse_guide(text)
     head = []
     if author.strip() and not (c and c[0].author):
-        head.append(f"作者：{author.strip()[:40]}")
+        head.append(t("作者：{name}", name=author.strip()[:40]))
     if license.strip() and not (c and c[0].license):
-        head.append(f"许可：{license.strip()[:60]}")
+        head.append(t("许可：{name}", name=license.strip()[:60]))
     return "\n".join(head + [text.strip()]) + "\n"

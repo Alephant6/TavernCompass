@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "ai")]
 from tcai import games as kept  # noqa: E402
 from taverncompass import trace  # noqa: E402
-from taverncompass.sim import Simulator  # noqa: E402
+from taverncompass.sim import Simulator, comp_request  # noqa: E402
 
 ASK, FOLLOWED, WORKERS = 40, 0.6, 7
 
@@ -33,7 +33,7 @@ def agreement(sim: Simulator, net: str, t: dict) -> tuple[int, int]:
     pairs = [(s, d["a"]) for s, d in zip(trace.states(t), t["decisions"]) if s["turn"] >= 3]
     hits = n = 0
     for s, did in random.Random(1).sample(pairs, min(ASK, len(pairs))):
-        r = sim.ask({"advise": s, "net": net, "ms": 25, "seed": 1})
+        r = sim.ask({"advise": s, "net": net, "ms": 25, "seed": 1, "comp": comp_request(None)})  # as with no guide picked
         if r.get("best"):
             hits, n = hits + same(r["best"], did), n + 1
     return hits, n

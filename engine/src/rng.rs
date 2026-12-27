@@ -90,10 +90,6 @@ impl Rng {
         idx
     }
 
-    /// Derive an independent child stream (e.g. per combat) without disturbing callers.
-    pub fn fork(&mut self) -> Rng {
-        Rng::new(self.next_u64())
-    }
 }
 
 #[cfg(test)]

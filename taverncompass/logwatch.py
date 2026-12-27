@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 from pathlib import Path
+
+from .i18n import t
 
 DEFAULT_HS_DIRS = [
     r"C:\Program Files (x86)\Hearthstone",
@@ -17,6 +20,16 @@ def find_hs_dir(configured: str | None = None) -> Path | None:
         if d and (Path(d) / "Logs").is_dir():
             return Path(d)
     return None
+
+
+def game_locale(hs_dir: Path | None) -> str | None:
+    """The language the game is in, "zhCN" or "enUS": Launcher.db in its folder holds just that."""
+    try:
+        with open(hs_dir / "Launcher.db", "rb") as f:
+            m = re.fullmatch(rb"\s*([a-z]{2}[A-Z]{2})\s*", f.read(64))
+        return m and m[1].decode()
+    except (OSError, TypeError):  # no folder found
+        return None
 
 
 def newest_launch(hs_dir: Path) -> tuple[str | None, Path | None]:
@@ -181,11 +194,11 @@ def log_config_problem(hs_dir: Path | None = None) -> str | None:
         path = Path(base) / "Blizzard" / "Hearthstone" / "log.config"
         conf = _ini(path)
         if conf is None:
-            return f"炉石没开日志，浮窗读不到对局：缺少 {path}，写法见 README 的“安装”，写好后重启炉石"
+            return t("炉石没开日志，浮窗读不到对局：缺少 {path}，写法见 README 的“安装”，写好后重启炉石", path=path)
         power = conf.get("Power", {})
         if any(power.get(k, "").lower() != v.lower() for k, v in LOG_CONFIG["Power"].items()):
-            return "炉石日志没开全：log.config 的 [Power] 要写 LogLevel=1、FilePrinting=True、Verbose=True，写好后重启炉石"
+            return t("炉石日志没开全：log.config 的 [Power] 要写 LogLevel=1、FilePrinting=True、Verbose=True，写好后重启炉石")
     if hs_dir is not None and (_ini(Path(hs_dir) / "client.config") or {}).get("Log", {}).get("FileSizeLimit.Int") != "-1":
-        return (f"炉石日志写到 10 MB 就停，浮窗会在对局中途卡住：在 {Path(hs_dir) / 'client.config'} 里写 [Log] 和"
-                " FileSizeLimit.Int=-1，写好后重启炉石")
+        return t("炉石日志写到 10 MB 就停，浮窗会在对局中途卡住：在 {path} 里写 [Log] 和 FileSizeLimit.Int=-1，写好后重启炉石",
+                 path=Path(hs_dir) / "client.config")
     return None
