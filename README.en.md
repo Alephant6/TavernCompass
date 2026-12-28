@@ -119,7 +119,7 @@ This is about Windows only. The five tribes of a lobby are not in the log, so th
 ## Known limits
 
 - Developed and tested on the Chinese client. All regions run the same client build (Blizzard's version servers list the same one) and cards are read by id, so yours should work, but nobody has confirmed it yet. Reports are welcome.
-- The simulation (win odds) leaves out anomalies. The play advice comes from a network trained on the current patch, which has no trinkets, quests or anomalies: should they return, it needs to be trained again.
+- The simulation (win odds) leaves out anomalies. The network behind the play advice has not been trained on them either, nor on games where everyone gets trinkets or quests. None of these are in the game now; if they return, it needs to be trained again. Trinkets and quest rewards that single heroes bring (Marin the Manager, Sire Denathrius) count in the odds, and the network has been trained on them.
 - Duos has no win odds or play advice, and no boards when you hover the leaderboard: two players of each team fight in turn, which the solo simulation cannot play. Opponents, their boards, places and the review all work.
 - After a Unity upgrade of Hearthstone, what the overlay reads from memory moves. It looks for the new places by itself; if it cannot find them, `error.log` says so and tribes are told from the cards seen.
 
