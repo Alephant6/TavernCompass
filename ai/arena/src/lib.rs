@@ -45,6 +45,10 @@ mod grown;
 
 #[path = "../../../sim/src/tactics.rs"]
 mod tactics;
+
+#[path = "../../../sim/src/recruit.rs"]
+#[allow(dead_code)]
+mod recruit;
 mod packed;
 
 use std::collections::BTreeMap;
@@ -932,6 +936,9 @@ impl Arena {
     /// Step 1: the seats that must act now: {"n", "game" u32 [n], "seat" u8 [n], "count" u8 [n]: the cards
     /// in the columns `present` (first, end) of each one's observation}.
     fn ask<'py>(&mut self, py: Python<'py>, present: Vec<(usize, usize)>) -> PyResult<Bound<'py, PyDict>> {
+        if self.pace.is_none() {
+            return Err(PyValueError::new_err("no pace: call set_book first, a network plays far worse without it"));
+        }
         let rules = Rules { tracks: &self.tracks, starts: &self.starts, deals: &self.deals, deal_at: self.deal_at, marks: &self.marks, book: &self.book, families: &self.families };
         let (book, pace, tac, seed) = (&self.book, &self.pace, &self.tactics, self.seed);
         let slots = &mut self.slots;
@@ -1349,6 +1356,31 @@ impl Arena {
             s
         }));
         Ok(())
+    }
+
+    /// Adds games that go on from real players' positions, seat 0 theirs: each a recruit snapshot (sim/src/recruit.rs, JSON), whole, with
+    /// hand, Tavern and Gold, where `set_starts` has the board alone. The others follow real players as `set_real_seats` says, from the
+    /// health the snapshot shows. For an arena with `once`; `branch` tries actions there. Returns which could be built; those that could not are over.
+    fn resume(&mut self, states: Vec<String>) -> PyResult<Vec<bool>> {
+        if !self.once {
+            return Err(PyValueError::new_err("an arena not made with `once`"));
+        }
+        let mut built = vec![];
+        for x in &states {
+            let snap: recruit::Snapshot = serde_json::from_str(x).map_err(|e| PyValueError::new_err(e.to_string()))?;
+            let i = self.slots.len();
+            let b = recruit::build(&snap, mix(self.seed, i as u64)).ok().filter(|b| {
+                b.board_ix.len() == snap.me.minions.len().min(7) && b.hand_ix.len() == snap.hand.len() && b.shop_ix.len() == snap.shop.len().min(b.game.cfg.shop_max_cards)
+            });
+            let mut s = Slot { start: [None; SEATS], gift: [None; SEATS], guide: [None; SEATS], ..self.fresh(i, 0) };
+            built.push(b.is_some());
+            match b {
+                Some(b) => s.game = b.game,
+                None => s.over = true,
+            }
+            self.slots.push(s);
+        }
+        Ok(built)
     }
 
     /// Of every game, the guides of the book its lobby can play.
