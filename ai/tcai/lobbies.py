@@ -151,15 +151,20 @@ def on_turns(lines, first, last):
 
 
 def arenas(lines, bend, book, games=72, real_games=576, groups=2, gifts=0.2, starts=0.5, starts_top=0.5,
-           starts_turns=(5, 10), lam=(0.99, 0.99), value_lam=(0.99, 0.99), seed=1, threads=0, players=400, vary=0.0, hard=((1.0, 1.0),), guided=0.0, midway=0.5, suited=0.0):
+           starts_turns=(5, 10), lam=(0.99, 0.99), value_lam=(0.99, 0.99), seed=1, threads=0, players=400, vary=0.0, hard=((1.0, 1.0),), guided=0.0, midway=0.5, suited=0.0,
+           whole=0.0, whole_hard=1.0):
     """The lobbies a network learns in, one arena of each kind for every group: {"self": of networks alone,
     "real": all seats but the first follow `players` players made of `lines` (`met`)}. `hard`: (how strong they are, as `met` has it,
     its share of those lobbies), all of a lobby alike; the first is "real", the others are kinds of their own ("real 0.6").
     `gifts`, `starts`, `guided`: the shares of the
     network's seats given tavern tiers for free, going on from the strongest `starts_top` of real boards of
     `starts_turns`, and playing by a guide (of those that do not go on), `midway` of these from the middle of the game on;
-    `suited`: of those that do go on, the share that does so by the guide that suits the board best."""
-    rungs = {f"real {h}" if i else "real": (met(lines, n=players, bend=bend, vary=vary, hard=h), share) for i, (h, share) in enumerate(hard)}
+    `suited`: of those that do go on, the share that does so by the guide that suits the board best.
+    `whole`: the share of the lobbies with real players that begin from a whole position of a real game, a kind of their own ("whole"),
+    its opponents as strong as `whole_hard` says (tcai.positions.Positions gives them the positions)."""
+    rungs = {f"real {h}" if i else "real": (met(lines, n=players, bend=bend, vary=vary, hard=h), share * (1 - whole)) for i, (h, share) in enumerate(hard)}
+    if whole:
+        rungs["whole"] = met(lines, n=players, bend=bend, vary=vary, hard=whole_hard), whole
     out = {"self": [], **{name: [] for name in rungs}}
     sides = stronger(on_turns(lines, *starts_turns), starts_top)
     for j in range(groups):

@@ -17,7 +17,8 @@ of the game place (1-8) and held. One lobby in every ten is held out (`held`): n
 how often the network picks the player's action there. boards.jsonl gets both boards of every combat (not ghosts),
 {"turn", "place", "side": sim.side_input, "who": the player (a hash of lobby and hero), "held":
 its lobby held out}: the arena's evaluation against real boards, and its seats that follow real
-players.
+players. positions.jsonl gets each game's first position of every turn, whole, {"who", "turn", "place", "held", "hard": how
+strong its opponents were (`strengths`), "state": a recruit snapshot}, for games that go on from there (tcai.positions).
 """
 from __future__ import annotations
 
@@ -87,6 +88,31 @@ def boards(t: dict) -> list[dict]:
     return out
 
 
+def strengths(found: list[games.Game], least=20, turns=4) -> dict[str, float]:
+    """{player: how strong the boards they met were, 0 to 1: their mean rank, by stats added up, among all that were met on the
+    same turn}, of the players who met enough of them. A lobby stronger by 0.1 costs its player half a place (2026-12-28)."""
+    met = defaultdict(list)
+    for g in found:
+        for c in g.trace["combats"]:
+            if not c["ghost"] and len(c["sides"]) == 2 and c["sides"][1].get("minions"):
+                met[c["t"]].append((sum(m["atk"] + m["hp"] for m in c["sides"][1]["minions"]), player(g.lobby, g.trace["hero"])))
+    ranks = defaultdict(list)
+    for boards_met in met.values():
+        if len(boards_met) >= least:
+            order = np.sort([x for x, _ in boards_met])
+            for x, who in boards_met:
+                ranks[who].append((np.searchsorted(order, x, "left") + np.searchsorted(order, x, "right")) / 2 / len(order))
+    return {who: round(float(np.mean(x)), 4) for who, x in ranks.items() if len(x) >= turns}
+
+
+def positions(t: dict) -> list[dict]:
+    """The state at the player's first decision of every turn of a trace."""
+    first = {}
+    for s, _ in zip(trace.states(t), t["decisions"]):
+        first.setdefault(s["turn"], s)
+    return list(first.values())
+
+
 def build(g: games.Game, sim: Simulator) -> tuple[dict, Counter]:
     """A game's arrays and what became of its decisions."""
     r, tally = replay_game(sim, g.trace)
@@ -138,6 +164,12 @@ def write(found: list[games.Game], rules: str, out: Path, bgsim: Path) -> dict:
             who = player(g.lobby, b["side"].get("hero"))
             lines.setdefault((who, b["turn"]), json.dumps({**b, "who": who, "held": held_out(g.lobby)}, ensure_ascii=False))
     (out / "boards.jsonl").write_text("".join(x + "\n" for x in lines.values()))
+    hard = strengths(found)
+    with (out / "positions.jsonl").open("w") as f:
+        for g in found:
+            about = {"who": player(g.lobby, g.trace["hero"]), "place": g.trace["place"], "held": held_out(g.lobby)}
+            for s in positions(g.trace):
+                f.write(json.dumps({**about, "hard": hard.get(about["who"]), "turn": s["turn"], "state": json.dumps(s)}) + "\n")
     total = Counter()
     for v in now.values():
         total.update({k: n for k, n in v.items() if k != "key"})

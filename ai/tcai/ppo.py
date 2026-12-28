@@ -42,6 +42,7 @@ import tcarena
 from .exam import KINDS, LED, Exams, as_players, summary
 from .lobbies import HUMAN, LIVE_RULES, TACTICS, arenas, bend_of, families_of
 from .model import UTILITY, critic_of, expected_utility, net_of
+from .positions import Positions, of_games
 from .play import SPENT, Rows, Turns, compiled, finish, finite, player, tick, tokens_for
 from .run import begin, print_to
 
@@ -214,6 +215,11 @@ def main():
                                                               "turn (--starts-turns), to learn to play the boards of tiers 5 and 6 (Arena.set_starts)")
     ap.add_argument("--starts-turns", type=int, nargs=2, default=(5, 10), metavar=("FIRST", "LAST"), help="the turns those boards are of")
     ap.add_argument("--starts-top", type=float, default=0.5, help="of the real boards to take over, the strongest share of each turn's")
+    ap.add_argument("--whole", type=float, default=0.0, help="share of --real-games that begin from a whole position of a real game, at the beginning of one of "
+                                                             "its turns (tcai.positions)")
+    ap.add_argument("--whole-of", choices=("all", "good"), default="all", help="the games those are of: all, or those that went well against strong opponents")
+    ap.add_argument("--whole-by", choices=("even", "error"), default="even", help="how often each comes: all alike, or by how far the network misjudges it")
+    ap.add_argument("--whole-hard", type=float, default=1.0, help="how strong the opponents are there, as in --hard")
     ap.add_argument("--win", type=float, default=0.5, help="share of the reward that only first place earns, the rest by placement: a strong early "
                                                            "board comes second or third most games, and what would win them costs places while it is learned")
     ap.add_argument("--decisions", type=int, default=524_288, help="an iteration's")
@@ -296,13 +302,18 @@ def main():
     UTILITY.copy_(UTILITY * (1 - args.win) + args.win * torch.tensor([1.0] + [-1.0] * 7))  # expected_utility's too
     exams = Exams(args.human, args.guides)
     kinds = arenas(exams.train, bend_of(args.human), exams.book, args.games, args.real_games, args.groups, args.gifts,
-                   args.starts, args.starts_top, args.starts_turns, args.lam, args.value_lam, args.seed + 1000 * it, args.threads, args.players, args.vary, args.hard, args.guided, args.midway, args.suited)
+                   args.starts, args.starts_top, args.starts_turns, args.lam, args.value_lam, args.seed + 1000 * it, args.threads, args.players, args.vary, args.hard, args.guided, args.midway, args.suited,
+                   args.whole, args.whole_hard)
     for a in chain(*kinds.values()):
         a.set_marks(TIER_TURNS)
         a.set_utility(UTILITY.tolist())
         a.set_stray(args.stray)
         a.set_strange(args.strange)
     practice = Practice(args.practise, exams.train, exams.book[0], [*chain(*kinds.values())], net) if args.practise else None
+    whole = None
+    if args.whole:
+        whole = Positions(of_games(args.human, good=args.whole_of == "good"), kinds["whole"], args.whole_by == "error")
+        whole.look(exams.arena("fair", 0, 1, args.threads), ema, L)
     league = int(args.games // args.groups * args.league)
     groups = [[(a, league if name == "self" else 0) for name in kinds for a in kinds[name][j:j + 1]] for j in range(args.groups)]
     heed_weight = state.get("heed", args.heed)
@@ -445,6 +456,8 @@ def main():
                "spent": {k: round(x, 1) for k, x in SPENT.items()}}
         if practice:
             rec["practice"] = practice.note(rows)
+        if whole:
+            rec["positions"] = whole.note(ema)
         if args.heed:
             kept = float(np.mean([x for a in chain(*kinds.values()) for x in a.take_kept()] or [args.kept]))
             rec.update({"kept": round(kept, 3), "heed": round(heed_weight, 3)})

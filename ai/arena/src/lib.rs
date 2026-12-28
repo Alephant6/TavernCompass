@@ -241,9 +241,21 @@ struct Slot {
     /// Per seat: the family of cards it practises with (`set_practice`), and whether one that takes over a real player's game is to.
     family: [Option<usize>; SEATS],
     practises: [bool; SEATS],
+    /// The real player's position it began from (an index into Arena::positions).
+    position: Option<usize>,
     /// Its one game has ended (`once`).
     over: bool,
     trial: Option<Trial>,
+}
+
+/// The game of a recruit snapshot (sim/src/recruit.rs, JSON) with nothing of it lost; none if something would be.
+fn position(x: &str, seed: u64) -> PyResult<Option<Game>> {
+    let snap: recruit::Snapshot = serde_json::from_str(x).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let whole = |b: &recruit::Built| {
+        let shown = (snap.me.minions.len().min(7), snap.hand.len(), snap.shop.len().min(b.game.cfg.shop_max_cards));
+        (b.board_ix.len(), b.hand_ix.len(), b.shop_ix.len()) == shown
+    };
+    Ok(recruit::build(&snap, seed).ok().filter(whole).map(|b| b.game))
 }
 
 /// What a game needs of its arena while it runs.
@@ -644,6 +656,11 @@ struct Arena {
     /// Real players' sides by turn, and the share of the other seats that take one over (`set_starts`).
     starts: BTreeMap<u32, Vec<side::SideIn>>,
     start_share: f32,
+    /// Real players' whole positions that games begin from, how likely each is (added up), and the places
+    /// taken from them since they were last asked for (`set_positions`).
+    positions: Vec<Option<Game>>,
+    likely: Vec<f64>,
+    placed: Vec<(usize, u8)>,
     /// The comps seat 0 is dealt the core cards of (`set_deals`), and the turn and tavern tier.
     deals: Vec<Arc<comp::Comp>>,
     deal_at: (u32, u8),
@@ -678,8 +695,12 @@ fn threads(n: usize) -> PyResult<Arc<rayon::ThreadPool>> {
 impl Arena {
     fn fresh(&self, i: usize, episode: u64) -> Slot {
         let s = mix(mix(self.seed, i as u64), episode);
-        let (start, game) = (self.pick_starts(s), Game::new(s, self.cfg.clone()));
-        let guide = self.pick_guides(s, &game, &start);
+        let position = self.pick_position(s);
+        let (start, game) = match position {
+            Some(k) => ([None; SEATS], Game { rng: Rng::new(mix(s, 0x9052)), ..self.positions[k].clone().expect("one that can be drawn") }),
+            None => (self.pick_starts(s), Game::new(s, self.cfg.clone())),
+        };
+        let guide = if position.is_some() { [None; SEATS] } else { self.pick_guides(s, &game, &start) };
         let draw = (mix(s, 0x57A6) >> 11) as f64 / (1u64 << 53) as f64;
         let practises: [bool; SEATS] = std::array::from_fn(|p| {
             (mix(s, 0xFA30 + p as u64 * 2) % 10_000) as f32 / 10_000.0 < self.practice && !self.real_seats[p] && guide[p].is_none()
@@ -700,7 +721,8 @@ impl Arena {
                 (practises[p] && start[p].is_none()).then(|| family(&game, p, &self.families, mix(s, 0xFA31 + p as u64 * 2))).flatten()
             }),
             practises,
-            gift: self.pick_gifts(s),
+            gift: if position.is_some() { [None; SEATS] } else { self.pick_gifts(s) },
+            position,
             deal: (!self.deals.is_empty()).then(|| i % self.deals.len()),
             start,
             over: false,
@@ -712,6 +734,13 @@ impl Arena {
     /// Starts every game over, by what the arena is set to now.
     fn restart(&mut self) {
         self.slots = (0..self.slots.len()).map(|i| self.fresh(i, 0)).collect();
+    }
+
+    /// The position the game of seed `s` begins from, each as likely as its weight; none without any.
+    fn pick_position(&self, s: u64) -> Option<usize> {
+        let all = *self.likely.last().filter(|&&x| x > 0.0)?;
+        let at = (mix(s, 0x9051) >> 11) as f64 / (1u64 << 53) as f64 * all;
+        Some(self.likely.partition_point(|&x| x <= at).min(self.likely.len() - 1))
     }
 
     /// The seats that take over a real player's game in the game of seed `s`, on the turn after one of
@@ -925,6 +954,9 @@ impl Arena {
             gifts: 0.0,
             starts: BTreeMap::new(),
             start_share: 0.0,
+            positions: vec![],
+            likely: vec![],
+            placed: vec![],
             deals: vec![],
             deal_at: (0, 0),
             tactics: Default::default(),
@@ -1124,6 +1156,7 @@ impl Arena {
             }
             if let Some(place) = place {
                 let s = &mut self.slots[i];
+                self.placed.extend(s.position.map(|k| (k, place[0])));
                 self.practised.extend((0..SEATS).filter_map(|p| s.family[p].map(|k| (k, place[p], s.start[p].is_some()))));
                 let tribes = (0..Races::NAMES.len()).filter(|t| s.game.lobby_races.0 >> t & 1 == 1).map(|t| Races::NAMES[t]).collect();
                 self.games.push((i, place.to_vec(), std::mem::take(&mut s.marked), tribes, s.guide[0].map(|x| x.0)));
@@ -1300,6 +1333,32 @@ impl Arena {
         Ok(self.starts.values().map(Vec::len).sum())
     }
 
+    /// Every game begins from a real player's position instead of from turn 1, seat 0 theirs: each a recruit snapshot as `resume` takes
+    /// them, drawn as often as its weight says. The other seats follow real players (`set_real_seats`), from the health it shows. No
+    /// guides, gifts or starts in these games. Starts the arena's games over. Returns which could be built: the others are never drawn.
+    fn set_positions(&mut self, states: Vec<String>, weights: Vec<f64>) -> PyResult<Vec<bool>> {
+        self.positions = states.iter().enumerate().map(|(i, x)| position(x, mix(self.seed, i as u64))).collect::<PyResult<_>>()?;
+        self.weigh_positions(weights)?;
+        self.restart();
+        Ok(self.positions.iter().map(Option::is_some).collect())
+    }
+
+    /// New weights for the positions of `set_positions`, for the games that begin from now on.
+    fn weigh_positions(&mut self, weights: Vec<f64>) -> PyResult<()> {
+        let good = weights.len() == self.positions.len() && weights.iter().all(|x| x.is_finite() && *x >= 0.0);
+        let mut all = 0.0;
+        self.likely = self.positions.iter().zip(&weights).map(|(g, w)| { all += if g.is_some() { *w } else { 0.0 }; all }).collect();
+        if !good || all <= 0.0 {
+            return Err(PyValueError::new_err("not a weight for every position, or none above 0 that could be built"));
+        }
+        Ok(())
+    }
+
+    /// The games that began from a position and ended since the last call: (the position, seat 0's place).
+    fn take_places(&mut self) -> Vec<(usize, u8)> {
+        std::mem::take(&mut self.placed)
+    }
+
     /// What each placement is worth, first to eighth, in the samples' returns.
     fn set_utility(&mut self, values: [f32; SEATS]) {
         self.utility = values;
@@ -1367,15 +1426,12 @@ impl Arena {
         }
         let mut built = vec![];
         for x in &states {
-            let snap: recruit::Snapshot = serde_json::from_str(x).map_err(|e| PyValueError::new_err(e.to_string()))?;
             let i = self.slots.len();
-            let b = recruit::build(&snap, mix(self.seed, i as u64)).ok().filter(|b| {
-                b.board_ix.len() == snap.me.minions.len().min(7) && b.hand_ix.len() == snap.hand.len() && b.shop_ix.len() == snap.shop.len().min(b.game.cfg.shop_max_cards)
-            });
+            let b = position(x, mix(self.seed, i as u64))?;
             let mut s = Slot { start: [None; SEATS], gift: [None; SEATS], guide: [None; SEATS], ..self.fresh(i, 0) };
             built.push(b.is_some());
             match b {
-                Some(b) => s.game = b.game,
+                Some(g) => s.game = g,
                 None => s.over = true,
             }
             self.slots.push(s);
