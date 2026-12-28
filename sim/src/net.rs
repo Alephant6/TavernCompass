@@ -14,7 +14,9 @@ use hsbg_engine::obs::{GLOBAL_F, ITEM_F, MINION_F, N_OPP, N_QUESTS, N_SECRETS, O
 
 use crate::comp::{GOAL_C, GOAL_G, N_GIFT, N_MORE, NET_CARDS, NET_FLOATS};
 use crate::grown::{GROWN_F, TALLY_F, THEIRS_F};
-use crate::kernel::{AVX2, Panels};
+#[cfg(target_arch = "x86_64")]
+use crate::kernel::AVX2;
+use crate::kernel::Panels;
 
 /// Token order: player, owned, board, hand, shop, choice options, opponents.
 pub const N_TOKENS: usize = 2 + N_BOARD + N_HAND + N_SHOP + N_CHOICE + N_OPP;
@@ -519,11 +521,16 @@ impl Net {
 
     /// `forward`, on this thread alone.
     pub fn here(&self, xs: &[Input], policy: bool) -> Vec<Output> {
-        // SAFETY: AVX2 says the CPU has what the function is compiled for.
-        if *AVX2 { unsafe { self.here_avx2(xs, policy) } } else { self.pass(xs, policy) }
+        #[cfg(target_arch = "x86_64")]
+        if *AVX2 {
+            // SAFETY: AVX2 says the CPU has what the function is compiled for.
+            return unsafe { self.here_avx2(xs, policy) };
+        }
+        self.pass(xs, policy)
     }
 
     /// `pass`, its loops compiled for AVX2.
+    #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2,fma")]
     fn here_avx2(&self, xs: &[Input], policy: bool) -> Vec<Output> {
         self.pass(xs, policy)

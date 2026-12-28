@@ -74,10 +74,10 @@
 		</ul>
 	</div>
 	<div class="cta">
-		<Download release={data.release} gold />
+		<Download release={data.release} gold other />
 		<a class="btn" href="/guides">{t('看流派攻略')}</a>
 		<p class="faint">
-			{t('浮窗：出牌建议、致命提醒、战斗模拟、对手阵容、攻略提示')}<br />{t('Windows 版 免费开源')}
+			{t('浮窗：出牌建议、致命提醒、战斗模拟、对手阵容、攻略提示')}<br />{t('Windows 和 Mac 版 免费开源')}
 		</p>
 	</div>
 </section>

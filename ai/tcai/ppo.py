@@ -48,17 +48,21 @@ from .run import begin, print_to
 
 EVAL_SEED = 31
 TIER_TURNS = [8, 10]  # the tavern tiers a log line reports
+SIZE_TURNS = [8, 10, 12, 14]  # and the boards, in doublings
+GROWTH_FIRST = 8  # iterations in which the value of --growth learns alone
 BUY = 8  # the first of the eight purchases among the actions (engine/src/actions.rs)
-ADDED = ("words", "heed", "goal", "worth", "copies", "gift", "more", "grown", "tally", "seen", "theirs")  # the inputs sim/src/comp.rs observe adds, and --heed's head, what is written on the cards
+ADDED = ("words", "heed", "goal", "worth", "copies", "gift", "more", "grown", "tally", "seen", "theirs")  # the inputs sim/src/comp.rs observe adds, and the head of --heed, what is written on the cards
 
 
 class Batch:
     """An iteration's decisions, on the host, and the way of some of them to the card."""
 
     COLUMNS = {"floats": torch.float16, "cards": torch.int16, "mask": torch.bool, "action": torch.uint8, "logp": torch.float32,
-               "bias": torch.float16, "adv": torch.float32, "ret": torch.float32, "heed": torch.float32, "place": torch.uint8, "damage": torch.uint8, "stray": torch.bool}
+               "bias": torch.float16, "adv": torch.float32, "ret": torch.float32, "heed": torch.float32,
+               "place": torch.uint8, "damage": torch.uint8, "stray": torch.bool}
 
-    def __init__(self, rows, net):
+    def __init__(self, rows, net, even=0.0):
+        """`even`: every turn's advantages are divided by this power of how far they spread: of the late turns the luck is three times as large."""
         self.n, self.rows = rows.n, rows
         self.of = {k: rows[k] for k in self.COLUMNS if k not in rows.SEEN}
         self.of["stray"] = self.of["stray"].astype(bool)
@@ -66,7 +70,13 @@ class Batch:
         self.tokens = np.empty(self.n, np.uint8)
         for i in range(0, self.n, 65536):
             self.tokens[i:i + 65536] = net.present(rows.seen(np.arange(i, min(i + 65536, self.n)), "cards")[0]).sum(1)
-        adv = rows["adv"]  # how much better than foretold it turned out
+        adv, turn = rows["adv"], rows["turn"]  # how much better than foretold it turned out
+        if even:
+            count = np.bincount(turn)
+            spread = np.sqrt(np.bincount(turn, np.square(adv, dtype=np.float64)) / np.maximum(count, 1))
+            known = np.where(count >= 500, spread, np.nan)  # the few very late ones as the last known turn
+            known[np.isnan(known)] = known[np.flatnonzero(np.isfinite(known))[-1]]
+            adv = adv / (known[turn] + 1e-6) ** even
         self.of["adv"] = (adv - adv.mean()) / (adv.std() + 1e-6)
 
     def by_tokens(self, idx):
@@ -148,8 +158,9 @@ class Practice:
 
 def explained(b):
     """The share of the variance of how the games ended that the values foretold."""
-    end = UTILITY.numpy()[b.of["place"].astype(np.int64) - 1]
-    return round(1 - float(np.mean((end - b.value) ** 2) / np.var(end)), 3)
+    ended = b.of["place"] > 0
+    end = UTILITY.numpy()[b.of["place"][ended].astype(np.int64) - 1]
+    return round(1 - float(np.mean((end - b.value[ended]) ** 2) / np.var(end)), 3)
 
 
 class Heads(torch.nn.Module):
@@ -198,9 +209,14 @@ def main():
                     "to -1 (Arena.set_heed)")
     ap.add_argument("--kept", type=float, default=0.0, help="--heed is only where that weight begins: it rises while such seats keep to their guides less "
                     "than this on average (0 to 1), and falls while they do more, by a tenth of how far off they are; 0: it stays")
+    ap.add_argument("--growth", type=float, default=0.0, help="what every doubling of its board's stats counts for a seat, beside a placement worth 1 to -1, by a value "
+                    "of its own that first learns alone for some iterations (Arena.set_growth)")
+    ap.add_argument("--growth-until", type=int, default=0, help="the iteration by which that has fallen to nothing, evenly over the half before it (0: it stays)")
     ap.add_argument("--text", default="runs/cardtext.npy")
     ap.add_argument("--strange", type=float, default=0.0, help="share of the cards whose number the networks do not see, others in every game: they are "
                     "to play them by what is written on them, as they must those of a new patch (Arena.set_strange)")
+    ap.add_argument("--without", nargs=2, metavar=("TRIBE", "SHARE"), help="this share of the lobbies are to be without that tribe, beside those that are by chance "
+                    "(Arena.set_without): the networks are half a place worse where there are no Mechs")
     ap.add_argument("--games", type=int, default=72, help="lobbies of the network alone")
     ap.add_argument("--real-games", type=int, default=576, help="lobbies with seven seats following real players")
     ap.add_argument("--players", type=int, default=2000, help="how many players the real seats are drawn from, all made of the same boards: "
@@ -224,6 +240,11 @@ def main():
                                                            "board comes second or third most games, and what would win them costs places while it is learned")
     ap.add_argument("--decisions", type=int, default=524_288, help="an iteration's")
     ap.add_argument("--keep", type=float, default=0.25, help="share of the decisions the policy learns from, by |advantage|")
+    ap.add_argument("--even", type=float, default=0.0, help="advantages are divided by this power of their turn's spread before --keep chooses: at 1 every turn is as loud as it is long, "
+                                                             "at 0 three quarters of what is learnt is of turn 9 and later")
+    ap.add_argument("--twins", type=float, nargs=2, default=(0.0, 0.0), metavar=("SHARE", "WEIGHT"),
+                    help="beside real players' boards, this share of the turns is played twice from the turn's start, and what came after it for the one, times "
+                         "WEIGHT, is taken off the other's advantages: four fifths of it is the value's error there and the opponents, not what either did")
     ap.add_argument("--doubt", action="store_true", help="--keep by |advantage| x (1 - the chance the action had)")
     ap.add_argument("--sure", type=float, default=1.0, help="of --keep, the policy skips actions that had more than this chance: at 0.99 about half, "
                                                             "which hardly move it, and the learning takes half as long")
@@ -274,7 +295,7 @@ def main():
     new = lambda sd: net_of(sd, L, text).cuda()  # noqa: E731
     ckpt = run / "net.pt"
     state = load(ckpt)
-    if args.heed:
+    if args.heed or args.growth:
         for sd in (state[k] for k in ("net", "raw") if k in state and "heed.0.weight" not in state[k]):  # a head that says 0 until it has learnt
             d = sd["card.weight"].shape[1]
             sd.update({"heed.0.weight": sd["damage.0.weight"].clone(), "heed.0.bias": sd["damage.0.bias"].clone(),
@@ -309,6 +330,11 @@ def main():
         a.set_utility(UTILITY.tolist())
         a.set_stray(args.stray)
         a.set_strange(args.strange)
+        if args.without:
+            a.set_without(args.without[0], float(args.without[1]))
+    if args.twins[0]:
+        for a in chain(*(x for name, x in kinds.items() if name != "self")):
+            a.set_twins(*args.twins)
     practice = Practice(args.practise, exams.train, exams.book[0], [*chain(*kinds.values())], net) if args.practise else None
     whole = None
     if args.whole:
@@ -319,6 +345,12 @@ def main():
     heed_weight = state.get("heed", args.heed)
     turns, rows, feed = Turns(groups, net, L), Rows(args.decisions + args.decisions // 16, L), Feed(args.micro, L)
     log = open(run / "log.jsonl", "a")
+    begun = state.get("begun", state.get("iteration", 0)) if args.growth else 0
+
+    def growth(it):
+        """--growth in this iteration: nothing until its value has learnt, and less and less towards --growth-until."""
+        half = max(args.growth_until - begun, 0) / 2
+        return 0.0 if it < begun + GROWTH_FIRST else args.growth * (float(np.clip((args.growth_until - it) / half, 0, 1)) if half else 1.0)
 
     def write(rec):
         print(json.dumps(rec), flush=True)
@@ -351,7 +383,7 @@ def main():
         loss, s = 0.0, {}
         with torch.autocast("cuda", torch.bfloat16):
             if critic:
-                _, v, d, _ = critic_fn(f[h:], c[h:], tokens)
+                _, v, d, *_ = critic_fn(f[h:], c[h:], tokens)
                 s.update(foretold("c", v, d))
                 loss = loss + weigh(s, "c")
                 if not policy:
@@ -363,7 +395,7 @@ def main():
                     r = F.log_softmax((logits[h:].float() + bias[h:]).masked_fill(~m[h:], -1e9), -1).gather(1, action[h:, None]).squeeze(1) - logp0[h:]
                     s["moved"] = ((r.exp() - 1 - r) * ~stray[h:]).mean()
                 logits, v, d, k = logits[:h], v[h:], d[h:], k[h:]
-            if args.heed:  # only the seats that play by a guide
+            if args.heed or args.growth:  # with --heed only the seats that play by a guide
                 led = heed[h:].isfinite()
                 s["heedl"] = ((k.float() - heed[h:].nan_to_num()).square() * led).sum() / led.sum().clamp(min=1)
                 loss = loss + args.value[1] * s["heedl"]
@@ -385,7 +417,8 @@ def main():
         order = order[b.of["logp"][order] <= math.log(args.sure)]
         order = order[:max(args.batch, len(order) // args.batch * args.batch)]
         np.random.shuffle(order)
-        anyone = np.random.permutation(b.n)[:len(order)]  # for the value heads
+        ended = np.flatnonzero(b.of["place"])  # a twin's turn (--twins) has no place
+        anyone = np.random.permutation(ended)[:len(order)]  # for the value heads
         half, parts, acc = args.micro // 2, [], defaultdict(list)
         for i in range(0, len(order), args.batch):
             mine, theirs = b.by_tokens(order[i:i + args.batch]), b.by_tokens(anyone[i:i + args.batch])
@@ -427,7 +460,7 @@ def main():
             opponent = old_fn
         turns.settle()
         for a in chain(*kinds.values()):
-            a.set_heed(heed_weight)
+            a.set_growth(growth(it)) if args.growth else a.set_heed(heed_weight)
         SPENT.clear()
         rows.clear()
         t0 = time.perf_counter()
@@ -436,7 +469,7 @@ def main():
         turns.settle()  # the samples are in
         t1 = time.perf_counter()
         torch.cuda.empty_cache()
-        b = Batch(rows, net)
+        b = Batch(rows, net, args.even)
         tick("batch", t1)
         if critic and lessons < args.critic_first and "critic" not in state:  # the policy is not to follow one that knows nothing yet
             lessons += 1
@@ -463,6 +496,10 @@ def main():
             rec.update({"kept": round(kept, 3), "heed": round(heed_weight, 3)})
             if args.kept:
                 heed_weight = float(np.clip(heed_weight * np.exp(0.1 * (1 - kept / args.kept)), 0.5, 10))
+        at = [rows["size"][rows["turn"] == t - 1] for t in SIZE_TURNS]
+        rec["size"] = {t: round(float(np.nanmean(x) / math.log(2)), 2) for t, x in zip(SIZE_TURNS, at) if np.isfinite(x).any()}
+        if args.growth:
+            rec["growth"] = round(growth(it - 1), 3)
         for name, of in kinds.items():
             mine = 4 if name == "self" else 1
             pl, marks = zip(*[x[1:3] for a in of for x in a.take_games()] or [((), ())])
@@ -477,7 +514,7 @@ def main():
         if it % args.eval_every == 0 or it % args.save_every == 0:  # before the evaluation: a crash there costs nothing
             tmp = run / "net.tmp"
             told = {"critic": critic.state_dict(), "critic_opts": [o.state_dict() for o in critic_opts]} if critic else {}
-            torch.save({"net": ema.state_dict(), "raw": net.state_dict(), "opts": [o.state_dict() for o in opts], **told, "lr": lr, "heed": heed_weight,
+            torch.save({"net": ema.state_dict(), "raw": net.state_dict(), "opts": [o.state_dict() for o in opts], **told, "lr": lr, "heed": heed_weight, "begun": begun,
                         "iteration": it, "decisions": decisions, "args": vars(args)}, tmp)
             tmp.replace(ckpt)
         if it % args.eval_every == 0:

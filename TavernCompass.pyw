@@ -1,8 +1,10 @@
 # Starts the overlay. Players double-click 酒馆罗盘.exe, which starts this with the bundled Python
-# (tools/boot.py); a Python of your own runs it too (pythonw, so no console window). pythonw
-# discards stderr, so errors go to %APPDATA%\TavernCompass\error.log.
+# (tools/boot.py); a Python of your own runs it too (pythonw, so no console window). On macOS they
+# open TavernCompass.app, which has the Python and a first copy of the program: the one that runs,
+# and is updated, is in data_dir()/program (tools/macapp.py). Nobody sees stderr, so errors go to
+# error.log in data_dir().
 #
-# On Windows a plain start (a double-click, or the logon start this registers) waits instead: see
+# On Windows and in the Mac app a plain start (a double-click, or the logon start this registers) waits instead: see
 # "waiting for Hearthstone" below. The overlay itself is this launcher started with --now.
 #
 # Before it imports the program, the overlay's launcher puts in use what taverncompass/update.py
@@ -29,7 +31,19 @@ ROOT = Path(__file__).resolve().parent
 UPD = ROOT / ".update"
 RT = ROOT / "runtime"
 BOOT = "酒馆罗盘.exe"
+MAC = sys.platform == "darwin"
 DETACHED = 0x00000008 | 0x00000200 if sys.platform == "win32" else 0  # DETACHED_PROCESS, NEW_PROCESS_GROUP
+
+
+def data_dir() -> Path:
+    """Where the program keeps its files (taverncompass.config.APP_DIR)."""
+    return Path(os.environ.get("APPDATA") or Path.home() / ("Library/Application Support" if MAC else ".config")) / "TavernCompass"
+
+
+def mac_app() -> Path | None:
+    """The Mac app this Python is in, if it is."""
+    p = Path(sys.executable)
+    return p.parents[2] if MAC and p.parent.name == "MacOS" and p.parents[2].suffix == ".app" else None
 
 
 def _read(p: Path) -> str:
@@ -253,9 +267,12 @@ def runtime_start(came_from: str | None, back: str | None) -> str | None:
 
 
 def start(args: list[str], exe: str | None = None):
-    """Start this launcher with args, on exe or this interpreter."""
-    subprocess.Popen([exe or sys.executable, str(ROOT / "TavernCompass.pyw"), *args], cwd=str(ROOT),
-                     creationflags=DETACHED, close_fds=True)
+    """Start this launcher with args, on exe or this interpreter. The Mac app's overlay is opened as a program of
+    its own (update.restart does the same): as a child of this one macOS lets its timers come late, 90 ms for 50."""
+    app = mac_app() if "--now" in args else None
+    subprocess.Popen([*(["/usr/bin/open", "-n", "-g", str(app), "--args"] if app else [exe or sys.executable]),
+                      str(ROOT / "TavernCompass.pyw"), *args], cwd=str(ROOT), creationflags=DETACHED,
+                     start_new_session=MAC, close_fds=True)
 
 
 def relaunch(args: list[str], exe: str | None = None):
@@ -304,18 +321,19 @@ def prepare(came_from: str | None, args: list[str], log_dir: Path):
         note(f"update not applied: {e!r}", log_dir)
 
 
-# --- waiting for Hearthstone (Windows) ------------------------------------------------------------
+# --- waiting for Hearthstone (Windows, the Mac app) -----------------------------------------------
 # A plain start does not run the overlay: it becomes the waiter, which stays and starts the overlay
 # (this launcher with --now) whenever a Hearthstone it has not served yet runs and no overlay does,
 # once per Hearthstone process: an overlay quit from the menu comes back with the next Hearthstone,
 # or with a double-click. The overlay quits once Hearthstone has closed (taverncompass/follow.py).
-# The waiter registers itself to start at logon (HKCU Run, no administrator needed). It imports
+# The waiter registers itself to start at logon (HKCU Run, on macOS a LaunchAgent; no administrator needed). It imports
 # nothing of the package and moves no files: updates, runtimes and their trials are the overlay's
 # (a start of prepare() during a trial would roll back the version the overlay is trying). When the
 # program or the runtime in use changes, it starts a fresh waiter on them and ends.
 FOLLOW = "follow_hearthstone"  # config.json; false: no waiting, a start runs the overlay until it is closed
 WAITER, OVERLAY = "Local\\TavernCompassWaiter", "Local\\TavernCompassOverlay"  # per desktop session
 RUN_KEY, RUN_VALUE = r"Software\Microsoft\Windows\CurrentVersion\Run", "TavernCompass"
+BUNDLE_ID = "io.github.lihan3238.taverncompass"  # the Mac app's (tools/macapp.py)
 GAME = "hearthstone.exe"
 POLL = 3  # seconds between looks
 CHECK_EVERY = 6 * 3600  # seconds between update checks while no overlay runs (update.EVERY)
@@ -354,8 +372,26 @@ def _win():
     return _k32
 
 
+def lock_file(name: str) -> Path:
+    """The file whose lock is the named mutex (macOS; follow.WAITER_LOCK)."""
+    return data_dir() / (name.split("\\")[-1] + ".lock")
+
+
 def take_mutex(name: str) -> bool:
-    """Hold a named mutex while this process runs; False when another process holds it."""
+    """Hold a named mutex while this process runs; False when another process holds it. On macOS it is a lock on a
+    file: a look at it (mutex_exists) holds it for a moment too, so one refusal is not yet an answer."""
+    if MAC:
+        import fcntl
+        f = open(lock_file(name), "a")
+        for wait in (0.05, 0.05, 0.1, 0):
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                _held.append(f)
+                return True
+            except OSError:
+                time.sleep(wait)
+        f.close()
+        return False
     if sys.platform != "win32":
         return True
     k, _, ctypes = _win()
@@ -369,6 +405,16 @@ def take_mutex(name: str) -> bool:
 
 def mutex_exists(name: str) -> bool:
     """Whether a process holds the named mutex (OVERLAY: an overlay runs)."""
+    if MAC:
+        import fcntl
+        try:
+            with open(lock_file(name)) as f:
+                fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+        return False
     k = _win()[0]
     h = k.OpenMutexW(0x00100000, False, name)  # SYNCHRONIZE: only to see that it is there
     if not h:
@@ -384,7 +430,9 @@ def _session(k, ctypes, pid: int) -> int | None:
 
 def hearthstone_pids() -> set[int]:
     """The Hearthstone processes running in this Windows session (another user's, logged on at the same
-    time, is not ours to serve): one snapshot of the process list."""
+    time, is not ours to serve): one snapshot of the process list. On macOS, this user's."""
+    if MAC:
+        return mac_pids()
     k, Entry, ctypes = _win()
     h = k.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
     if not h or h == ctypes.c_void_p(-1).value:
@@ -402,6 +450,43 @@ def hearthstone_pids() -> set[int]:
         k.CloseHandle(h)
     ours = _session(k, ctypes, os.getpid())
     return {p for p in out if ours is None or _session(k, ctypes, p) in (ours, None)}
+
+
+def mac_pids() -> set[int]:
+    """hearthstone_pids on macOS (taverncompass/mac.py's find_pid looks the same way)."""
+    import ctypes
+    lib, pids, path = ctypes.CDLL("/usr/lib/libproc.dylib"), (ctypes.c_int * 4096)(), ctypes.create_string_buffer(4096)
+    n = lib.proc_listpids(4, os.getuid(), pids, ctypes.sizeof(pids)) // ctypes.sizeof(ctypes.c_int)  # PROC_UID_ONLY
+    return {p for p in pids[:max(0, n)] if p and lib.proc_pidpath(p, path, len(path)) > 0
+            and path.value.endswith(b"/Contents/MacOS/Hearthstone")}
+
+
+class LoginAgent:
+    """The logon start on macOS: a LaunchAgent of this user that opens the app. get and set are RunKey's, with the
+    app's path for the command."""
+
+    def __init__(self, folder: Path | None = None):
+        self.path = (folder or Path.home() / "Library/LaunchAgents") / (BUNDLE_ID + ".plist")
+
+    def get(self) -> str | None:
+        import plistlib
+        try:
+            return plistlib.loads(self.path.read_bytes())["ProgramArguments"][-1]
+        except (OSError, ValueError, KeyError, IndexError, plistlib.InvalidFileException):
+            return None
+
+    def set(self, app: str | None):
+        import plistlib
+        if app is None:
+            _unlink(self.path)
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_bytes(plistlib.dumps({"Label": BUNDLE_ID, "ProgramArguments": ["/usr/bin/open", "-g", app],
+                                              "RunAtLoad": True, "AssociatedBundleIdentifiers": [BUNDLE_ID]}))
+
+
+def logon_start():
+    return LoginAgent() if MAC else RunKey()
 
 
 class RunKey:
@@ -448,9 +533,11 @@ def pythonw() -> str:
 def logon_command(args: list[str], follow: bool) -> str | None:
     """What starts the waiter at logon: nothing from a git checkout (dev runs) or with following off;
     else the boot, which follows the runtime in use, or for a start with arguments (dev machines:
-    --trace) this interpreter with them."""
+    --trace) this interpreter with them. The Mac app, whatever the arguments."""
     if not follow or (ROOT / ".git").exists():
         return None
+    if mac_app():
+        return str(mac_app())
     if not args and (ROOT / BOOT).is_file():
         return f'"{ROOT / BOOT}"'
     return subprocess.list2cmdline([pythonw(), str(ROOT / "TavernCompass.pyw"), *args])
@@ -469,9 +556,10 @@ def following(config: Path) -> bool | None:
 
 
 def program_stamp() -> tuple:
-    """BUILD and this launcher as they are on disk (None: missing). An update or a rollback changes them."""
+    """BUILD and what starts the program, this launcher or the Mac app, as they are on disk (None: missing). An
+    update or a rollback changes them."""
     out = []
-    for p in (ROOT / "BUILD", ROOT / "TavernCompass.pyw"):
+    for p in (ROOT / "BUILD", mac_app() / "Contents/Info.plist" if mac_app() else ROOT / "TavernCompass.pyw"):
         try:
             st = p.stat()
             out.append((st.st_size, st.st_mtime_ns))
@@ -492,7 +580,7 @@ def fix_logs():
     """Turn on the game's logging now, before Hearthstone starts and reads it: an overlay started
     after the game could only ask for the game to be restarted."""
     subprocess.Popen([pythonw(), "-m", "taverncompass", "--fix-logs"], cwd=str(ROOT), stdout=subprocess.DEVNULL,
-                     stderr=sys.stderr, creationflags=DETACHED)
+                     stderr=sys.stderr, creationflags=DETACHED, start_new_session=MAC)
 
 
 def check_updates():
@@ -513,7 +601,7 @@ class Waiter:
         self.args, self.config = args, config
         self.games, self.overlay, self.clock = games, overlay, clock
         self.checker, self.checking, self.checked = checker, None, None  # the check under way; when the last began
-        self.run_key = run_key if run_key is not None else RunKey()
+        self.run_key = run_key if run_key is not None else logon_start()
         self.served: set[int] = set()  # Hearthstone processes the overlay was started for, or ran beside
         self.since: dict[int, float] = {}  # when each Hearthstone process was first seen
         self.files = self.last = program_stamp()
@@ -560,7 +648,7 @@ class Waiter:
             steady, self.last = files == self.last, files  # not halfway through an update's moves
             if files != self.files and steady:
                 if files[1] is None:  # the folder is being deleted: no logon start of it any more
-                    if str(ROOT).lower() in (self.run_key.get() or "").lower():
+                    if str(mac_app() or ROOT).lower() in (self.run_key.get() or "").lower():
                         self.run_key.set(None)
                     return "gone"
                 relaunch(self.args)
@@ -619,13 +707,13 @@ def overlay_only(args: list[str]) -> bool:
 
 
 def waits(args: list[str], config: Path) -> bool:
-    """Whether a start without --now waits: on Windows with only overlay options, unless it is a git
+    """Whether a start without --now waits: on Windows and in the Mac app with only overlay options, unless it is a git
     checkout (dev runs stay as they were) or following is off (then the logon start goes)."""
-    if sys.platform != "win32" or (ROOT / ".git").exists() or not overlay_only(args):
+    if not (sys.platform == "win32" or mac_app()) or (ROOT / ".git").exists() or not overlay_only(args):
         return False
     if following(config) is False:
         try:
-            sync_run(RunKey(), None)
+            sync_run(logon_start(), None)
         except OSError:
             traceback.print_exc()
         return False
@@ -669,7 +757,7 @@ def run_overlay(came_from: str | None, args: list[str], log_dir: Path):
 
 
 def main():
-    log_dir = Path(os.environ.get("APPDATA", Path.home())) / "TavernCompass"
+    log_dir = data_dir()
     log_dir.mkdir(parents=True, exist_ok=True)
     sys.stderr = open(log_dir / "error.log", "a", encoding="utf-8", buffering=1)
     args = sys.argv[1:]

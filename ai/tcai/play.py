@@ -202,8 +202,8 @@ class Rows:
     each) and stays packed as the arena had it, a fifth of that, until somebody asks for some rows. `room`: how many to expect."""
 
     SEEN = {"floats": np.float16, "cards": np.int16, "mask": bool, "bias": np.float16}
-    ONE = {"action": np.uint8, "logp": np.float32, "value": np.float32, "adv": np.float32, "ret": np.float32, "heed": np.float32, "place": np.uint8,
-           "damage": np.uint8, "stray": np.uint8}
+    ONE = {"turn": np.uint8, "action": np.uint8, "logp": np.float32, "value": np.float32, "adv": np.float32, "ret": np.float32, "heed": np.float32, "place": np.uint8,
+           "size": np.float32, "damage": np.uint8, "stray": np.uint8}
 
     def __init__(self, room, L):
         self.n, self.kept = 0, tcarena.Kept()

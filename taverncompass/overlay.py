@@ -5,7 +5,9 @@ import sys
 import tkinter as tk
 from tkinter import font as tkfont
 
+from . import mac
 from .i18n import t
+from .mac import IS_MAC
 from .panels.base import SEP, Panel
 
 COLORS = {"": "#e8e6e3", "bold": "#e8e6e3", "dim": "#8b93a1", "gold": "#e0b252", "good": "#6fcf97", "bad": "#eb6f6f",
@@ -15,6 +17,7 @@ CHIP = {"hot": ("#3a3426", "#5c4d24"), "alert": ("#40252a", "#6b2e35"), "win": (
 BLINKS = 6  # half-periods of the blink of a chip that was not on screen before
 FOLD = "__fold__"  # the action of a click on a window's title
 PAGE = "__page__"  # the action of a click on the row that turns a long window's page
+SWIPE = 20  # points two fingers must go to turn a page
 DRAG = 8  # points (1/72 in) a press must travel before the window follows it: a slipped click is not a drag
 BG = "#161a21"
 HEADER_BG = "#1f242d"  # the title strip
@@ -22,6 +25,7 @@ BORDER = "#343c4a"  # a 1-pixel frame that separates the window from the game be
 CHIP_BG = {"gold": "#3a3426", "": "#2a303a", "dim": "#1e232b"}  # tabs: chosen or known, likely, unlikely
 
 IS_WIN = sys.platform == "win32"
+FONT = "Microsoft YaHei UI" if IS_WIN else "PingFang SC" if IS_MAC else "Noto Sans CJK SC"
 DIM_ALPHA = 0.3  # the other windows while the hover card is up (HDT fades its panels the same way)
 if IS_WIN:
     import ctypes
@@ -65,6 +69,8 @@ class ForegroundWatch:
         self._pid_is_hs: dict[int, bool] = {}
 
     def hearthstone_in_front(self, *own_hwnds) -> bool:
+        if IS_MAC:  # never one of our windows: this program cannot be the active one
+            return mac.is_game(mac.front_pid())
         if not IS_WIN:
             return True
         hwnd = user32.GetForegroundWindow()
@@ -87,6 +93,9 @@ class ForegroundWatch:
     def hearthstone_rect(self):
         """(left, top, width, height) of Hearthstone's client area on screen while it is the
         foreground window, else None."""
+        if IS_MAC:
+            pid = mac.front_pid()
+            return mac.game_rect(pid) if mac.is_game(pid) else None
         hwnd = self._hearthstone_hwnd() if IS_WIN else None
         if hwnd is None:
             return None
@@ -97,6 +106,8 @@ class ForegroundWatch:
 
     @staticmethod
     def cursor() -> tuple[int, int]:
+        if IS_MAC:
+            return mac.cursor()
         if not IS_WIN:
             return -1, -1
         pt = wintypes.POINT()
@@ -161,7 +172,7 @@ class Overlay:
         self.bottom = config.get(key + "bottom")  # anchored bottom edge, or None
         self.pos = (x, y)  # where we put it: winfo_x() is 0 until the window is mapped
         win.geometry(f"+{x}+{y}")
-        family = config.get("font", "Microsoft YaHei UI" if IS_WIN else "Noto Sans CJK SC")
+        family = config.get("font", FONT)
         size = config.get("font_size", 10)
         self.font = tkfont.Font(family=family, size=size)
         self.bold = tkfont.Font(family=family, size=size, weight="bold")
@@ -189,6 +200,9 @@ class Overlay:
         self._panel: Panel | None = None
         self._page, self._pages = 0, 1
         win.bind("<MouseWheel>", self._wheel)
+        if IS_MAC:
+            self._swiped, self._swipe_end = 0, 0  # points of the swipe under way, and when its last event came (ms)
+            win.bind("<TouchpadScroll>", self._swipe)
         self.body.pack(fill="both")
         for w in (win, self.header, self.tabbar, self.body):
             self._bind(w)
@@ -218,6 +232,11 @@ class Overlay:
             if mon and user32.GetMonitorInfoW(mon, ctypes.byref(mi)):
                 r = mi.rcWork
                 return r.left, r.top, r.right, r.bottom
+        if IS_MAC:  # the whole screen: a game in full screen has neither menu bar nor Dock
+            x, y = getattr(self, "pos", None) or mac.cursor()
+            for left, top, w, h in mac.displays():
+                if left <= x < left + w and top <= y < top + h:
+                    return int(left), int(top), int(left + w), int(top + h)
         return 0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight()
 
     def move_to(self, x: int, y: int):
@@ -267,6 +286,10 @@ class Overlay:
         w.bind("<Button-3>", self._menu)
 
     def _apply_win_styles(self):
+        if IS_MAC and self.hwnd is None:
+            self.root.title(f"TavernCompass {self.root}")  # what tells our windows apart for mac.window
+            self.root.update_idletasks()
+            self.hwnd = mac.window(self.root.title())
         if not IS_WIN:
             return
         self.root.update_idletasks()
@@ -372,6 +395,10 @@ class Overlay:
                 user32.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
             else:
                 user32.ShowWindow(self.hwnd, SW_HIDE)
+        elif IS_MAC:  # Tk keeps it mapped, so that it draws what changes while hidden
+            Overlay._apply_win_styles(self)
+            self.root.update_idletasks()
+            mac.show(self.hwnd, visible)
         elif visible:
             self.root.deiconify()
         else:
@@ -514,6 +541,16 @@ class Overlay:
     def _wheel(self, e):
         self._turn_page(-1 if e.delta > 0 else 1)
 
+    def _swipe(self, e):
+        """Two fingers on a trackpad: one page for each swipe, however far it goes."""
+        dy = (e.delta & 0xFFFF ^ 0x8000) - 0x8000  # the low half, signed (Tk packs both directions into one number)
+        if e.time - self._swipe_end > 200:
+            self._swiped = 0
+        self._swipe_end = e.time
+        before, self._swiped = self._swiped, self._swiped + dy
+        if abs(before) < SWIPE <= abs(self._swiped):
+            self._turn_page(-1 if dy > 0 else 1)
+
     def _paginate(self, rows, r: int, width: int):
         """Past the height limit, show one page of the rows (rows: (grid row, is a gap, starts a
         section)) and, under them, a row that turns the page."""
@@ -608,7 +645,7 @@ class Marker:
         win.overrideredirect(True)
         win.attributes("-topmost", True)
         win.attributes("-alpha", self.alpha)
-        family = config.get("font", "Microsoft YaHei UI" if IS_WIN else "Noto Sans CJK SC")
+        family = config.get("font", FONT)
         self.font = tkfont.Font(family=family, size=max(config.get("font_size", 10) - 2, 7), weight="bold")
         self._size, self._scale = self.font.cget("size"), 1.0
         self.label = tk.Label(win, text="", font=self.font, padx=5, pady=1)
@@ -660,7 +697,7 @@ class CardPopup:
     """A card's picture beside the window whose text names it (cardart): no title, never takes
     focus, lets the mouse through. Hidden until a picture is shown."""
 
-    KEY = "#010203"  # the see-through colour around the card's rounded edges (Windows)
+    KEY = "#010203"  # the see-through colour around the card's rounded edges (Windows; macOS: mac.cut_out)
     KEEP = 40  # pictures kept loaded
 
     def __init__(self, win):
@@ -677,6 +714,8 @@ class CardPopup:
         if IS_WIN:
             win.attributes("-transparentcolor", self.KEY)
             bg = self.KEY
+        elif IS_MAC:
+            win.attributes("-transparent", True)  # and mac.cut_out
         win.configure(bg=bg)
         self.label = tk.Label(win, bg=bg, bd=0, highlightthickness=0)
         self.label.pack()
@@ -687,6 +726,8 @@ class CardPopup:
         if IS_WIN and self.hwnd:
             style = user32.GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE)
             user32.SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, style | WS_EX_TRANSPARENT)
+        elif IS_MAC:
+            mac.click_through(self.hwnd)
 
     def show(self, key: tuple, path, beside: tuple, y: int, area: tuple) -> bool:
         """The picture in file `path` beside the window at `beside` (left, right: screen x),
@@ -696,10 +737,13 @@ class CardPopup:
         self._images[key] = img
         while len(self._images) > self.KEEP:
             self._images.pop(next(iter(self._images)))
+        w, h = img.width(), img.height()
         if key != self.shows:
             self.shows = key
             self.label.configure(image=img)
-        w, h = img.width(), img.height()
+            if IS_MAC:
+                self._apply_win_styles()
+                mac.cut_out(self.hwnd, str(path), w, h)
         left, top, right, bottom = area
         x = beside[1] + 6 if beside[0] + beside[1] < left + right else beside[0] - w - 6
         x = max(left, min(x, right - w))
@@ -743,7 +787,7 @@ class PopupMenu:
         win.overrideredirect(True)
         win.attributes("-topmost", True)
         win.configure(bg=BG, highlightthickness=1, highlightbackground=BORDER, highlightcolor=BORDER)
-        family = config.get("font", "Microsoft YaHei UI" if IS_WIN else "Noto Sans CJK SC")
+        family = config.get("font", FONT)
         size = config.get("font_size", 10)
         self.font = tkfont.Font(family=family, size=size)
         self.small = tkfont.Font(family=family, size=max(size - 2, 7), weight="bold")
@@ -783,6 +827,7 @@ class PopupMenu:
     def _draw(self):
         for w in self.body.winfo_children():
             w.destroy()
+        self._lines = []  # the widgets of each row
         for row in self.rows():
             if row is None:
                 tk.Frame(self.body, bg=BORDER, height=1).pack(fill="x", padx=6, pady=3)
@@ -797,6 +842,7 @@ class PopupMenu:
                 parts.append(tk.Label(line, text=t("开") if on else t("关"), font=self.small, bg=CHIP_BG[state],
                                       fg=COLORS[state], padx=5))
                 parts[-1].pack(side="right", padx=(12, 8))
+            self._lines.append(parts)
             for w in parts:
                 w.bind("<Enter>", lambda e, ws=parts: self._light(ws, HEADER_BG))
                 w.bind("<Leave>", lambda e, ws=parts: self._light(ws, BG))
@@ -825,6 +871,10 @@ class PopupMenu:
             x, y = self.root.winfo_pointerxy()
             rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
             inside = rx <= x < rx + self.root.winfo_width() and ry <= y < ry + self.root.winfo_height()
+            if IS_MAC:  # its windows hear of the pointer only while they have the keyboard, which ours never do
+                under = str(self.root.winfo_containing(x, y))
+                for parts in self._lines:
+                    self._light(parts, HEADER_BG if any(under == str(w) for w in parts) else BG)
             self._off = 0 if inside else self._off + self.POLL
             if self._off >= self.LEAVE:
                 self.close()
@@ -863,6 +913,10 @@ def restack(windows) -> None:
     """Our windows in one fixed order (bottom first), above the game: each is put on top in turn.
     Without it the last one shown is on top, so overlapping windows swap places."""
     shown = [w.hwnd for w in windows if w.shown() and w.hwnd]  # before the platform check: tests run it too
+    if IS_MAC:  # levels stay: once, at the start, does for all that follows
+        for w in windows:
+            Overlay._apply_win_styles(w)
+        mac.stack([w.hwnd for w in windows])
     if not IS_WIN:
         return
     for w in windows:

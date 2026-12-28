@@ -186,7 +186,8 @@ class Net(nn.Module):
 
     def forward(self, floats, cards, tokens=N_TOKENS):
         """floats [B, NET_FLOATS or more], cards [B, OBS_CARDS] (long) -> policy logits [B, 245], value logits [B, 8],
-        damage logits [B, DAMAGE_BINS], how far a guide will be kept to [B]."""
+        damage logits [B, DAMAGE_BINS], how far a guide will be kept to, or how much the board will yet grow
+        (tcai.ppo --heed, --growth) [B]."""
         return self.answer(self.read(floats, cards, tokens))
 
     def answer(self, h):

@@ -1,9 +1,9 @@
 """Silent updates from signed releases.
 
 A release has a manifest, latest.json: {"body": "<JSON text>", "sig": "<hex Ed25519 signature of
-the body>"}, the body {"version", "file", "size", "sha256", "python", "runtime", "full", "node", "net"}. Only a
+the body>"}, the body {"version", "file", "size", "sha256", "python", "runtime", "full", "node", "net", "mac"}. Only a
 body signed by a key in RELEASE_KEYS counts, so a node or mirror serving releases can withhold one
-but not alter it. It names up to four zips, all checked against the size and SHA-256 it gives:
+but not alter it. It names up to six zips, all checked against the size and SHA-256 it gives:
 
 - "file", the update: the program folder's files (TOP) and BUILD, run by any Python of at least
   "python". The update holds nothing else, so overlays that run on a Python of their own take it too.
@@ -18,6 +18,9 @@ but not alter it. It names up to four zips, all checked against the size and SHA
 - "net" ({"file", "size", "sha256", "holds"}), the advisor's network, many times the size of the program: "holds" is
   the SHA-256 of the network itself, and only an overlay that has another one, or none, fetches it. It goes in use
   together with the version that names it, and back with it. The full download has it too.
+- "mac" ({"file", "size", "sha256", "full"}), the same two for macOS: the update with its simulator, and the download
+  for new players, TavernCompass.app (tools/macapp.py). Its Python stays the app's: a release that needs a newer one
+  than "python" says is not for that app any more, and the player downloads the new app.
 
 This thread fetches the manifest and what it needs, checks it and every path in it, and unpacks
 the program into ROOT/.update/<version>/, writing the version into ROOT/.update/ready, and a runtime
@@ -53,7 +56,7 @@ RELEASE_KEYS = ("5e7144a72baf3fa80375316b9b413e4b1417540f2fc7e84f706a5e07173bae8
 REPO = "https://github.com/lihan3238/TavernCompass/releases"
 # What the update may hold: the program folder's top-level entries, nothing else.
 TOP = {"taverncompass", "guides", "TavernCompass.pyw", "run-console.bat", "README.md", "LICENSE",
-       "bgsim.exe", "NOTICE.txt", "advisor.safetensors", "BUILD"}
+       "bgsim.exe", "bgsim", "NOTICE.txt", "advisor.safetensors", "BUILD"}
 NET = "advisor.safetensors"
 FOLDER = "TavernCompass"  # the full download's one top-level folder
 RUNTIMES = "runtime"  # in the program folder: runtime/<id>/, and the launcher's current, ready, trial, bad
@@ -112,7 +115,7 @@ def manifest_body(manifest: dict, keys=None) -> dict | None:
         if not any(ed25519.verify(bytes.fromhex(k), body.encode(), sig) for k in keys):
             return None
         rel = json.loads(body)
-        full, rid, node, net = rel.get("full"), rel.get("runtime"), rel.get("node"), rel.get("net")
+        full, rid, node, net, mac = rel.get("full"), rel.get("runtime"), rel.get("node"), rel.get("net"), rel.get("mac")
         ok = (isinstance(rel.get("version"), str) and version_key(rel["version"]) > (0,)
               and _file_ok(rel) and isinstance(rel.get("size"), int) and 0 < rel["size"] <= MAX_SIZE
               and (full is None or isinstance(full, dict) and _file_ok(full) and isinstance(full.get("size"), int)
@@ -121,10 +124,19 @@ def manifest_body(manifest: dict, keys=None) -> dict | None:
                    and 0 < node["size"] <= MAX_SIZE)
               and (net is None or isinstance(net, dict) and _file_ok(net) and isinstance(net.get("size"), int)
                    and 0 < net["size"] <= MAX_SIZE and isinstance(net.get("holds"), str))
+              and (mac is None or all(isinstance(f, dict) and _file_ok(f) and isinstance(f.get("size"), int) and 0 < f["size"] <= most
+                                      for f, most in ((mac, MAX_SIZE), (mac.get("full"), MAX_FULL))))
               and (rid is None or full is not None and isinstance(rid, str) and RUNTIME_ID.fullmatch(rid)))
         return rel if ok else None
     except (KeyError, TypeError, ValueError, AttributeError):
         return None
+
+
+def for_mac(rel: dict) -> dict | None:
+    """The release as the Mac app sees it: its own update in place of the Windows one, and no runtime."""
+    if rel.get("mac") is None:
+        return None
+    return {**{k: v for k, v in rel.items() if k != "runtime"}, **rel["mac"]}
 
 
 def entries(z: zipfile.ZipFile, folder: str = "") -> dict[str, zipfile.ZipInfo]:
@@ -166,6 +178,8 @@ def _extract(z: zipfile.ZipFile, files: dict[str, zipfile.ZipInfo], dest: Path):
         out.parent.mkdir(parents=True, exist_ok=True)
         with z.open(info) as src, open(out, "wb") as dst:
             shutil.copyfileobj(src, dst)
+        if path == "bgsim":  # a program, on macOS
+            out.chmod(0o755)
 
 
 def unpack(data: bytes, rel: dict, upd: Path, full: bool = False) -> Path:
@@ -279,11 +293,13 @@ def fetch(url: str, limit: int, version: str, timeout: float = 30) -> bytes:
 def restart(root: Path = ROOT) -> None:
     """Start the launcher again, once this process has gone, to apply a staged release or speak another language; the
     caller then quits."""
-    exe = Path(sys.executable)
+    from .follow import mac_app
+    exe, app = Path(sys.executable), mac_app()
     if (exe.parent / "pythonw.exe").exists():  # not a console window, even from run-console.bat
         exe = exe.parent / "pythonw.exe"
     flags = 0x00000008 | 0x00000200 if sys.platform == "win32" else 0  # DETACHED_PROCESS, NEW_PROCESS_GROUP
-    subprocess.Popen([str(exe), str(root / "TavernCompass.pyw"), "--now", *sys.argv[1:], "--after",
+    subprocess.Popen([*(["/usr/bin/open", "-n", "-g", str(app), "--args"] if app else [str(exe)]),  # TavernCompass.pyw's start
+                      str(root / "TavernCompass.pyw"), "--now", *sys.argv[1:], "--after",
                       str(os.getpid())], cwd=str(root), creationflags=flags, close_fds=True)  # the overlay, not a waiter
 
 
@@ -365,6 +381,8 @@ class Updater:
                 if getattr(e, "code", None) != 404:  # a node without releases says 404
                     self._log(f"{murl}: {e!r}")
                 continue
+            if rel is not None and sys.platform == "darwin":
+                rel = for_mac(rel)
             if rel is None:
                 continue
             newer = version_key(rel["version"]) > version_key(self.version) and rel["version"] not in bad

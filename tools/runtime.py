@@ -67,14 +67,14 @@ def boot_files(rid: str, files: dict[str, bytes], tag: str = TAG) -> dict[str, b
             "vcruntime140.dll": files["vcruntime140.dll"], f"{tag}._pth": boot_pth(rid, tag).encode()}
 
 
-def fetch(name: str, sha: str, cache: Path) -> bytes:
-    path = cache / name.rsplit("/", 1)[-1]
+def fetch(url: str, sha: str, cache: Path) -> bytes:
+    path = cache / url.rsplit("/", 1)[-1]
     if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == sha:
         return path.read_bytes()
-    with urllib.request.urlopen(FTP + name, timeout=120) as r:
+    with urllib.request.urlopen(url, timeout=120) as r:
         data = r.read()
     if hashlib.sha256(data).hexdigest() != sha:
-        raise SystemExit(f"{FTP + name} does not match its pinned SHA-256")
+        raise SystemExit(f"{url} does not match its pinned SHA-256")
     cache.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
     return data
@@ -85,7 +85,7 @@ def tcltk_files(cache: Path) -> dict[str, bytes]:
     sha = SOURCES["amd64/tcltk.msi"]
     done = cache / f"tcltk-{sha[:12]}"
     if not done.is_dir():
-        msi = fetch("amd64/tcltk.msi", sha, cache)
+        msi = fetch(FTP + "amd64/tcltk.msi", sha, cache)
         tool = os.environ.get("MSIEXTRACT") or shutil.which("msiextract")
         if not tool:
             raise SystemExit("extracting tcltk.msi needs msiextract (apt install msitools), once: it is cached after")
@@ -128,7 +128,7 @@ def build(cache: Path = CACHE) -> tuple[str, dict[str, bytes]]:
     """The runtime's id and its files (paths inside runtime/<id>/)."""
     name = f"python-{PYTHON}-embed-amd64.zip"
     files: dict[str, bytes] = {}
-    with zipfile.ZipFile(io.BytesIO(fetch(name, SOURCES[name], cache))) as z:
+    with zipfile.ZipFile(io.BytesIO(fetch(FTP + name, SOURCES[name], cache))) as z:
         for info in z.infolist():
             if not info.is_dir() and info.filename not in DROP_FILES:
                 files[info.filename] = z.read(info)

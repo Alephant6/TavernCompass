@@ -3,7 +3,7 @@
 ## 待做，按价值排序
 
 1. **出牌 AI**：升本比真人慢，后期能到哪还不知道。进展和计划在 [ai/EXPERIMENTS.md](../ai/EXPERIMENTS.md)。
-2. **模拟输入还缺的**：卡面和日志都不写计数的英雄技能（写了的由 `sim/src/side.rs` 的 `power_counter` 反推）。日志里会变而我们没读的，用 `tools/unread.py` 列。
+2. **模拟输入还缺的**：卡面和日志都不写计数的英雄技能（写了的由 `sim/src/side.rs` 的 `power_counter` 反推）。日志里会变而我们没读的，用 `tools/unread.py` 列。时空扭曲卷轴变过以后还会继续变，接手时没带上（`HandCard.evolves`）；网络看不到这一项，建议也只推演到回合结束，所以不影响建议；训练里从真人局面接着打的那一半座位会少掉它，牌少见，影响小。
 3. **悬停卡补全**：对手的神明（`SecretDeityDnt` 的 `BACON_EVOLUTION_CARD_ID`）、投降或掉线（tag 3479）、饰品和任务奖励。
 4. **边界情形实测**：
    - 双人模式（`GT_BATTLEGROUNDS_DUO*`）：名次按队伍 1–4；排行榜位置 = 队伍名次 × 2 − `BACON_DUO_PLAYER_FIGHTS_FIRST_NEXT_COMBAT`。
@@ -16,6 +16,7 @@
 
 - 给“同一大厅有别人作证”的对局加权：造假的人自己就能凑齐几个证人，理由见 [decentralization.md](decentralization.md)。
 - 悬停是哪个头像：光标位置已经够用。
+- Mac 上读内存（要管理员授权）；Intel 芯片的 Mac。
 - 排位分数（没有玩家在意，2026-12-26 去掉）；对手昵称、双人模式队友的阵容。
 - “断线重连”跳过动画：在干预连接。
 - 引擎还原不了的不猜：异常规则、对手的神明大小。

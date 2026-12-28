@@ -1,4 +1,4 @@
-"""The overlay follows Hearthstone (Windows). A waiting launcher (TavernCompass.pyw's Waiter) starts
+"""The overlay follows Hearthstone (Windows and macOS). A waiting launcher (TavernCompass.pyw's Waiter) starts
 it when Hearthstone starts, and it quits once Hearthstone has closed, so it runs as long as the game
 does. It quits only with following on (config.json, right-click menu) and a waiter running to start it
 again; otherwise it stays until it is closed."""
@@ -9,12 +9,16 @@ import sys
 import time
 from pathlib import Path
 
+from .config import APP_DIR
+
 FOLLOW = "follow_hearthstone"  # config.json; TavernCompass.pyw reads the same key
-WAITER = "Local\\TavernCompassWaiter"  # the waiter's mutex (TavernCompass.pyw)
+WAITER = "Local\\TavernCompassWaiter"  # the waiter's mutex (TavernCompass.pyw), on macOS the lock it holds:
+WAITER_LOCK = APP_DIR / "TavernCompassWaiter.lock"
 GRACE = 20  # seconds without a Hearthstone process before the overlay quits
 EVERY = 5  # seconds between looks
 ROOT = Path(__file__).resolve().parent.parent
 IS_WIN = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
 
 if IS_WIN:
     import ctypes
@@ -27,11 +31,43 @@ if IS_WIN:
 
 
 def available(root: Path = ROOT) -> bool:
-    """Whether this copy follows Hearthstone at all: on Windows, and not a git checkout (dev runs)."""
-    return IS_WIN and not (root / ".git").exists()
+    """Whether this copy follows Hearthstone at all: on Windows and in the Mac app, and not a git checkout (dev runs)."""
+    return (IS_WIN or mac_app() is not None) and not (root / ".git").exists()
+
+
+def mac_app() -> Path | None:
+    """The Mac app this Python is in, if it is."""
+    p = Path(sys.executable)
+    return p.parents[2] if IS_MAC and p.parent.name == "MacOS" and p.parents[2].suffix == ".app" else None
+
+
+def game_running() -> bool:
+    """Whether a Hearthstone runs (yes where nobody can tell: development)."""
+    if IS_WIN:
+        from . import memory
+        return memory.find_pid() is not None
+    if IS_MAC:
+        from . import mac
+        return mac.find_pid() is not None
+    return True
+
+
+def locked(path: Path) -> bool:
+    """Whether another process holds the lock on this file (TavernCompass.pyw's take_mutex)."""
+    import fcntl
+    try:
+        with open(path) as f:
+            fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return False
 
 
 def waiter_running() -> bool:
+    if IS_MAC:
+        return locked(WAITER_LOCK)
     if not IS_WIN:
         return False
     h = _k32.OpenMutexW(0x00100000, False, WAITER)  # SYNCHRONIZE: only to see that it is there
@@ -48,7 +84,7 @@ def start_waiter(root: Path = ROOT):
     if (exe.parent / "pythonw.exe").exists():
         exe = exe.parent / "pythonw.exe"
     subprocess.Popen([str(exe), str(root / "TavernCompass.pyw"), *sys.argv[1:]], cwd=str(root),
-                     creationflags=0x00000008 | 0x00000200 if IS_WIN else 0, close_fds=True)
+                     creationflags=0x00000008 | 0x00000200 if IS_WIN else 0, start_new_session=not IS_WIN, close_fds=True)
 
 
 class Leave:

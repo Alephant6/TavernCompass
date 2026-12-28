@@ -30,7 +30,7 @@ def of_games(path, held=False, good=False):
 
 class Positions:
     """The positions that games of `arenas` begin from. By `error`, each as often as the network misjudges it: the place it foretells
-    there, set right by turn, against how its games from there ended, what luck explains taken off. One it has learnt makes room."""
+    there, set right by turn, against how its games from there ended, as far as that is known to be no luck. One it has learnt makes room."""
     FADES = 0.97  # a round: the network that played the older games was another
     EVEN = 0.25  # the share of the games that is drawn evenly all the same
     BANDS = (1, 5, 7, 9, 11, 13)  # the turns that each stretch begins with
@@ -42,7 +42,7 @@ class Positions:
         self.built = np.array([a.set_positions(self.states, even) for a in arenas][0])
         self.band = np.digitize([r["turn"] for r in rows], self.BANDS) - 1
         self.n, self.sum, self.squares = np.zeros((3, len(rows)))
-        self.off, self.seen = np.zeros(len(rows)), None
+        self.seen = None
 
     def look(self, table, net, L):
         """What a network is shown in each position, against some draws of opponents; `table`: an arena for single games (`once`) without any."""
@@ -80,12 +80,16 @@ class Positions:
             w = known & (self.band == b) & np.isfinite(said)
             if w.sum() >= 12:
                 gap[w] = place[w] - np.polyval(np.polyfit(said[w], place[w], 1, w=self.n[w] ** 0.5), said[w])
-        self.off = np.where(np.isfinite(gap), np.maximum(gap ** 2 - luck / np.maximum(self.n, 1e-9), 0), np.nan)
-        true = float(np.nanmean(gap ** 2 - luck / np.maximum(self.n, 1e-9)))  # the error of all of them: below 0 it is all luck
+        w = np.isfinite(gap)
+        blur = luck / np.maximum(self.n, 1e-9)  # what luck alone makes of the mean of so many games
+        true = max(float((self.n * (gap ** 2 - blur))[w].sum() / self.n[w].sum()), 0.0)  # the square of the network's error, over all of them
         if self.error and true > 0:
-            off = np.where(np.isnan(self.off), np.nanmean(self.off), self.off) * self.built  # one not known yet: as the others
+            sure = true / (true + blur)  # how much of what is seen of a position is its own; of one that is not known yet nothing
+            off = np.where(w, (sure * np.nan_to_num(gap)) ** 2 + true * (1 - sure), true) * self.built
             weights = self.EVEN * self.built / self.built.sum() + (1 - self.EVEN) * off / off.sum()
-            for a in self.arenas:
-                a.weigh_positions(weights.tolist())
             out["most"] = round(float(np.sort(weights)[-len(weights) // 10:].sum()), 2)  # the share of the tenth that comes most
-        return {**out, "bias": round(float(np.nanmean(place[known] - said[known])), 2), "off": round(max(true, 0) ** 0.5, 3)}
+        else:
+            weights = self.built / self.built.sum()
+        for a in self.arenas:
+            a.weigh_positions(weights.tolist())
+        return {**out, "bias": round(float(np.nanmean(place[known] - said[known])), 2), "off": round(true ** 0.5, 3)}

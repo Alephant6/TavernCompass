@@ -3,9 +3,13 @@
 //! The weights are laid out once, as the network loads, the way the product reads them: panels of 16
 //! outputs, input by input. (A general sgemm lays them out anew at every call, which for the few rows of a
 //! search costs as much as the product.) Six rows by one panel is what the registers of a CPU with AVX2
-//! hold; an older one runs the same loops as the compiler makes them.
+//! hold, and of an ARM one (Macs); an older one runs the same loops as the compiler makes them.
 
+#[cfg(target_arch = "aarch64")]
+use std::arch::aarch64::{vaddq_f32, vdupq_n_f32, vfmaq_n_f32, vld1q_f32, vst1q_f32};
+#[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::{_mm256_add_ps, _mm256_broadcast_ss, _mm256_fmadd_ps, _mm256_load_ps, _mm256_loadu_ps, _mm256_setzero_ps, _mm256_storeu_ps};
+#[cfg(target_arch = "x86_64")]
 use std::sync::LazyLock;
 
 /// Outputs in a panel, and the rows done at a time.
@@ -13,6 +17,7 @@ const WIDE: usize = 16;
 const TALL: usize = 6;
 
 /// Whether this CPU has AVX2 and FMA (all since 2013).
+#[cfg(target_arch = "x86_64")]
 pub static AVX2: LazyLock<bool> = LazyLock::new(|| is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma"));
 
 #[repr(C, align(32))]
@@ -41,7 +46,10 @@ impl Panels {
     /// y[rows × out] += x[rows × inp] wᵀ
     pub fn add(&self, x: &[f32], rows: usize, y: &mut [f32]) {
         assert!(x.len() >= rows * self.inp && y.len() >= rows * self.out);
-        let avx2 = *AVX2;
+        #[cfg(target_arch = "x86_64")]
+        let tiles = *AVX2;
+        #[cfg(not(target_arch = "x86_64"))]
+        let tiles = cfg!(target_arch = "aarch64"); // every one has NEON
         for (p, panel) in self.lines.chunks_exact(self.inp).enumerate() {
             let at = p * WIDE;
             let n = (self.out - at).min(WIDE);
@@ -49,9 +57,9 @@ impl Panels {
                 let tall = (rows - r).min(TALL);
                 let x = &x[r * self.inp..(r + tall) * self.inp];
                 let mut sums = [[0.0f32; WIDE]; TALL];
-                // SAFETY: `avx2` says the CPU has what the functions are compiled for.
+                // SAFETY: `tiles` says the CPU has what the functions are compiled for.
                 match tall {
-                    _ if !avx2 => plain(x, panel, &mut sums),
+                    _ if !tiles => plain(x, panel, &mut sums),
                     1 => unsafe { tile::<1>(x, panel, &mut sums) },
                     2 => unsafe { tile::<2>(x, panel, &mut sums) },
                     3 => unsafe { tile::<3>(x, panel, &mut sums) },
@@ -68,6 +76,7 @@ impl Panels {
 }
 
 /// `ROWS` rows of x (one after the other) by one panel.
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 fn tile<const ROWS: usize>(x: &[f32], panel: &[Line], sums: &mut [[f32; WIDE]; TALL]) {
     let inp = panel.len();
@@ -95,7 +104,37 @@ fn tile<const ROWS: usize>(x: &[f32], panel: &[Line], sums: &mut [[f32; WIDE]; T
     }
 }
 
-/// The same without AVX2.
+/// The same with NEON's registers of 4: 24 of the 32 hold the sums.
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+fn tile<const ROWS: usize>(x: &[f32], panel: &[Line], sums: &mut [[f32; WIDE]; TALL]) {
+    let inp = panel.len();
+    assert!(x.len() == ROWS * inp && ROWS <= TALL);
+    let mut quarter = [[vdupq_n_f32(0.0); 4]; ROWS];
+    for (i, w) in panel.iter().enumerate() {
+        // SAFETY: a line is 16 floats; x holds ROWS × inp.
+        unsafe {
+            let w: [_; 4] = std::array::from_fn(|k| vld1q_f32(w.0.as_ptr().add(4 * k)));
+            for (r, q) in quarter.iter_mut().enumerate() {
+                let v = *x.get_unchecked(r * inp + i);
+                for (q, w) in q.iter_mut().zip(w) {
+                    *q = vfmaq_n_f32(*q, w, v);
+                }
+            }
+        }
+    }
+    for (q, sum) in quarter.iter().zip(sums) {
+        // SAFETY: a row of sums is 16 floats.
+        unsafe {
+            for (k, v) in q.iter().enumerate() {
+                let to = sum.as_mut_ptr().add(4 * k);
+                vst1q_f32(to, vaddq_f32(vld1q_f32(to), *v));
+            }
+        }
+    }
+}
+
+/// The same with the registers the compiler picks.
 fn plain(x: &[f32], panel: &[Line], sums: &mut [[f32; WIDE]; TALL]) {
     for (row, sum) in x.chunks_exact(panel.len()).zip(sums) {
         for (v, w) in row.iter().zip(panel) {

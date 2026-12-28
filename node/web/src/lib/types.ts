@@ -23,10 +23,15 @@ export interface Site {
 }
 
 /** The overlay release this site mirrors (/release/latest.json). */
-export interface Release {
-	version: string;
+export interface Zip {
 	file: string;
 	size: number;
+}
+
+export interface Release {
+	version: string;
+	windows: Zip;
+	mac: Zip;
 }
 
 export interface Hero {

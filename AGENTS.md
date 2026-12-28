@@ -20,7 +20,7 @@
 | 训练 `ai/` | `ai/README.md`；**提新想法之前先搜 `ai/EXPERIMENTS.md`**：试过的、正在试的、想到还没试的都在那里；**开练之前**过它的“开练之前”四关 |
 | 社区条目、节点接口、上传的字段 | `docs/protocol.md`；取舍在 `docs/decentralization.md`；开站和网页在 `node/README.md` |
 | 攻略：格式；来源、检查、去留；评级 | `docs/guide-format.md`；`docs/guide-research.md`；`docs/comp-rating.md` |
-| 发布、自动更新、随炉石启动 | `docs/release.md` |
+| 发布、自动更新、随炉石启动、Mac 的程序包 | `docs/release.md` |
 | 在 Windows 上部署、实测、看一局打得对不对 | `tools/remote/README.md`；维护者本机的流程在不进仓库的 `AGENTS.local.md` |
 | 参考别的项目、换数据来源；加功能 | `docs/sources.md`；`docs/roadmap.md`（待做和不做的） |
 
@@ -35,7 +35,7 @@
 
 - **只读日志、本机文件和游戏内存，不写内存，不注入，不干预客户端的连接。** 对局状态来自 `Power.log`。
   - 炉石的文件里唯一写的是日志设置，只改 `docs/log-rules.md` 列出的那几个键（`logwatch.fix_log_config`）。
-  - 内存只用 `memory.py` 读（进程只开 `PROCESS_VM_READ`），只读游戏界面上显示、日志里没有的：本局 5 个种族。加读别的之前先确认游戏界面上显示它；游戏不给玩家看的（比如 `m_raceCounts`）不读。
+  - 内存只在 Windows 上、只用 `memory.py` 读（进程只开 `PROCESS_VM_READ`），只读游戏界面上显示、日志里没有的：本局 5 个种族。加读别的之前先确认游戏界面上显示它；游戏不给玩家看的（比如 `m_raceCounts`）不读。
 - **不用未授权的统计**：全局统计只来自玩家自己的 `hero_stats.json` 或社区节点，其余只用本机战绩。
 - **不照抄无许可或 GPL 的代码**，参考项目的代码不进仓库、不运行。
 - **隐私**：
@@ -59,4 +59,4 @@
 | 界面 | `tools/preview.py` 出图，中英文（`--lang en`）都亲眼看一遍；网页在手机宽度也看一遍 |
 | 新情形（双人、投降、重随、观战） | 先用 `tools/make_fixture.py` 把那局做成匿名夹具，再加测试 |
 | 社区的账、同步、节点发现（`commons/`、`node/compassnode/`） | `tools/rehearse.py`，用法见 `docs/decentralization.md` 的“演练” |
-| 只在 Windows 上跑的（`IS_WIN` 分支、窗口句柄） | 让同一段 Python 逻辑在 Linux 上执行一遍；在 Windows 上跑起来后马上看 `%APPDATA%\TavernCompass\error.log` |
+| 只在 Windows 或 Mac 上跑的（`IS_WIN`、`IS_MAC` 分支、窗口句柄） | 让同一段 Python 逻辑在 Linux 上执行一遍；在那个系统上跑起来后马上看它的 `error.log`；碰窗口的，切走再切回游戏看一遍 |

@@ -4,7 +4,7 @@
 	import { count } from '#lib/format.ts';
 	import Download from '#lib/components/Download.svelte';
 	import Stat from '#lib/components/Stat.svelte';
-	import { DEFAULT_SITE, NODE_README, PROTOCOL, RELEASES } from '#lib/links.ts';
+	import { CONFIG, DEFAULT_SITE, NODE_README, PROTOCOL, RELEASES } from '#lib/links.ts';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -25,7 +25,7 @@
 	// Texts with a file name, a setting or a link inside.
 	const install = words(
 		t(
-			'酒馆罗盘是炉石传说酒馆战棋的开源浮窗（Windows）：出牌建议、致命提醒、战斗模拟、对手阵容、流派攻略提示。下载后解压， 双击文件夹里的 {x}，不用另装 Python。'
+			'酒馆罗盘是炉石传说酒馆战棋的开源浮窗（Windows 和 Mac）：出牌建议、致命提醒、战斗模拟、对手阵容、流派攻略提示，不用另装 Python。下载后解压。 Windows：双击文件夹里的 {x}。 Mac（M 系列芯片）：把它拖进“应用程序”再打开，第一次要到“系统设置”的“隐私与安全性”里点“仍要打开”。'
 		)
 	);
 	const connected = words(
@@ -55,7 +55,7 @@
 </section>
 
 <div class="panel tiles">
-	<Stat label={t('对局')} value={count(totals.games)} sub={t('玩家匿名上传')} />
+	<Stat label={t('对局记录')} value={count(totals.games)} sub={t('玩家匿名上传，同一局可能有几份')} />
 	<Stat label={t('攻略')} value={count(totals.guides)} sub={t('含已淘汰的')} />
 	<Stat label={t('同步的社区站')} value={totals.peers} />
 </div>
@@ -70,7 +70,9 @@
 					{install[0]}<code>{t('酒馆罗盘.exe')}</code>{install[1]}
 				</p>
 				<p class="row">
-					<Download release={data.release} gold /><a class="link" href={RELEASES}>{t('GitHub 发布页')}</a>
+					<Download release={data.release} gold other /><a class="link" href={RELEASES}>
+						{t('GitHub 发布页')}
+					</a>
 				</p>
 			</li>
 			<li>
@@ -83,7 +85,7 @@
 					<p>
 						{connect[0]}<a class="link" href={DEFAULT_SITE}>
 							{DEFAULT_SITE.replace('https://', '')}
-						</a>{connect[1]}<code>%APPDATA%\TavernCompass\config.json</code>{connect[2]}
+						</a>{connect[1]}<code>{CONFIG}</code>{connect[2]}
 					</p>
 					<pre><code>"nodes": ["{DEFAULT_SITE}", "{origin}"]</code></pre>
 				{/if}

@@ -25,7 +25,8 @@
 - **Only what you can't see or work out in time.** Nothing the game already shows, such as turn, health or tier.
 - **No spoilers.** Combat results change only after the fight has played out on screen.
 - **Out of the way.** Shown only while Hearthstone is in front, and never takes the focus. Updates install between games and roll back by themselves if they fail.
-- **Read-only.** It reads the game's own log and, from memory, the lobby's five tribes, which the game shows anyway. It writes nothing into the game, injects nothing, and leaves the connection alone.
+- **Windows and Mac.** The Mac needs Apple silicon and macOS 12 or later.
+- **Read-only.** It reads the game's own log and, on Windows, from memory, the lobby's five tribes, which the game shows anyway. It writes nothing into the game, injects nothing, and leaves the connection alone.
 - **The data belongs to players.** Free, open source, no ads. Every overlay keeps its own copy of the guides and recent games, so nothing depends on one company's server.
 
 ## Features
@@ -62,7 +63,7 @@ Every community site keeps what it takes in as a signed log in which each page c
 
 **Your games are uploaded anonymously by default.** They count in the stats and guide ratings and help train the advisor. A record holds no nickname, account or exact time. Nothing in it links your games to each other.
 
-Settings are in `%APPDATA%\TavernCompass\config.json`:
+Settings are in `%APPDATA%\TavernCompass\config.json`, on a Mac in `~/Library/Application Support/TavernCompass/config.json`:
 
 | Setting | What it does |
 | --- | --- |
@@ -74,11 +75,13 @@ Settings are in `%APPDATA%\TavernCompass\config.json`:
 
 `run-console.bat --share-preview` prints what would be sent.
 
-Guides are plain text files in `%APPDATA%\TavernCompass\guides\`. The keys work in English (`Comp:`, `Tribes:`, `Core:`, `Support:`, `Early:`, `Trinkets:`, `Heroes:`, `Timing:`, `Tips:`), and so do card names. The site's "Publish a guide" page checks them as you type.
+Guides are plain text files in the `guides` folder beside `config.json`. The keys work in English (`Comp:`, `Tribes:`, `Core:`, `Support:`, `Early:`, `Trinkets:`, `Heroes:`, `Timing:`, `Tips:`), and so do card names. The site's "Publish a guide" page checks them as you type.
 
 ## Install
 
-You need Windows, but not Python or administrator rights.
+You need neither Python nor administrator rights.
+
+### Windows
 
 1. Get `TavernCompass-<version>.zip` (about 19 MB) from the [community site](https://bg.lihan3238.com) or [Releases](https://github.com/lihan3238/TavernCompass/releases). The small file with `-update` in its name is for automatic updates.
 2. Unzip it somewhere you can write to, such as `D:\`, but not in `Program Files`.
@@ -92,15 +95,32 @@ If something goes wrong, look at `%APPDATA%\TavernCompass\error.log`.
 
 `酒馆罗盘.exe` is Python's own signed `pythonw.exe` under another name.
 
+### Mac
+
+For Apple silicon and macOS 12 or later. Tested full screen on an M1 MacBook Air with macOS 27 and the Chinese client.
+
+1. Get `TavernCompass-<version>-mac.zip` from the [community site](https://bg.lihan3238.com) ("For Mac") or [Releases](https://github.com/lihan3238/TavernCompass/releases). The one with `-mac-update` in its name is for automatic updates.
+2. Unzip it, **move TavernCompass to the Applications folder**, and open it from there.
+3. The first time, macOS says it cannot verify the app, because we have no paid Apple developer certificate. Click Done, then go to System Settings, Privacy & Security, scroll down to TavernCompass and click Open Anyway. You only do this once.
+
+From then on it opens and closes with Hearthstone, as on Windows. It has no Dock icon; right-click the overlay for its menu. What differs:
+
+- It never reads the game's memory. Tribes are told from the cards seen, so the first turns may miss some.
+- Settings, guides and `error.log` are in `~/Library/Application Support/TavernCompass`.
+- Updates replace the overlay but not the Python inside the app. If that ever has to change, you download the app again.
+- To uninstall, turn off "Open and close with Hearthstone" in the menu, then move the app to the Trash.
+
+If Hearthstone fails to start right after you installed Battle.net, or the overlay finds no log: the installer starts Battle.net with the wrong rights. Quit Battle.net and Hearthstone completely, then open Battle.net from Applications.
+
 ## Safety
 
-The five tribes of a lobby are not in the log, so the overlay reads them from the game's memory, as HDT and Firestone do. It reads nothing else there. The Chinese client's terms forbid programs that read game data at all, and other regions have terms of their own. We know of no announced ban for using HDT or Firestone, but the risk is yours to judge. "Detect lobby tribes" in the right-click menu turns it off; tribes are then told from the cards seen.
+This is about Windows only. The five tribes of a lobby are not in the log, so the overlay reads them from the game's memory, as HDT and Firestone do. It reads nothing else there. The Chinese client's terms forbid programs that read game data at all, and other regions have terms of their own. We know of no announced ban for using HDT or Firestone, but the risk is yours to judge. "Detect lobby tribes" in the right-click menu turns it off; tribes are then told from the cards seen.
 
 ## Known limits
 
 - Developed and tested on the Chinese client. Patches there have had the same content as on the global servers so far, and cards are read by id, so other regions should work, but nobody has confirmed it yet. Reports are welcome.
 - The simulation leaves out trinkets, quest rewards and anomalies.
-- Duos has not been tested in real games.
+- Duos has not been tested in real games, nor the Mac app with the game in a window.
 - After a Unity upgrade of Hearthstone, reading tribes may stop until the next update.
 
 ## Contributing

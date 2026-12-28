@@ -47,7 +47,7 @@ def listed(names) -> str:
 
 def preferred(cfg: dict, game: str | None = None) -> str:
     """config.json's "language"; without one that of the game (`logwatch.game_locale`), whose names are on the screen beside
-    ours; else that of Windows (elsewhere Chinese: development)."""
+    ours; else that of the system (elsewhere Chinese: development)."""
     if cfg.get("language") in (ZH, EN):
         return cfg["language"]
     if game:
@@ -55,4 +55,7 @@ def preferred(cfg: dict, game: str | None = None) -> str:
     if sys.platform == "win32":
         import ctypes
         return ZH if ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF == 0x04 else EN  # LANG_CHINESE
+    if sys.platform == "darwin":
+        from . import mac
+        return ZH if mac.language().startswith("zh") else EN
     return EN if os.environ.get("TC_LANG") == EN else ZH

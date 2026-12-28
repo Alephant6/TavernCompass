@@ -5,7 +5,7 @@
 ## 日志文件
 
 - **只跟名字最大的 `Logs\Hearthstone_<时间>` 目录**，否则会把旧对局当直播重放。客户端退出时 `Power.log` 改名为 `Power_old.log`。
-- **日志设置**：`log.config` 的 `[Power]` 需要 `LogLevel=1`、`FilePrinting=True`、`Verbose=True`；安装目录的 `client.config` 还要有 `[Log]` `FileSizeLimit.Int=-1`（HDT 和 Firestone 都写），否则 `Power.log` 到约 10 MB 就不再写，浮窗停在那一刻。
+- **日志设置**：`log.config` 的 `[Power]` 需要 `LogLevel=1`、`FilePrinting=True`、`Verbose=True`；安装目录的 `client.config` 还要有 `[Log]` `FileSizeLimit.Int=-1`（HDT 和 Firestone 都写），否则 `Power.log` 到约 10 MB 就不再写，浮窗停在那一刻。`log.config` 在 `%LOCALAPPDATA%\Blizzard\Hearthstone`，Mac 在 `~/Library/Preferences/Blizzard/Hearthstone`；Mac 的日志格式和目录结构与 Windows 一样。
 - **意外中断**：客户端崩溃或退出时日志就停在那里；再启动会新建目录，`Power.log` 要到进了对局才有。新目录一出现就算客户端重启了，没打完的对局标为 `interrupted`；重连回同一局就接着显示（`GameResumed`），进了别的对局，旧的那局不入库（`tests/test_tail.py`）。
 - **重连**（夹具 `bg_reconnect`）：同一 `GAME_SEED` 再来一个 CREATE_GAME，重发全部状态。HDT 把重连时刻记成这局的 StartTime，按开局时间找 HDT 记录时要把重连时刻也算上。重连后 `DebugPrintGame` 列出的本方名字可能和后面各行用的不是同一个（见过一次），所以同一局里本方用过的名字都算本方（`Game.own_names`），否则金币会记到对手的占位玩家头上。
 - **一份日志有多局**：按 CREATE_GAME 分段，本方 PlayerID 每局都会变。`GAME_SEED` 每局唯一，是数据库主键。

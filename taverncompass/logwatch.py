@@ -3,16 +3,18 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import time
 from pathlib import Path
 
 from .i18n import t
 
+IS_MAC = sys.platform == "darwin"
 DEFAULT_HS_DIRS = [
     r"C:\Program Files (x86)\Hearthstone",
     r"C:\Program Files\Hearthstone",
     r"D:\Hearthstone",
-]
+] if not IS_MAC else ["/Applications/Hearthstone", str(Path.home() / "Applications/Hearthstone")]
 
 
 def find_hs_dir(configured: str | None = None) -> Path | None:
@@ -125,6 +127,14 @@ LOG_CONFIG = {"Power": {"LogLevel": "1", "FilePrinting": "True", "Verbose": "Tru
 CLIENT_CONFIG = {"Log": {"FileSizeLimit.Int": "-1"}}  # client.config in the game's folder
 
 
+def log_config_path() -> Path | None:
+    """The player's log.config; None where there is no Hearthstone client (development)."""
+    if IS_MAC:
+        return Path.home() / "Library/Preferences/Blizzard/Hearthstone/log.config"
+    base = os.environ.get("LOCALAPPDATA")
+    return Path(base) / "Blizzard" / "Hearthstone" / "log.config" if base else None
+
+
 def _set_ini(path: Path, want: dict) -> bool:
     """Put want's {section: {key: value}} into an ini-style file and keep every other line;
     True when the file had to change."""
@@ -136,7 +146,7 @@ def _set_ini(path: Path, want: dict) -> bool:
             text = f.read()
     except FileNotFoundError:
         text = ""
-    nl = "\n" if "\n" in text and "\r\n" not in text else "\r\n"  # the game's own files use CRLF
+    nl = "\n" if "\r\n" not in text and ("\n" in text or IS_MAC) else "\r\n"  # the game's own files use CRLF on Windows
     out, section, done = [], None, {s: set() for s in want}
 
     def finish(sec):  # the section's wanted keys it did not have, at its end
@@ -171,8 +181,8 @@ def fix_log_config(hs_dir: Path | None = None) -> list[Path]:
     no size limit in client.config. Only those keys change. Returns the files written; one it may
     not write (no rights to the game's folder) stays as it is, and log_config_problem says so."""
     targets = []
-    if os.environ.get("LOCALAPPDATA"):
-        targets.append((Path(os.environ["LOCALAPPDATA"]) / "Blizzard" / "Hearthstone" / "log.config", LOG_CONFIG))
+    if (path := log_config_path()) is not None:
+        targets.append((path, LOG_CONFIG))
     if hs_dir is not None:
         targets.append((Path(hs_dir) / "client.config", CLIENT_CONFIG))
     written = []
@@ -189,9 +199,7 @@ def log_config_problem(hs_dir: Path | None = None) -> str | None:
     """Hearthstone writes Power.log only if log.config enables it, and stops writing it at about
     10 MB (often mid-game) unless client.config in the game's folder lifts the limit. HDT and
     Firestone set both up. Returns a short Chinese message when one is missing."""
-    base = os.environ.get("LOCALAPPDATA")
-    if base:
-        path = Path(base) / "Blizzard" / "Hearthstone" / "log.config"
+    if (path := log_config_path()) is not None:
         conf = _ini(path)
         if conf is None:
             return t("炉石没开日志，浮窗读不到对局：缺少 {path}，写法见 README 的“安装”，写好后重启炉石", path=path)

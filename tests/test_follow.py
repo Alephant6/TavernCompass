@@ -366,7 +366,7 @@ class AvailableTest(unittest.TestCase):
                 (Path(d) / ".git").mkdir()
                 self.assertFalse(follow.available(Path(d)))
             with mock.patch.object(follow, "IS_WIN", False):
-                self.assertFalse(follow.available(Path(d).parent))  # nor anywhere but Windows
+                self.assertFalse(follow.available(Path(d).parent))  # nor anywhere but Windows (and the Mac app: test_mac.py)
 
 
 if __name__ == "__main__":

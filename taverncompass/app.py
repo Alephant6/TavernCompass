@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -59,11 +60,13 @@ SWITCH = 0.0005
 
 
 def lower_priority():
-    """The game comes first: run below normal priority (Windows)."""
+    """The game comes first: run below normal priority, and bgsim with it."""
     if sys.platform == "win32":
         import ctypes
         k = ctypes.windll.kernel32
         k.SetPriorityClass(k.GetCurrentProcess(), 0x4000)  # BELOW_NORMAL_PRIORITY_CLASS
+    elif sys.platform == "darwin":
+        os.nice(5)
 
 
 def main(argv=None):
@@ -148,8 +151,8 @@ def main(argv=None):
     sys.setswitchinterval(SWITCH)
     hs = find_hs_dir(args.hs_dir or cfg.get("hs_dir"))
     written = fix_log_config(hs)  # as HDT and Firestone do; a running game reads them at its next start
-    problem = log_config_problem(hs) or (None if hs else t('找不到炉石的安装目录：在 %APPDATA%\\TavernCompass\\config.json'
-                                                         ' 里写炉石所在的文件夹，比如 "hs_dir": "D:/Hearthstone"'))
+    problem = log_config_problem(hs) or (None if hs else t('找不到炉石的安装目录：在 {path} 里写炉石所在的文件夹，比如 "hs_dir": "D:/Hearthstone"',
+                                                         path=APP_DIR / "config.json"))
     from .sim import EXE, NET, AdviceWorker, OddsWorker, Simulator
     sim_exe = Path(__file__).resolve().parent.parent / EXE  # deploy.sh puts it beside the package
     odds = OddsWorker(Simulator(sim_exe)) if cfg.get("simulate", True) and sim_exe.is_file() else None
@@ -157,7 +160,7 @@ def main(argv=None):
     advisor = AdviceWorker(Simulator(sim_exe), net) if sim_exe.is_file() and net.is_file() else None
     from . import memory
     notice = []  # shown on the idle panel until the first game starts
-    if written and memory.IS_WIN and memory.find_pid():
+    if written and follow.game_running():
         notice.append(t("重启一次炉石，浮窗才能读到对局") if any(p.name == "log.config" for p in written)
                       else t("重启一次炉石，日志才不会在对局中途停"))
     if "share_enabled" not in cfg and nodes(cfg):  # uploading is on unless turned off: say so once
@@ -166,7 +169,7 @@ def main(argv=None):
         save_config(cfg)
     leave = None
     if follow.available() and not args.headless:
-        leave = follow.Leave(lambda: cfg.get(follow.FOLLOW, True), lambda: memory.find_pid() is not None)
+        leave = follow.Leave(lambda: cfg.get(follow.FOLLOW, True), follow.game_running)
         if follow.FOLLOW not in cfg:  # following is on unless turned off: say so once
             notice.append(t("以后随炉石自动开关  右键可关"))
             cfg[follow.FOLLOW] = True

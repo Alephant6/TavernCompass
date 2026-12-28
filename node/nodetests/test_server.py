@@ -163,8 +163,12 @@ class NodeTest(unittest.TestCase):
         net, said = net_zip(b"network")
 
         def release(v):
-            data, full = release_zip(v), full_zip(v, "3.14.11-abc")
-            return {"latest.json": json.dumps(manifest(v, data, full=full, rid="3.14.11-abc", net=said)).encode(),
+            import hashlib
+            data, full, mac, app = release_zip(v), full_zip(v, "3.14.11-abc"), release_zip(v, {"bgsim": "mac"}), b"the app"
+            one = lambda name, z: {"file": f"TavernCompass-{v}-{name}.zip", "size": len(z), "sha256": hashlib.sha256(z).hexdigest()}
+            said_mac = {**one("mac-update", mac), "full": one("mac", app)}
+            return {"latest.json": json.dumps(manifest(v, data, full=full, rid="3.14.11-abc", net=said, mac=said_mac)).encode(),
+                    f"TavernCompass-{v}-mac-update.zip": mac, f"TavernCompass-{v}-mac.zip": app,
                     f"TavernCompass-{v}-update.zip": data, f"TavernCompass-{v}.zip": full, said["file"]: net}
         upstream = release("20261217.0100")
         fetched = []
@@ -189,7 +193,8 @@ class NodeTest(unittest.TestCase):
             self.assertEqual(self.app.mirror.refresh(), "20261218.0100")
             self.assertEqual(fetched.count(said["file"]), 1)  # both releases go with the same network
         self.assertEqual(sorted(p.name for p in self.app.mirror.dir.iterdir()),
-                         ["TavernCompass-20261218.0100-update.zip", "TavernCompass-20261218.0100.zip", said["file"], "latest.json"])
+                         sorted(["latest.json", said["file"], *(f"TavernCompass-20261218.0100{kind}.zip"
+                                                                for kind in ("", "-update", "-mac", "-mac-update"))]))
         self.assertEqual(self.client.get("/release/TavernCompass-20261217.0100.zip").status_code, 404)
         self.assertEqual(self.client.get("/release/app.py").status_code, 404)
 

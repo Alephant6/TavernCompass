@@ -1,5 +1,5 @@
 """A mirror of the overlay's signed releases (the manifest, the update, the full download for new
-players, the node's own program and the advisor's network), so overlays, players and other nodes that reach this node download
+players, both for macOS too, the node's own program and the advisor's network), so overlays, players and other nodes that reach this node download
 them from it instead of GitHub (slow from some networks). The overlay checks the signature and hashes
 itself (taverncompass.update): a mirror can withhold a release, not alter one. This one checks them too,
 so it never serves a broken download.
@@ -45,7 +45,8 @@ class Mirror:
     @staticmethod
     def files(rel: dict) -> dict[str, dict]:
         """The zips a manifest names, by name."""
-        return {f["file"]: f for f in (rel, rel.get("full"), rel.get("node"), rel.get("net")) if f}
+        mac = rel.get("mac") or {}
+        return {f["file"]: f for f in (rel, rel.get("full"), rel.get("node"), rel.get("net"), mac, mac.get("full")) if f}
 
     def file(self, name: str) -> Path | None:
         """The mirrored file called `name`: the manifest, or a zip it names."""

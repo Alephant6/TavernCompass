@@ -8,5 +8,11 @@ export const GUIDE_FORMAT = `${REPO}/blob/main/docs/guide-format.md`;
 export const COMP_RATING = `${REPO}/blob/main/docs/comp-rating.md`;
 export const PROTOCOL = `${REPO}/blob/main/docs/protocol.md`;
 
+/** Whether the visitor is on a Mac: which download and which paths to show. */
+export const MAC = navigator.userAgent.includes('Macintosh');
+export const CONFIG = MAC
+	? '~/Library/Application Support/TavernCompass/config.json'
+	: String.raw`%APPDATA%\TavernCompass\config.json`;
+
 /** The site a new overlay syncs with before the player changes anything. */
 export const DEFAULT_SITE = 'https://bg.lihan3238.com';

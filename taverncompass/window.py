@@ -20,7 +20,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
     """`leave`: a follow.Leave when this overlay follows Hearthstone (quits once it has closed)."""
     import tkinter as tk
 
-    from . import cardart, follow, memory
+    from . import cardart, follow, mac, memory
     from .config import APP_DIR
     from .update import restart
     from .overlay import (CardPopup, ForegroundWatch, Marker, Overlay, PopupMenu, char_at, enable_dpi_awareness,
@@ -32,10 +32,17 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
             for k in ("x", "y", "bottom"):
                 cfg.pop(key + k, None)
 
-    root = tk.Tk()
-    # Windows is shutting down (Tk turns WM_QUERYENDSESSION into this): end as the menu's 退出 does, so
-    # a version on trial is not taken for one that crashed and never fetched again.
+    if mac.IS_MAC:
+        mac.before_tk()
+    root = main = tk.Tk()
+    # The computer is shutting down (Tk turns Windows' WM_QUERYENDSESSION and macOS' quit into these): end as
+    # the menu's 退出 does, so a version on trial is not taken for one that crashed and never fetched again.
     root.protocol("WM_SAVE_YOURSELF", root.quit)
+    if mac.IS_MAC:
+        mac.after_tk()
+        root.createcommand("::tk::mac::Quit", root.quit)
+        root.withdraw()  # made with a title bar, and it keeps it: the main window is another one
+        main = tk.Toplevel(root)
 
     def on_move(pos: dict):
         cfg.update(pos)
@@ -63,7 +70,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
         if session.memory is not None:
             session.memory.close()
             session.memory = None
-        elif cfg["read_memory"] and memory.IS_WIN:
+        elif cfg["read_memory"]:
             session.memory = memory.Watcher().start()
 
     def toggle_fight():
@@ -115,8 +122,9 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
         if session.advisor is not None:
             rows.append((t("出牌建议"), cfg.get("advise", True), toggle_advice))
         rows += [(t("指头像看阵容"), cfg.get("hover_boards", True), toggle_hover),
-                 (t("指卡名看卡图"), cfg.get("card_art", True), toggle_art),
-                 (t("自动识别种族"), cfg.get("read_memory", True), toggle_memory)]
+                 (t("指卡名看卡图"), cfg.get("card_art", True), toggle_art)]
+        if memory.IS_WIN:
+            rows.append((t("自动识别种族"), cfg.get("read_memory", True), toggle_memory))
         if leave is not None:
             rows.append((t("随炉石自动开关"), cfg.get(follow.FOLLOW, True), toggle_follow))
         rows = [(label, on, switch(toggle)) for label, on, toggle in rows]
@@ -141,7 +149,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
     session.odds_strip = cfg.get("show_fight", True)
     session.set_advise(cfg.get("advise", True))
     popup = PopupMenu(tk.Toplevel(root), cfg)  # the right-click menu, one for every window
-    ov = Overlay(root, cfg, on_move=on_move, menu=menu, on_action=on_action, buttons=buttons, popup=popup)
+    ov = Overlay(main, cfg, on_move=on_move, menu=menu, on_action=on_action, buttons=buttons, popup=popup)
     # Made now, not when a game starts: a new window could take focus from the game.
     lobby_win = Overlay(tk.Toplevel(root), cfg, key="lobby_", on_move=on_move, menu=menu, on_action=session.action,
                         popup=popup)
@@ -298,6 +306,9 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
     def stack():
         restack([lobby_win, tiers_win, guide_win, ov, banner_win, *markers, hover_win, card_win, popup])
 
+    if mac.IS_MAC:
+        stack()
+
     def place_all():
         place(ov, "main", "")
         place(guide_win, "guide", "guide_")
@@ -318,7 +329,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
             # on until the client starts again: with no Hearthstone running there is none. An overlay
             # that follows Hearthstone then quits instead, and its next start applies the update.
             if updater is not None and updater.ready and updater.enabled and fg.hearthstone_rect() is None:
-                running = not memory.IS_WIN or memory.find_pid() is not None
+                running = follow.game_running()
                 if session.idle() and running or not running and not (leave is not None and leave.following()):
                     restart()
                     root.destroy()
