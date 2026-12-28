@@ -62,6 +62,7 @@ class Opponent:
     health: int | None = None  # HEALTH + ARMOR - DAMAGE of the seat's leaderboard hero
     armor: int = 0  # part of `health`; the game shows it apart
     triples: int = 0
+    team: int = 0  # Duos: the team, whose two share a place and a health
     before: int | None = None  # `health` as the last combat began
     dead_turn: int | None = None  # turn at which health first reached 0
     tier_turns: dict = field(default_factory=dict)  # tavern tier -> turn the seat reached it
@@ -125,7 +126,7 @@ class BgGame:
     deity_dbf: int | None = None  # lobby-wide deity; only in play when Aberrations are in the lobby
     final_board: list = field(default_factory=list)  # [Minion] in board order when the result was decided
     opponents: dict = field(default_factory=dict)  # PLAYER_ID -> Opponent
-    next_opponent: int | None = None  # PLAYER_ID of the next (during combat: current) opponent
+    next_opponent: int | None = None  # PLAYER_ID of the next (during combat: current) opponent; in Duos the one who fights first
     tier_turns: dict = field(default_factory=dict)  # tier -> turn reached
     tavern_types: dict = field(default_factory=dict)  # minion type or "ALL" -> [Attack, Health] of the Tavern's minions of it, this game
     bought: tuple = (0, [])  # turn, the minions bought in it (Kurtrus gives a copy of one)
@@ -149,6 +150,14 @@ class BgGame:
     def duos(self) -> bool:
         """Battlegrounds Duos: teams of two, one health per team, a combat fought by both in turn."""
         return self.game_type.startswith("GT_BATTLEGROUNDS_DUO")
+
+    @property
+    def next_opponents(self) -> list:
+        """The next opponent, in Duos with its teammate after it: [Opponent]."""
+        o = self.opponents.get(self.next_opponent)
+        if o is None:
+            return []
+        return [o] + [x for x in self.opponents.values() if x.team and x.team == o.team and x is not o]
 
     def opponent_side(self, seat: int | None) -> tuple[dict, int] | None:
         """The seat's warband from our last combat against it, with its current tier and health,

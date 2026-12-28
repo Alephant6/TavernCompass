@@ -21,7 +21,7 @@
   - 数字和短词（“6 本”“满伤 5”“11% 出货”），不写整句，不加括号说明，不用“·”串联（同一行的几项用两个空格隔开，`base.SEP`），不加“约”“至少”，一眼能懂的不加标签。
   - 后果写成条件式（“输了可能死”；“输了 X% 会死”是输的那些里死的比例），不写成预测；模型预计的名次不上界面。
 - **带底色的样式**（`overlay.CHIP`）只给要马上处理的：`hot` 是商店里还要的核心卡，和时空扭曲里攻略推荐的选项；`alert` 可能被打死；`win` 可能斩杀。商店里的辅助卡只用金色字，不是必买。
-- **怎么看**：`tools/preview.py 输出目录 [--guides 目录]` 在本机出图，加内容后用整屏示意图确认没压到游戏。Tk 要带 Xft（字体渲染库），否则中文会变成 `\u` 转义：Debian/Ubuntu 用系统的 `python3-tk`；anaconda 自带的没有，让它改用系统的库：`TCL_LIBRARY=/usr/share/tcltk/tcl8.6 TK_LIBRARY=/usr/share/tcltk/tk8.6 LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libtcl8.6.so.0:/usr/lib/x86_64-linux-gnu/libtk8.6.so.0`。
+- **怎么看**：`tools/preview.py 输出目录 [--guides 目录] [--duos]` 在本机出图，加内容后用整屏示意图确认没压到游戏。Tk 要带 Xft（字体渲染库），否则中文会变成 `\u` 转义：Debian/Ubuntu 用系统的 `python3-tk`；anaconda 自带的没有，让它改用系统的库：`TCL_LIBRARY=/usr/share/tcltk/tcl8.6 TK_LIBRARY=/usr/share/tcltk/tk8.6 LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libtcl8.6.so.0:/usr/lib/x86_64-linux-gnu/libtk8.6.so.0`。
 
 ## 两种语言
 
@@ -54,6 +54,8 @@
 - `overrideredirect` 只是把标题栏藏起来，窗口隐藏再显示就露出来：样式直接设成 0。
 - 窗口的画布没有透明通道，`-transparent` 之外的部分是黑的：卡图用它自己的轮廓裁窗口（`cut_out`）。
 - `-topmost` 的层级会被重设：层级我们自己定，一个窗口一层，高过游戏，低于程序坞和菜单栏。
+- 窗口模式的标题栏是 28 点（`TITLE_BAR`）：系统按程序编译时的 SDK 给外观，炉石是 13.1；用 26 以后的 SDK 编的是 32，炉石哪天换了要跟着改。
+- **不开炉石也能试窗口**：写一个只有一个窗口的小程序，路径以 `/Contents/MacOS/Hearthstone` 结尾，等待进程就当它是炉石，会拉起浮窗。移动、缩放、切走切回、进出全屏都这样测过。在后台自己激活自己会被系统拒绝，切回要用 `open`。
 - 不读内存：读别的进程要管理员授权。
 
 ## 数据和联网

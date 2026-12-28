@@ -38,6 +38,11 @@ pub struct MinionIn {
     /// How many Magnetic minions each enchantment stands for, as they were seen to come (0: not seen).
     #[serde(default)]
     pub ench_n: Vec<usize>,
+    /// In hand: the gift it is of, if playing `plays` (0: one) of its cards discards the rest.
+    #[serde(default)]
+    pub linked: u32,
+    #[serde(default)]
+    pub plays: u8,
     /// For a minion loaded into a hero power: that power (Tavish's Lock and Load).
     #[serde(default)]
     pub power: String,
@@ -327,6 +332,11 @@ const UNTIL_NEXT_TURN: [(&str, Kw); 12] = [
     ("BG37_893e", Kw::WINDFURY),
     ("TB_BaconShop_HP_024e2", Kw::REBORN),
 ];
+
+/// The enchantment of a card locked in hand; its number is the turns left.
+pub const LOCK: &str = "TB_BaconShop_HP_068e3";
+/// The one of what a Timewarped Scroll has become: it turns into another card each turn.
+pub const EVOLVING: &str = "BG34_Treasure_610e";
 
 /// The enchantment of the hats Dancin' Deryl's power gave.
 const HAT: &str = "TB_BaconShop_HP_042e";
@@ -804,19 +814,20 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
     recheck(g, p, &s.minions, unmatched);
     for m in s.hand.iter().take(10) {
         if let Some(x) = build_minion(g, p, m, Place::Hand, unknown, unmatched) {
+            let lock = m.ench.iter().position(|e| e == LOCK).map(|i| m.ench_data.get(i).copied().unwrap_or(1).clamp(1, 9) as u8);
             g.players[p].hand.push(HandCard {
                 hid: x.eid,
                 item: Item::Minion(x),
-                locked: 0,
+                locked: lock.unwrap_or(0),
                 link: 0,
-                group: 0,
-                group_left: 0,
+                group: m.linked,
+                group_left: if m.linked == 0 { 0 } else { m.plays.max(1) },
                 temporary: false,
                 src: 0,
                 combined: false,
                 held: false,
                 held_gold: 0,
-                evolves: false,
+                evolves: m.ench.iter().any(|e| e == EVOLVING),
             });
         }
     }
@@ -922,6 +933,17 @@ mod tests {
     }
 
     /// Two hats of one part and one of the other pass on, with another Hero Power by now.
+    #[test]
+    fn a_hand_card_keeps_its_lock_and_goes_on_changing() {
+        let mut g = blank_game(&[], 1);
+        let card = |ench: &[&str], n: &[i32]| json!({"card": "BG25_011", "atk": 1, "hp": 4, "ench": ench, "ench_data": n});
+        let mut hand = [card(&["TB_BaconShopBadsongE", LOCK], &[0, 2]), card(&["TB_BaconShopBadsongE", EVOLVING], &[]), card(&["TB_BaconShopBadsongE"], &[])];
+        (hand[1]["linked"], hand[2]["linked"], hand[2]["plays"]) = (json!(1), json!(2), json!(2));
+        let s: SideIn = serde_json::from_value(json!({"hero": "", "tier": 3, "minions": [], "hand": hand})).unwrap();
+        set_side(&mut g, 0, &s, &mut vec![], &mut vec![]);
+        assert_eq!(g.players[0].hand.iter().map(|h| (h.locked, h.evolves, h.group, h.group_left)).collect::<Vec<_>>(), [(2, false, 0, 0), (0, true, 1, 1), (0, false, 2, 2)]);
+    }
+
     #[test]
     fn hats_are_read_from_their_wearers() {
         let mut g = blank_game(&[], 1);

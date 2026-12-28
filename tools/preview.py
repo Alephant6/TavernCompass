@@ -5,7 +5,7 @@ Replays a fixture through the real Session and draws each panel with the real Ov
 (tkinter) class, then captures each window with ImageMagick's `import`. Run under an X
 display (WSLg works). Chinese text uses Microsoft YaHei from the Windows fonts folder when it
 is there, at 125% scaling (a common 1080p desktop setting), so sizes match the real overlay:
-  python3 tools/preview.py OUT_DIR [--guides DIR] [--pick COMP] [--advisor NET] [--readme]
+  python3 tools/preview.py OUT_DIR [--guides DIR] [--pick COMP] [--advisor NET] [--readme] [--duos]
 The README's picture: python3 tools/preview.py OUT_DIR --guides guides --pick 圣盾机械 --advisor NET --readme
 (in English: --lang en --pick "Shield Mechs").
 --advisor: the advice of a network (ai/tcai/export.py) from the built bgsim at each shop moment.
@@ -45,6 +45,13 @@ def moments(lines, g2):
     return [("1-hero-choice", hero), ("2-turn1", at("tag=TURN value=1 ", hero, 200)),
             ("3-turn4-shop", at("tag=TURN value=7 ", hero, 3000)), ("4-turn9-shop", at("tag=TURN value=17 ", hero, 3000)),
             ("5-end", len(lines))]
+
+
+def duos_moments(lines):
+    """The same of the Duos fixture."""
+    def turn(n):
+        return next(i for i, line in enumerate(lines) if line.rstrip().endswith(f"tag=TURN value={2 * n - 1}"))
+    return [("1-turn4-shop", turn(4) + 1500), ("2-turn12-shop", turn(12) + 1500), ("3-end", len(lines))]
 
 
 def label_font(size: int):
@@ -119,6 +126,7 @@ def main():
     ap.add_argument("--pick", metavar="COMP", help="the guide the player has picked, by name, from turn 4 on")
     ap.add_argument("--readme", action="store_true", help="also write docs/images/overlay.png (--lang en: overlay-en.png), the turn-9 screen")
     ap.add_argument("--lang", choices=("zh", "en"), default="zh")
+    ap.add_argument("--duos", action="store_true", help="a Duos game instead")
     ap.add_argument("--advisor", help="the advisor's network (safetensors) for the built sim/target/release/bgsim")
     args = ap.parse_args()
     from taverncompass import i18n
@@ -136,10 +144,10 @@ def main():
     from taverncompass.overlay import Overlay
     from taverncompass.stats import JsonFileStats
     from taverncompass.store import Store
-    from tests.helpers import fixture_bytes
+    from tests.helpers import DUOS_WON, FIXTURE, fixture_bytes
 
-    lines = fixture_bytes().decode("utf-8").splitlines(keepends=True)
-    g2 = [i for i, line in enumerate(lines) if "CREATE_GAME" in line][1]
+    lines = fixture_bytes(DUOS_WON if args.duos else FIXTURE).decode("utf-8").splitlines(keepends=True)
+    g2 = 0 if args.duos else [i for i, line in enumerate(lines) if "CREATE_GAME" in line][1]
     store = Store(tmp / "games.sqlite")
     guides = GuideBook(Path(args.guides)) if args.guides else None
     advisor = None
@@ -161,7 +169,7 @@ def main():
             "hover": Overlay(tk.Toplevel(root), cfg, key="hover_", default_pos=(900, 20))}
     from taverncompass import layout
     fed = g2
-    for name, upto in moments(lines, g2):
+    for name, upto in duos_moments(lines) if args.duos else moments(lines, g2):
         s.feed(lines[fed:upto])
         fed = upto
         if args.pick and name.startswith("3"):

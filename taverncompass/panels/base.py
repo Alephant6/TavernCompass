@@ -41,10 +41,10 @@ def avg_style(avg: float | None) -> str:
     return "good" if avg <= 3.9 else "bad" if avg >= 4.5 else ""
 
 
-def place_style(place: int | None) -> str:
+def place_style(place: int | None, duos: bool = False) -> str:
     if place is None:
         return "dim"
-    return "gold" if place == 1 else "good" if place <= 4 else "bad"
+    return "gold" if place == 1 else "good" if place <= (2 if duos else 4) else "bad"
 
 
 def fmt_avg(v):

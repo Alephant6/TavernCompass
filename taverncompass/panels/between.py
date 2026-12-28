@@ -75,7 +75,7 @@ def review(game: BgGame) -> Panel | None:
 def game_end(game: BgGame, session=(), shown: str | None = None) -> Panel:
     """`session`: store.Store.session(), listed under the result."""
     if game.completed:
-        result = Cell(place_text(game.placement), place_style(game.placement))
+        result = Cell(place_text(game.placement), place_style(game.placement, game.duos))
     elif game.spectated:
         result = Cell(t("离开观战"), "dim")
     else:

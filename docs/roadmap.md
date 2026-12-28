@@ -3,10 +3,10 @@
 ## 待做，按价值排序
 
 1. **出牌 AI**：升本比真人慢，后期能到哪还不知道。进展和计划在 [ai/EXPERIMENTS.md](../ai/EXPERIMENTS.md)。
-2. **模拟输入还缺的**：卡面和日志都不写计数的英雄技能（写了的由 `sim/src/side.rs` 的 `power_counter` 反推）。日志里会变而我们没读的，用 `tools/unread.py` 列。时空扭曲卷轴变过以后还会继续变，接手时没带上（`HandCard.evolves`）；网络看不到这一项，建议也只推演到回合结束，所以不影响建议；训练里从真人局面接着打的那一半座位会少掉它，牌少见，影响小。
+2. **模拟输入还缺的**：卡面和日志都不写计数的英雄技能（写了的由 `sim/src/side.rs` 的 `power_counter` 反推）。日志里会变而我们没读的，用 `tools/unread.py` 列。
 3. **悬停卡补全**：对手的神明（`SecretDeityDnt` 的 `BACON_EVOLUTION_CARD_ID`）、投降或掉线（tag 3479）、饰品和任务奖励。
 4. **边界情形实测**：
-   - 双人模式（`GT_BATTLEGROUNDS_DUO*`）：名次按队伍 1–4；排行榜位置 = 队伍名次 × 2 − `BACON_DUO_PLAYER_FIGHTS_FIRST_NEXT_COMBAT`。
+   - 双人模式的排行榜悬停：位置应该是队伍名次 × 2 − `BACON_DUO_PLAYER_FIGHTS_FIRST_NEXT_COMBAT`，头像画在哪要一张双人的截图。胜率要引擎会打接力的战斗。
    - 投降后 HDT 记的名次；观战；英雄重随（同一实体 `CHANGE_ENTITY` 换卡，`BACON_NUM_MULLIGAN_REFRESH_USED`）。
 5. **截图核对**：酒馆老板的按钮和金币位置；英雄选项上的小标记、悬停卡的位置（商店卡上的已核对）；游戏是不是一直显示异常规则（是的话就不再显示）。
 6. **攻略里的变体**：一篇攻略写几种成型方向，节点分别统计。

@@ -33,6 +33,17 @@
 - **自己的酒馆等级**：重开客户端后写在英雄实体的创建里，没有标签变化，所以每次变化都看一眼英雄的 `PLAYER_TECH_LEVEL`。
 - **异常规则**是 `BACON_GLOBAL_ANOMALY_DBID`。
 
+## 双人
+
+对局类型是 `GT_BATTLEGROUNDS_DUO*`，夹具 `bg_duos_won`、`bg_duos_lost`（出处写在 `tests/test_duos.py`）。
+
+- **座位**：我们的座位号等于本地玩家的 PlayerID（单人里也是）；队友的在我们玩家实体的 `BACON_DUO_TEAMMATE_PLAYER_ID`；英雄的 `BACON_DUO_TEAM_ID` 是队伍（1–4）。一队的两人名次和血量相同，名次是 1–4。
+- **一场战斗分两三段**：两队各出一人打，输的那边换队友上，接着打对面剩下的。每段布置好时 GameEntity 的 tag 3533 又从 1 变 0 一次。刚上场的一边是完整的阵容，留在场上的只有剩下的随从，所以一个对手的阵容只在他这回合第一次上场时记（`Tracker._later_leg`）。谁先上不一定。
+- **队友在打的时候**，我们玩家实体的 `HERO_ENTITY` 和场上的随从都是队友的：自己的英雄要记住（`_local_hero`），最终阵容用买牌阶段看到的。
+- **出局的队**两个人的旧阵容都还会打（英雄是 `KelThuzad` 和 `Deathwhisper`），先上的可能不是 `NEXT_OPPONENT_PLAYER_ID` 说的那个。
+- **掉血**按前后血量算：`DAMAGE_DEALT_TO_HERO_LAST_TURN` 会把一部分记两遍，一队两个英雄各一遍。
+- 不给模拟和出牌建议任何输入，不做决策轨迹：引擎和网络只会单人的规则。
+
 ## 名次
 
 - **赢**：`PLAYSTATE=WON` 先到，`PLAYER_LEADERBOARD_PLACE=1` 后到。最后一个对手的名次标签停在 1，要改成 2。
@@ -127,3 +138,5 @@
 ## 内存
 
 日志里没有本局的 5 个种族，从内存读：`GameState.s_instance.m_availableRacesInBattlegroundsExcludingAmalgam`（TAG_RACE 编号）。每局（和每次重连）一个新的 `GameState`，`Session._read_memory` 按它第一次出现时的对局认读数属于哪局。
+
+各结构里字段的位置随 Unity 的版本变。`memory.OFF` 那组对不上时，`Mono._find_offsets` 按结构应有的样子自己找。拿真的 Mono 6.12（conda-forge 的 `mono`，Linux）试过：12 个位置全和 Unity 的不同，跑一个有 6000 个类的程序，0.1 秒找齐，5 个种族读对。

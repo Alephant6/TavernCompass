@@ -49,9 +49,9 @@ class Mirror:
         return {f["file"]: f for f in (rel, rel.get("full"), rel.get("node"), rel.get("net"), mac, mac.get("full")) if f}
 
     def file(self, name: str) -> Path | None:
-        """The mirrored file called `name`: the manifest, or a zip it names."""
+        """The mirrored file called `name`: the manifest, or a zip it names, once it is here."""
         rel = self.current()
-        if rel and (name == "latest.json" or name in self.files(rel)):
+        if rel and (name == "latest.json" or name in self.files(rel)) and (self.dir / name).is_file():
             return self.dir / name
         return None
 

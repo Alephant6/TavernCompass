@@ -163,17 +163,19 @@ def threat_text(board) -> str:
 
 def opponent_rows(game: BgGame, in_fight: bool = False) -> list:
     """The next opponent, once we have seen its board (before that the game's own leaderboard says
-    all we know: its hero, health and tier). How old the board is comes first."""
-    o = game.opponents.get(game.next_opponent) if game.next_opponent else None
-    if o is None or not o.board:
-        return []
-    ghost = SEP + t("旧阵容") if o.dead_turn is not None else ""
-    rows = [[Cell(t("对手|next"), "dim"), Cell(f"{o.hero_name or '?'}{SEP}{t('{n} 本', n=o.tier)}{ghost}")]]
-    if not in_fight:  # in the fight its board is on the screen
-        rows.append([Cell(t("上次"), "dim"), Cell(f"{ago_text(game.turn - o.board_turn, narrow=True)}  {board_summary(o.board, 2)}",
-                                              "bold" if game.turn - o.board_turn <= 2 else "")])
-        if threat_text(o.board):
-            rows.append([Cell(""), Cell(threat_text(o.board), "dim")])
+    all we know: its hero, health and tier). How old the board is comes first. In Duos both of the next team."""
+    rows = []
+    for o in game.next_opponents:
+        if not o.board:
+            continue
+        ghost = SEP + t("旧阵容") if o.dead_turn is not None else ""
+        rows.append([Cell(t("对手|next"), "dim"), Cell(f"{o.hero_name or '?'}{SEP}{t('{n} 本', n=o.tier)}{ghost}")])
+        if not in_fight:  # in the fight its board is on the screen
+            tribes = 1 if english() else 2  # as many as fit in the strip left of the leaderboard
+            rows.append([Cell(t("上次"), "dim"), Cell(f"{ago_text(game.turn - o.board_turn, narrow=True)}  {board_summary(o.board, tribes)}",
+                                                  "bold" if game.turn - o.board_turn <= 2 else "")])
+            if threat_text(o.board):
+                rows.append([Cell(""), Cell(threat_text(o.board), "dim")])
     return rows
 
 

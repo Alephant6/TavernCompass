@@ -26,7 +26,7 @@ CATEGORY_BY_SOURCE = {"BG34_BlackMarket": "timewarp", "TB_BaconShop_Triples_01":
 REROLL, FREEZE = "TB_BaconShop_8p_Reroll_Button", "TB_BaconShopLockAll_Button"
 REDRAW = 3  # seconds: the places jump about as a shop opens, for up to one. Later in it the leaderboard on screen stays
 LOBBY_TAGS = {"PLAYER_TECH_LEVEL", "PLAYER_LEADERBOARD_PLACE", "HEALTH", "DAMAGE", "ARMOR", "PLAYER_TRIPLES"}
-GHOST_HERO = "KelThuzad"  # TB_BaconShop_HERO_KelThuzad: stands in for a dead player in combat
+GHOST_HEROES = ("KelThuzad", "Deathwhisper")  # TB_BaconShop_HERO_...: stand in for dead players in combat (Duos: for both)
 STALE_OPPONENT_TAGS = ("TAVERN_SPELL_ATTACK_INCREASE", "TAVERN_SPELL_HEALTH_INCREASE",
                        "BACON_BLOODGEMBUFFATKVALUE", "BACON_BLOODGEMBUFFHEALTHVALUE")
 FOLDER_RE = re.compile(r"Hearthstone_(\d{4})_(\d\d)_(\d\d)_(\d\d)_(\d\d)_(\d\d)")
@@ -107,7 +107,7 @@ def _side_input(game: Game, hero, minions, ctrl, tier, deity_ent=None, deity_dbf
                              if ctrl is not None and e.tag("CONTROLLER") == ctrl and e.tag("SECRET") == "1"),
            "player": player, "minions": [minion(e) for e in minions], "loaded": loaded}
     if hand:
-        out["hand"] = [minion(e) for e in hand]
+        out["hand"] = [dict(minion(e), **gift) for e, gift in zip(hand, _gifts(game, hand))]
     deity = _deity(pe, deity_ent, deity_dbf)
     if deity:
         out["deity"] = deity
@@ -161,6 +161,14 @@ def _minion_input(e, ench=()) -> dict:
         if any(x.merged for x in ench):  # how many Magnetic minions each stands for, 0: none, or not seen to come
             m["ench_n"] = [x.merged for x in ench]
     return m
+
+
+def _gifts(game: Game, hand) -> list[dict]:
+    """For each card in hand, if playing some of those it was given with discards the rest: which they are (`linked`, the same
+    number for all) and how many can be played (`plays`, if more than one)."""
+    of = {e.tag("ATTACHED"): (e.tag(SCRIPT_DATA[1]), _num(e, SCRIPT_DATA[0])) for e in game.in_play.values() if e.card_id in GIFTS}
+    gifts = [of.get(str(e.id)) if e.tag(LINKED, "0") != "0" else None for e in hand]
+    return [{"linked": gifts.index(g) + 1, **({"plays": g[1]} if g[1] > 1 else {})} if g else {} for g in gifts]
 
 
 def _loaded_minion(game: Game, power) -> tuple:
@@ -241,6 +249,7 @@ LAST_SPELL, ELEMENTALS = "3927", "2878"
 # they go with are in hand, and an enchantment (of the spells, of the minions) with how many can be played and whose
 # gift they are.
 LINKED, GIFTS = "BACON_LINKED_CARD_IN_HAND_ID", ("BG36_307e", "BG36_308e")
+HAND_MARKS = ("TB_BaconShop_HP_068e3", "BG34_Treasure_610e")  # locked for some turns; was a Timewarped Scroll and goes on changing (sim/src/side.rs)
 COUNTER_ENCHANTS = ("BG25_011pe",)  # read by Tracker._counters
 DEITY = "BG_OldGod"  # each player's hidden Deity: BACON_EVOLUTION_CARD_ID names it
 # Powers aimed at a minion on the board: TAG_SCRIPT_DATA_ENT_1 is a set-aside copy of it (Teron
@@ -311,10 +320,12 @@ class Tracker:
         self._minions: dict = {}  # entity id -> minion in PLAY or HAND, Tavern spell for sale, spell in hand
         self._deities: dict = {}  # entity id -> hidden Deity (BG_OldGod): one per player, one more per combat
         self._opp_hp: int | None = None  # the current combat opponent's health when it started
+        self._own_hero: int | None = None  # entity id of our hero, see _local_hero
         # Hero powers holding a minion the log does not show (hero power id -> combat side), and the
         # combat inputs the copies they summon at Start of Combat complete (see _fired_load)
         self._unseen_loads: dict = {}
         self._load_into: list = []
+        self._leg_turn, self._leg_seats = None, set()  # Duos: the combat under way, the opponents seen in it (_later_leg)
         self._board_changed = False
         self._counters_changed = False  # a tag of our player entity or of a counter enchantment changed
         # After PLAYSTATE=LOST the place is settled at STATE=COMPLETE (see _conclude): the place we
@@ -465,6 +476,7 @@ class Tracker:
     def on_game_created(self, game: Game):
         self._minions = {}  # a reconnect re-sends every entity
         self._deities = {}
+        self._own_hero = self._leg_turn = None
 
     def on_game_info(self, game: Game, key: str, value: str):
         if key != "GameType":
@@ -624,9 +636,12 @@ class Tracker:
             elif tag == "3533" and old == "1" and new == "0" and bg.next_opponent:
                 # GameEntity tag 3533 (no name in the client yet) drops to 0 when combat setup is
                 # done: the minions in play that are not ours are this opponent's board
+                if bg.duos and self._later_leg(game):
+                    return
                 o = bg.opponents.setdefault(bg.next_opponent, ev.Opponent(bg.next_opponent))
                 o.board, o.board_turn = self._board(game, mine=False), bg.turn
-                fresh = bg.turn not in bg.combats or bg.combats[bg.turn]["result"] is None
+                # Not in Duos: a fight of two teams is no input for the simulator.
+                fresh = not bg.duos and (bg.turn not in bg.combats or bg.combats[bg.turn]["result"] is None)
                 if fresh:
                     bg.combats[bg.turn] = self._snapshot_combat(game)
                 self._emit(ev.CombatStarted)
@@ -675,7 +690,7 @@ class Tracker:
         if pe is not None and e.id == pe.id and tag == LEFT and new == "1" and not bg.finished:
             # No PLAYSTATE or STATE=COMPLETE follows: our place comes right after, then the next game.
             bg.conceded, self._left = True, True
-            bg.final_board = self._board(game)
+            bg.final_board = list(bg.my_board) if bg.duos else self._board(game)
         if pe is not None and e.id == pe.id and tag == "PLAYSTATE" and new == "CONCEDED":
             bg.conceded = True  # the final place is still to come, with the LOST that follows
         if pe is not None and e.id == pe.id and tag == "PLAYSTATE" and new in ("LOST", "WON") \
@@ -683,7 +698,7 @@ class Tracker:
             last = max(bg.turns) if bg.turns else None
             if last is not None:
                 self._combat_ends(game, last, final=new)
-            bg.final_board = self._board(game)
+            bg.final_board = list(bg.my_board) if bg.duos else self._board(game)  # Duos: whoever fought last is in play
             if new == "WON":  # the WON place (1) arrives just after PLAYSTATE
                 bg.placement = 1
                 for o in bg.opponents.values():  # the last one dies now; its place tag stays 1
@@ -691,7 +706,7 @@ class Tracker:
                         o.place = o.drawn = 2
                 self._finish(game_over=True)
             else:
-                self._place_at_loss = bg.placement or 8
+                self._place_at_loss = bg.placement or (4 if bg.duos else 8)
 
     # --- helpers ---------------------------------------------------------------------------------
     @staticmethod
@@ -776,12 +791,12 @@ class Tracker:
 
     def recruit_snapshot(self, ids: dict | None = None) -> dict | None:
         """Our shop phase as the advisor's engine takes it (sim/src/recruit.rs Snapshot), or None
-        outside one. Only what the game shows us: the others' boards are those we last fought.
+        outside one and in Duos. Only what the game shows us: the others' boards are those we last fought.
         `ids`, if given, gets the entity ids behind the board, hand, shop and choice lists (trace.py
         maps the player's actions onto them)."""
         game, bg = self.parser.game, self.game
-        if game is None or bg is None or bg.finished or not bg.hero_card or not self._shop_phase(game):
-            return None
+        if game is None or bg is None or bg.finished or bg.duos or not bg.hero_card or not self._shop_phase(game):
+            return None  # Duos: the engine and the network know the solo rules
         pid = str(game.local_player_id)
         pe, ge = game.player_entity(game.local_player_id), game.entities.get(game.game_entity_id)
         if pe is None or ge is None:
@@ -801,7 +816,9 @@ class Tracker:
             if e.tag("CARDTYPE") == "MINION":
                 return _minion_input(e, enchants.get(str(e.id), ()))
             hero = e.tag("CARDTYPE") == "HERO"  # Friendly Wager's choices: skins are their hero
-            return {"card": cards.base_hero_id(e.card_id) if hero else e.card_id, "spell": True, "data": _num(e, "TAG_SCRIPT_DATA_NUM_1")}
+            marks = [x for x in enchants.get(str(e.id), ()) if x.card_id in HAND_MARKS]
+            return {"card": cards.base_hero_id(e.card_id) if hero else e.card_id, "spell": True, "data": _num(e, "TAG_SCRIPT_DATA_NUM_1"),
+                    **({"ench": [x.card_id for x in marks], "ench_data": [_num(x, "TAG_SCRIPT_DATA_NUM_1") for x in marks]} if marks else {})}
 
         pos = lambda e: int(e.tag("ZONE_POSITION", "0") or 0)  # noqa: E731
         hand = sorted((e for e in self._minions.values() if e.tag("ZONE") == "HAND" and e.tag("CONTROLLER") == pid), key=pos)
@@ -849,13 +866,10 @@ class Tracker:
             me["player"]["ELEMENTALS_TURN"] = n(ELEMENTALS) - self._elementals
         if self._came:
             me["player"]["COMBAT_CARDS"] = len(self._came)
-        gift = {e.tag("ATTACHED"): (e.tag(SCRIPT_DATA[1]), _num(e, SCRIPT_DATA[0])) for e in game.in_play.values() if e.card_id in GIFTS}
-        gifts = [gift.get(str(e.id)) if e.tag(LINKED, "0") != "0" else None for e in hand]
         spell = cards._table()[1].get(_dbf(pe, LAST_SPELL))
         snap = {"turn": bg.turn, "tribes": bg.lobby_races, "me": me,
                 "hand": [dict(card(e), **({"locked": 1} if e.tag("LITERALLY_UNPLAYABLE") == "1" else {}),  # chained until next turn
-                              **({"linked": gifts.index(g) + 1} if g else {}),
-                              **({"plays": g[1]} if g and g[1] > 1 else {})) for e, g in zip(hand, gifts)],
+                              **gift) for e, gift in zip(hand, _gifts(game, hand))],
                 "shop": [dict(card(e), frozen=e.tag("FROZEN") == "1", **({"cost": price[str(e.id)]} if str(e.id) in price else {}),
                               **({"ticket": 1} if e.tag("DARKMOON_TICKET") == "1" else {}),
                               **({"kept": True} if e.id in self._kept else {}))
@@ -937,25 +951,46 @@ class Tracker:
             self.game.damage_cap = cap
             self._emit(ev.BoardChanged)
 
+    def _later_leg(self, game: Game) -> bool:
+        """Duos: one of each team fights, and the loser's teammate goes on against what is left (GameEntity tag 3533
+        drops once more each time). Whether this is not a combat's first leg; the board of an opponent who came in
+        with it is kept as seen (one who stays has only its survivors)."""
+        bg = self.game
+        pid = str(game.local_player_id)
+        seat = next((h.tag("PLAYER_ID", "") for h in game.in_play.values()
+                     if h.tag("CARDTYPE") == "HERO" and h.tag("CONTROLLER") != pid), "")
+        if self._leg_turn != bg.turn:
+            self._leg_turn, self._leg_seats = bg.turn, {seat}
+            if seat.isdigit() and int(seat):
+                self._fighting(int(seat))
+            return False
+        if seat.isdigit() and int(seat) and seat not in self._leg_seats:
+            self._leg_seats.add(seat)
+            o = bg.opponents.setdefault(int(seat), ev.Opponent(int(seat)))
+            o.board, o.board_turn = self._board(game, mine=False), bg.turn
+            self._emit(ev.OpponentChanged)
+        return True
+
     def _combat_hero(self, game: Game, e):
         """The opponent's hero copy put in play for a combat (Kel'Thuzad for a dead seat's board)
-        names the seat we fight, whatever NEXT_OPPONENT_PLAYER_ID said."""
-        bg = self.game
+        names the seat we fight. In Duos two come in turn: _later_leg takes the first."""
         pid = e.tag("PLAYER_ID")
-        if e.tag("ZONE") != "PLAY" or e.tag("CONTROLLER") == str(game.local_player_id) or not pid.isdigit() \
-                or self._shop_phase(game):
-            return
-        hero = self._local_hero(game)
-        if hero is not None and pid == hero.tag("PLAYER_ID"):
-            return
+        if e.tag("ZONE") == "PLAY" and e.tag("CONTROLLER") != str(game.local_player_id) and pid.isdigit() \
+                and not self.game.duos and not self._shop_phase(game) and pid != str(game.local_player_id):
+            self._fighting(int(pid))
+
+    def _fighting(self, seat: int):
+        """This turn's fight is against `seat`, whatever NEXT_OPPONENT_PLAYER_ID said (in Duos of a dead team the
+        other one can come first)."""
+        bg = self.game
         rec = bg.turns.get(bg.turn)
         if rec is not None and not rec.result:
-            if rec.opponent != int(pid):
-                o = bg.opponents.get(int(pid))
+            if rec.opponent != seat:
+                o = bg.opponents.get(seat)
                 self._opp_hp = o.health if o else None
-            rec.opponent = int(pid)
-        if bg.next_opponent != int(pid):
-            bg.next_opponent = int(pid)
+            rec.opponent = seat
+        if bg.next_opponent != seat:
+            bg.next_opponent = seat
             self._emit(ev.OpponentChanged)
 
     def _combat_starts(self, game: Game, turn: int):
@@ -986,12 +1021,15 @@ class Tracker:
         pe = game.player_entity(game.local_player_id)
         won = pe is not None and pe.tag("BACON_WON_LAST_COMBAT") == "1"
         taken = _num(pe, "DAMAGE_DEALT_TO_HERO_LAST_TURN") if pe is not None else 0
+        now = self._hp(self._local_hero(game))
+        if bg.duos and taken and bg.health is not None and now is not None:
+            taken = bg.health - now  # the tag counts some of the damage twice, once for each hero of the team
         rec.result = "W" if won or final == "WON" else "L" if taken > 0 or final == "LOST" else "T"
         rec.taken = taken if rec.result == "L" else 0
         o = bg.opponents.get(rec.opponent)
         if rec.result == "W" and o is not None and o.health is not None and self._opp_hp is not None:
             rec.dealt = self._opp_hp - o.health
-        rec.health = bg.health = self._hp(self._local_hero(game))
+        rec.health = bg.health = now
         bg.armor = _num(self._local_hero(game), "ARMOR") if self._local_hero(game) is not None else 0
         c = bg.combats.get(turn)
         if c is not None:
@@ -1088,27 +1126,33 @@ class Tracker:
         return {game.entity(i).card_id for i in offer.entity_ids
                 if game.entity(i).tag("BACON_LOCKED_MULLIGAN_HERO") == "1"}
 
-    @staticmethod
-    def _local_hero(game: Game):
+    def _local_hero(self, game: Game):
+        """Our hero. In Duos the game makes the teammate's hero the player's while it fights for the team: then
+        ours as it was before."""
         pe = game.player_entity(game.local_player_id)
         hid = pe.tag("HERO_ENTITY") if pe else None
-        return game.entities.get(int(hid)) if hid and hid.isdigit() else None
+        hero = game.entities.get(int(hid)) if hid and hid.isdigit() else None
+        if hero is None or hero.tag("PLAYER_ID") not in (None, str(game.local_player_id)):
+            return game.entities.get(self._own_hero) if hero is not None else None
+        self._own_hero = hero.id
+        return hero
 
     def _update_opponent(self, game: Game, e):
         bg = self.game
         pid = e.tag("PLAYER_ID")
-        if not pid.isdigit() or e.tag("BACON_BOB_SKIN") == "1" or "BaconShopBob" in e.card_id:
+        if not pid.isdigit() or pid == "0" or e.tag("BACON_BOB_SKIN") == "1" or "BaconShopBob" in e.card_id:
             return
-        hero = self._local_hero(game)
-        if hero is not None and pid == hero.tag("PLAYER_ID"):
-            return  # that's us
+        pe = game.player_entity(game.local_player_id)
+        if pid == str(game.local_player_id) or pe is not None and pid == pe.tag("BACON_DUO_TEAMMATE_PLAYER_ID"):
+            return  # us, or our teammate in Duos
         o = bg.opponents.setdefault(int(pid), ev.Opponent(int(pid)))
+        o.team = o.team or _num(e, "BACON_DUO_TEAM_ID")
         before = o.lobby_key
         # Each seat has one persistent leaderboard hero, SETASIDE and not ours; the copies made
         # for each combat are in PLAY, or SETASIDE under our control, and are removed after it.
         # A fight against a dead seat's last board shows Kel'Thuzad with that seat's PLAYER_ID.
         leaderboard = e.tag("ZONE") == "SETASIDE" and e.tag("CONTROLLER") != str(game.local_player_id)
-        if e.card_id and "HERO" in e.card_id and GHOST_HERO not in e.card_id and (leaderboard or not o.hero_card):
+        if e.card_id and "HERO" in e.card_id and not any(x in e.card_id for x in GHOST_HEROES) and (leaderboard or not o.hero_card):
             o.hero_card = e.card_id
             o.hero_name = _name(e)
         t, place = e.tag("PLAYER_TECH_LEVEL"), e.tag("PLAYER_LEADERBOARD_PLACE")

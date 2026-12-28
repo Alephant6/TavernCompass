@@ -5,8 +5,8 @@ a Toolhelp snapshot; nothing is written, injected or hooked.
 Hearthstone runs on Unity's Mono. The walk from Mono's root domain to a class's static fields and
 an object's fields follows UnitySpy (MIT: hackf5/unityspy and its Hearthstone fork
 Zero-to-Heroes/unity-spy-.net4.5; its notice is at the end of this file), with its Unity 6000.3 x64 offsets
-(`OFF`). A Unity upgrade can move them: then attaching fails, `Watcher.latest` stays None and the
-overlay goes on with the log alone (tribes from the cards seen).
+(`OFF`). A Unity upgrade can move them: then `find_offsets` looks for them by what the structures must hold. If
+that fails too, `Watcher.latest` stays None and the overlay goes on with the log alone (tribes from the cards seen).
 
 Everything here reads through `read(address, size) -> bytes` (OSError when unreadable), so the
 walk runs on Linux against a fake memory in the tests; only `Process` and `attach` are Windows.
@@ -45,27 +45,152 @@ class Mono:
     """Mono's structures in a process's memory: classes of Assembly-CSharp by name, their static
     fields, and objects' fields by name."""
 
-    def __init__(self, read, root_domain_fn: int):
-        """`root_domain_fn`: the address of mono_get_root_domain (`root_domain_function`)."""
-        self.read = read
+    def __init__(self, read, root_domain_fn: int, search: bool = False):
+        """`root_domain_fn`: the address of mono_get_root_domain (`root_domain_function`). `search`: find the
+        offsets instead of taking OFF."""
+        self.read, self.off = read, dict(OFF)
         code = read(root_domain_fn, 7)
         if code[:3] != b"\x48\x8b\x05":  # mov rax, [rip + disp32]
             raise OSError("mono_get_root_domain is not the code it was")
         domain = self.ptr(root_domain_fn + 7 + struct.unpack("<i", code[3:7])[0])
-        self.image = None
-        node = self.ptr(domain + OFF["domain_assemblies"])
+        self._classes: dict[str, int] = {}
+        self._fields: dict[tuple[int, str], tuple[int, bool]] = {}
+        if search:
+            self._find_offsets(domain, root_domain_fn)
+        asm = self._assembly(domain + self.off["domain_assemblies"])
+        self.image = asm and self.ptr(asm + self.off["assembly_image"])
+        if not self.image:
+            raise OSError("no Assembly-CSharp in the root domain")
+
+    def _assembly(self, head: int) -> int:
+        """Assembly-CSharp in the list that starts at `head`; 0 if it is not there."""
+        node = self.ptr(head)
         for _ in range(1000):
             if not node:
                 break
             asm = self.ptr(node)
-            if asm and self.cstr(self.ptr(asm + OFF["assembly_name"])) == "Assembly-CSharp":
-                self.image = self.ptr(asm + OFF["assembly_image"])
-                break
+            if asm and self.cstr(self.ptr(asm + self.off["assembly_name"])) == "Assembly-CSharp":
+                return asm
             node = self.ptr(node + 8)
-        if not self.image:
-            raise OSError("no Assembly-CSharp in the root domain")
-        self._classes: dict[str, int] = {}
-        self._fields: dict[tuple[int, str], tuple[int, bool]] = {}
+        return 0
+
+    # --- what a Unity upgrade moved ---
+    def _find_offsets(self, domain: int, code: int) -> None:
+        """Set the offsets that differ between versions of Mono by what the structures must hold: a list with
+        Assembly-CSharp in it, a hash table with as many classes as it says, fields that point back to their
+        class, a static field that leads to an object of its own class. What lies next to one of these in every
+        version (a class's namespace after its name) is taken from it."""
+        off = self.off
+
+        def where(offsets, holds, what: str) -> int:
+            for o in offsets:
+                try:
+                    if holds(o):
+                        return o
+                except (OSError, struct.error):
+                    pass
+            raise OSError("no %s found" % what)
+
+        off["domain_assemblies"] = where(range(0, 1024, 8), lambda o: self._assembly(domain + o), "list of assemblies")
+        asm = self._assembly(domain + off["domain_assemblies"])
+        heads: list[int] = []  # the first class of each bucket
+
+        def class_cache(o: int) -> bool:
+            image = self.ptr(asm + o)
+            for at in range(0, 4096, 8):
+                try:
+                    *functions, size, count, table = struct.unpack("<QQQiiQ", self.read(image + at, 40))
+                    if not (0 < size < 1_000_000 and 0 < count < 1_000_000 and all(abs(f - code) < 1 << 26 for f in functions)):
+                        continue  # its hash functions are Mono's own code
+                    heads[:] = [k for k in struct.unpack("<%dQ" % size, self.read(table, 8 * size)) if k]
+                except (OSError, struct.error):
+                    continue
+                if heads:
+                    off["class_cache"] = at
+                    self._count = count
+                    return True
+            return False
+
+        off["assembly_image"] = where(range(24, 512, 8), class_cache, "class cache")
+        some = heads[:64]
+
+        def names(o: int) -> bool:
+            found = [self.cstr(self.ptr(k + o)) for k in some]
+            return all(n and n.isprintable() and self.cstr(self.ptr(k + o + 8)).isprintable() for n, k in zip(found, some)) \
+                and len(set(found)) > len(some) * 0.8  # a namespace repeats
+
+        moved = where(range(16, 256, 8), names, "class name") - OFF["class_name"]
+        for name in ("class_name", "class_namespace", "class_vtable_size"):
+            off[name] = OFF[name] + moved
+
+        def count_fields(k: int, first: int) -> int:
+            for n in range(10000):
+                try:
+                    if self.ptr(first + n * off["field_size"] + 16) != k:
+                        break
+                except OSError:  # they end where readable memory does
+                    break
+            return n
+
+        numbered: list = []  # classes and how many fields they have, where that can be seen
+
+        def own_fields(o: int) -> bool:
+            firsts = [(k, f) for k in heads[:256] if (f := self.ptr(k + o))]
+            numbered[:] = [(k, n) for k, f in firsts if (n := count_fields(k, f)) and self.cstr(self.ptr(f + off["field_name"]))]
+            return len(numbered) > len(firsts) / 2  # one without fields points anywhere
+
+        off["class_fields"] = where(range(off["class_name"] + 16, 512, 8), own_fields, "fields of a class")
+
+        def chained(o: int) -> bool:
+            if sum(self.i32(k + o - 8) == n for k, n in numbered) <= len(numbered) / 2:  # their number is just before it
+                return False
+            n = 0
+            for k in heads:
+                while k:
+                    n += 1
+                    if n > self._count or not self.ptr(k + off["class_name"]):
+                        return False
+                    k = self.ptr(k + o)
+            return n == self._count
+
+        off["class_next"] = where(range(off["class_fields"] + 16, 640, 8), chained, "chain of classes")
+        for name in ("class_field_count", "class_generic"):
+            off[name] = OFF[name] - OFF["class_next"] + off["class_next"]
+        self.image = self.ptr(asm + off["assembly_image"])
+        self.find_class("")
+        classes = list(self._classes.values())
+
+        def vtables(o: int, among: list) -> list:
+            found = []
+            for k in among:
+                try:
+                    info = self.ptr(k + o)
+                    if info and info != k and (v := self.ptr(info + off["runtime_vtables"])) and self.ptr(v) == k:  # k starts with itself
+                        found.append((k, v))
+                except OSError:
+                    pass
+            return found
+
+        some = classes[::len(classes) // 2000 + 1]
+        off["class_runtime_info"] = max(range(off["class_fields"] + 8, off["class_next"], 8), key=lambda o: len(vtables(o, some)))
+        in_use = vtables(off["class_runtime_info"], classes)
+
+        def own_instance(o: int) -> bool:
+            off["vtable_methods"] = o
+            for k, _ in in_use:
+                try:
+                    statics = [name for name, _, static in self.fields(k) if static]
+                except OSError:
+                    continue
+                for name in statics:
+                    try:
+                        if (obj := self.static(k, name)) != k and self.class_of(obj) == k:
+                            return True
+                    except OSError:
+                        pass
+            return False
+
+        off["vtable_methods"] = where(range(40, 160, 8), own_instance, "object in a static field")
 
     def ptr(self, a: int) -> int:
         return struct.unpack("<Q", self.read(a, 8))[0]
@@ -91,38 +216,38 @@ class Mono:
         """A class of Assembly-CSharp ("GameState", "Hearthstone.HearthstoneJobs"); 0 if none.
         One walk of the image's class cache finds all its classes."""
         if not self._classes:
-            base = self.image + OFF["class_cache"]
-            size = struct.unpack("<I", self.read(base + OFF["hash_size"], 4))[0]
+            base = self.image + self.off["class_cache"]
+            size = struct.unpack("<I", self.read(base + self.off["hash_size"], 4))[0]
             if not 0 < size < 1_000_000:
                 raise OSError("class cache size %d" % size)
-            table = self.ptr(base + OFF["hash_table"])
+            table = self.ptr(base + self.off["hash_table"])
             buckets = struct.unpack("<%dQ" % size, self.read(table, 8 * size))
             for k in buckets:
                 for _ in range(10000):
                     if not k:
                         break
-                    name, ns = struct.unpack("<QQ", self.read(k + OFF["class_name"], 16))
+                    name, ns = struct.unpack("<QQ", self.read(k + self.off["class_name"], 16))
                     key = self.cstr(name)
                     if ns and (space := self.cstr(ns)):
                         key = space + "." + key
                     self._classes.setdefault(key, k)
-                    k = self.ptr(k + OFF["class_next"])
+                    k = self.ptr(k + self.off["class_next"])
         return self._classes.get(full_name, 0)
 
     def fields(self, klass: int) -> list[tuple[str, int, bool]]:
         """(name, offset, static) of the fields a class itself declares."""
-        if self.read(klass + OFF["class_kind"], 1)[0] & 7 == GINST:
-            klass = self.ptr(self.ptr(klass + OFF["class_generic"]))  # generic_class->container_class
-        first, n = self.ptr(klass + OFF["class_fields"]), self.i32(klass + OFF["class_field_count"])
+        if self.read(klass + self.off["class_kind"], 1)[0] & 7 == GINST:
+            klass = self.ptr(self.ptr(klass + self.off["class_generic"]))  # generic_class->container_class
+        first, n = self.ptr(klass + self.off["class_fields"]), self.i32(klass + self.off["class_field_count"])
         out = []
         if first and 0 < n < 10000:
-            raw = self.read(first, n * OFF["field_size"])
+            raw = self.read(first, n * self.off["field_size"])
             for i in range(n):
-                typ, name = struct.unpack_from("<QQ", raw, i * OFF["field_size"])
+                typ, name = struct.unpack_from("<QQ", raw, i * self.off["field_size"])
                 if not typ:
                     break
                 attrs = struct.unpack("<I", self.read(typ + 8, 4))[0]  # MonoType.attrs
-                offset = struct.unpack_from("<i", raw, i * OFF["field_size"] + OFF["field_offset"])[0]
+                offset = struct.unpack_from("<i", raw, i * self.off["field_size"] + self.off["field_offset"])[0]
                 out.append((self.cstr(name), offset, bool(attrs & 0x10)))
         return out
 
@@ -141,14 +266,14 @@ class Mono:
         offset, static = self._field(klass, name)
         if not static:
             raise OSError("%s is not static" % name)
-        info = self.ptr(klass + OFF["class_runtime_info"])
+        info = self.ptr(klass + self.off["class_runtime_info"])
         if not info:
             return 0
-        vtable = self.ptr(info + OFF["runtime_vtables"])
+        vtable = self.ptr(info + self.off["runtime_vtables"])
         if not vtable:
             return 0
-        size = self.i32(klass + OFF["class_vtable_size"])
-        data = self.ptr(vtable + OFF["vtable_methods"] + 8 * size)
+        size = self.i32(klass + self.off["class_vtable_size"])
+        data = self.ptr(vtable + self.off["vtable_methods"] + 8 * size)
         return self.ptr(data + offset) if data else 0
 
     def class_of(self, obj: int) -> int:
@@ -165,7 +290,7 @@ class Mono:
         items, n = self.ptr(self.at(lst, "_items")), self.i32(self.at(lst, "_size"))
         if not items or not 0 <= n <= 1000:
             return []
-        return list(struct.unpack("<%di" % n, self.read(items + OFF["array_data"], 4 * n)))
+        return list(struct.unpack("<%di" % n, self.read(items + self.off["array_data"], 4 * n)))
 
 
 def root_domain_function(read, module: int) -> int:
@@ -198,15 +323,30 @@ class Hearthstone:
         self.game_state = mono.find_class("GameState")
         if not self.game_state:
             raise OSError("no GameState class")
+        self.instance()
+
+    def instance(self) -> int:
+        """The GameState of the game under way; 0 outside one."""
+        gs = self.mono.static(self.game_state, "s_instance")
+        if gs and self.mono.class_of(gs) != self.game_state:
+            raise OSError("GameState.s_instance is no GameState")
+        return gs
 
     def reading(self) -> Reading | None:
-        m = self.mono
-        gs = m.static(self.game_state, "s_instance")
+        m, gs = self.mono, self.instance()
         if not gs:
             return None
         ids = m.int_list(m.ptr(m.at(gs, "m_availableRacesInBattlegroundsExcludingAmalgam")))
         tribes = tuple(sorted(TRIBES[i] for i in ids if i in TRIBES)) if len(ids) == 5 else ()
         return Reading(gs, tribes if len(tribes) == 5 else ())
+
+
+def hearthstone(read, root_domain_fn: int) -> Hearthstone:
+    """A Hearthstone process, with the offsets we know or, when they do not fit, those found in it."""
+    try:
+        return Hearthstone(Mono(read, root_domain_fn))
+    except OSError:
+        return Hearthstone(Mono(read, root_domain_fn, search=True))
 
 
 # --- Windows ---
@@ -302,7 +442,7 @@ def attach() -> tuple[Process, Hearthstone] | None:
         return None
     p = Process(pid)
     try:
-        return p, Hearthstone(Mono(p.read, root_domain_function(p.read, module)))
+        return p, hearthstone(p.read, root_domain_function(p.read, module))
     except Exception:
         p.close()
         raise

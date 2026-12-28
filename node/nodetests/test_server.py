@@ -188,6 +188,7 @@ class NodeTest(unittest.TestCase):
                                  self.app.MANIFEST if name == "latest.json" else self.app.FOREVER)
                 self.assertEqual(self.client.get(f"/api/v2/release/{name}").content, data)  # where installed overlays ask
             (self.app.mirror.dir / "TavernCompass-20261217.0100.zip").unlink()  # mirrored before there was one
+            self.assertEqual(self.client.get("/release/TavernCompass-20261217.0100.zip").status_code, 404)
             self.assertEqual(self.app.mirror.refresh(), "20261217.0100")
             upstream = release("20261218.0100")
             self.assertEqual(self.app.mirror.refresh(), "20261218.0100")

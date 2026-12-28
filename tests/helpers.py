@@ -81,3 +81,7 @@ AKAZAMZARAK_FOLDER = "Hearthstone_2026_12_16_14_37_39"
 # other one to 2nd. HDT: 5th, then 3rd.
 SHARED_ROUND = Path(__file__).parent / "fixtures" / "bg_shared_round.Power.log.gz"
 SHARED_ROUND_FOLDER = "Hearthstone_2026_12_14_23_05_21"
+
+# Two real Duos games of a global client (tests/test_duos.py says where from): 17 turns and 1st, 9 turns and 4th.
+DUOS_WON = Path(__file__).parent / "fixtures" / "bg_duos_won.Power.log.gz"
+DUOS_LOST = Path(__file__).parent / "fixtures" / "bg_duos_lost.Power.log.gz"

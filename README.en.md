@@ -97,7 +97,7 @@ If something goes wrong, look at `%APPDATA%\TavernCompass\error.log`.
 
 ### Mac
 
-For Apple silicon and macOS 12 or later. Tested full screen on an M1 MacBook Air with macOS 27 and the Chinese client.
+For Apple silicon and macOS 12 or later. Tested on an M1 MacBook Air with macOS 27 and the Chinese client, full screen and in a window.
 
 1. Get `TavernCompass-<version>-mac.zip` from the [community site](https://bg.lihan3238.com) ("For Mac") or [Releases](https://github.com/lihan3238/TavernCompass/releases). The one with `-mac-update` in its name is for automatic updates.
 2. Unzip it, **move TavernCompass to the Applications folder**, and open it from there.
@@ -118,10 +118,10 @@ This is about Windows only. The five tribes of a lobby are not in the log, so th
 
 ## Known limits
 
-- Developed and tested on the Chinese client. Patches there have had the same content as on the global servers so far, and cards are read by id, so other regions should work, but nobody has confirmed it yet. Reports are welcome.
-- The simulation leaves out trinkets, quest rewards and anomalies.
-- Duos has not been tested in real games, nor the Mac app with the game in a window.
-- After a Unity upgrade of Hearthstone, reading tribes may stop until the next update.
+- Developed and tested on the Chinese client. All regions run the same client build (Blizzard's version servers list the same one) and cards are read by id, so yours should work, but nobody has confirmed it yet. Reports are welcome.
+- The simulation (win odds) leaves out anomalies. The play advice comes from a network trained on the current patch, which has no trinkets, quests or anomalies: should they return, it needs to be trained again.
+- Duos has no win odds or play advice, and no boards when you hover the leaderboard: two players of each team fight in turn, which the solo simulation cannot play. Opponents, their boards, places and the review all work.
+- After a Unity upgrade of Hearthstone, what the overlay reads from memory moves. It looks for the new places by itself; if it cannot find them, `error.log` says so and tribes are told from the cards seen.
 
 ## Contributing
 

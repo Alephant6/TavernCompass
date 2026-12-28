@@ -398,6 +398,7 @@ fn take_over(g: &mut Game, start: &[Option<(u32, u64)>; SEATS], sides: &BTreeMap
         let Some(s) = (0..24).map(|k| &from[(mix(draw, k) % from.len() as u64) as usize]).find(|s| fits(s)) else { continue };
         g.leave_visit(p); // its turn begins first: one held up by a visit to the Timewarp hides the Tavern
         put_real(g, p, s, true);
+        g.players[p].hand.iter_mut().for_each(|h| h.locked = h.locked.saturating_sub(1)); // the hand is of the turn before
         let (t, top) = (g.players[p].tier, g.cfg.max_regular_tier);
         g.players[p].upgrade_cost = if t < top { g.cfg.upgrade_costs[t as usize - 1] - (draw >> 32) as i32 % 3 } else { 0 };
         g.with_recruit(p, |c| c.refresh_shop(0));

@@ -18,9 +18,10 @@ def lobby(game: BgGame, shown: int | None = None) -> Panel | None:
     rows = []
     ops = sorted(game.opponents.values(), key=lambda o: (o.dead_turn is not None, o.drawn or o.place or 9, o.player_id))
     shown = game.next_opponent if shown is None else shown
+    upcoming = game.next_opponents  # in Duos two
     for o in ops:
         dead = o.dead_turn is not None
-        nxt = o.player_id == game.next_opponent
+        nxt = o in upcoming
         act = f"seat:{o.player_id}"
         when = t("第 {n} 回合出局|narrow", n=o.dead_turn) if dead \
             else ago_text(game.turn - o.board_turn, narrow=True) if o.board else ""

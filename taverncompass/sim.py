@@ -52,7 +52,7 @@ def side_input(side: dict) -> dict:
             "player": {k: v for k, v in side.get("player", {}).items() if k in PLAYER_TAGS},
             "minions": [{k: m[k] for k in MINION_KEYS if k in m} for m in side.get("minions", [])],
             "loaded": [{k: m[k] for k in MINION_KEYS + ("power",) if k in m} for m in side.get("loaded", [])],
-            "hand": [{k: m[k] for k in MINION_KEYS if k in m} for m in side.get("hand", [])],
+            "hand": [{k: m[k] for k in MINION_KEYS + ("linked", "plays") if k in m} for m in side.get("hand", [])],
             "extras": side.get("extras", []), "secrets": side.get("secrets", []),
             "deity": side.get("deity")}
 

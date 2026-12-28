@@ -23,7 +23,7 @@ use hsbg_engine::{Game, RulesConfig};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::side::{FLIGHT, MinionIn, SideIn, build_minion, find_whole, recheck, set_side, shows_uses};
+use crate::side::{EVOLVING, FLIGHT, LOCK, MinionIn, SideIn, build_minion, find_whole, recheck, set_side, shows_uses};
 use crate::tactics::guess;
 
 #[derive(Deserialize)]
@@ -176,8 +176,6 @@ pub struct Built {
     pub board_len: usize,
 }
 
-/// The enchantment of a card locked in hand; its data is the turns left.
-const LOCK: &str = "TB_BaconShop_HP_068e3";
 const SILAS: &str = "TB_BaconShop_HP_101";
 
 /// A hand or Tavern card. None: the engine does not have it.
@@ -333,14 +331,16 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
             // Chained: for the turns its lock says (Seek Time, Imprison), else until next turn. Not a
             // card that is never played (Locked Chest): the engine knows those.
             let never = script(h.item.card()).is_some_and(|s| s.has_flag(flag::UNPLAYABLE));
-            let lock = v["ench"].as_array().and_then(|e| e.iter().position(|x| x == LOCK)).map(|i| v["ench_data"][i].as_u64().unwrap_or(1).clamp(1, 9) as u8);
+            let marked = |id: &str| v["ench"].as_array().and_then(|e| e.iter().position(|x| x == id));
+            let lock = marked(LOCK).map(|i| v["ench_data"][i].as_u64().unwrap_or(1).clamp(1, 9) as u8);
+            h.evolves = marked(EVOLVING).is_some();
             h.locked = lock.unwrap_or(u8::from(!never && v["locked"].as_u64().unwrap_or(0) > 0));
             h.group = v["linked"].as_u64().unwrap_or(0) as u32;
             h.group_left = if h.group == 0 { 0 } else { v["plays"].as_u64().unwrap_or(1) as u8 };
             // Spellcraft spells are gone by the next turn.
             h.temporary = db().get(h.item.card()).spellcraft_spell;
             // Tomb Turning's Undead dies if played this turn.
-            if v["ench"].as_array().is_some_and(|e| e.iter().any(|x| x == DOOMED)) && let Item::Minion(m) = &mut h.item {
+            if marked(DOOMED).is_some() && let Item::Minion(m) = &mut h.item {
                 m.doomed_turn = g.turn;
             }
             g.players[0].hand.push(h);
@@ -781,6 +781,26 @@ mod tests {
         g.apply(0, Action::Play { hand: 0, pos: 0 }).unwrap();
         let _ = g.apply(0, Action::Choose(0));
         assert_eq!(g.players[0].board[0].atk, 6, "a Banana that prints +5/+5 gives it");
+    }
+
+    /// What a Timewarped Scroll has become, a minion or a spell, turns into another card each turn; what only came to
+    /// the hand stays. A lock lasts the turns it says.
+    #[test]
+    fn a_changed_scroll_goes_on_changing_and_a_lock_lasts() {
+        let mut g = load(serde_json::json!([
+            {"card": "BG34_Giant_590", "atk": 3, "hp": 3, "ench": ["TB_BaconShopBadsongE", "BG34_Treasure_610e"]},
+            {"card": "BG28_897", "spell": true, "data": 5, "ench": ["BG34_Treasure_610e"]},
+            {"card": "BG34_Giant_590", "atk": 3, "hp": 3, "ench": ["TB_BaconShopBadsongE"]},
+            {"card": "BG25_011", "atk": 1, "hp": 4, "ench": ["TB_BaconShopBadsongE", "TB_BaconShop_HP_068e3"], "ench_data": [0, 2]}]));
+        let hand = |g: &Game| g.players[0].hand.iter().map(|h| (h.evolves, h.locked)).collect::<Vec<_>>();
+        assert_eq!(hand(&g), [(true, 0), (true, 0), (false, 0), (false, 2)]);
+        let mut seen = [std::collections::HashSet::new(), std::collections::HashSet::new(), std::collections::HashSet::new()];
+        for _ in 0..6 {
+            g.with_recruit(0, |c| hsbg_engine::content::hand_start_of_turn(c, 0));
+            seen.iter_mut().zip(&g.players[0].hand).for_each(|(s, h)| _ = s.insert(h.item.card().0));
+        }
+        assert!(seen[0].len() > 1 && seen[1].len() > 1 && seen[2].len() == 1, "{seen:?}");
+        assert_eq!(hand(&g)[..2], [(true, 0), (true, 0)], "and goes on so");
     }
 
     /// Cards given together: how many can be played before the rest are discarded, and that a card is marked

@@ -54,9 +54,9 @@ def I(v):
     return struct.pack("<i", v)
 
 
-def build(races=(18, 17, 23, 20, 24), instance=True):
+def build(races=(18, 17, 23, 20, 24), instance=True, off=memory.OFF):
     """A Mono module, its root domain with mscorlib and Assembly-CSharp, and a GameState whose
-    instance has the lobby's tribes. Returns (memory, module address, GameState instance)."""
+    instance has the lobby's tribes, laid out by `off`. Returns (memory, module address, GameState instance)."""
     m = FakeMemory()
     mod = m.alloc(0x1000)  # the module's export table: mono_jit_init, then mono_get_root_domain
     m.put(mod + 0x3C, I(0x80))
@@ -76,27 +76,27 @@ def build(races=(18, 17, 23, 20, 24), instance=True):
     def assembly(name, image=0):
         a = m.alloc(0x80)
         m.put(a + 16, P(m.cstr(name)))
-        m.put(a + 96, P(image))
+        m.put(a + off["assembly_image"], P(image))
         return a
     image = m.alloc(1300)
     node2, node1 = m.alloc(16), m.alloc(16)
     m.put(node1, P(assembly("mscorlib")) + P(node2))
     m.put(node2, P(assembly("Assembly-CSharp", image)) + P(0))
-    m.put(domain + 160, P(node1))
+    m.put(domain + off["domain_assemblies"], P(node1))
 
     def klass(name, ns="", fields=(), kind=1, vtable_size=0):
-        k = m.alloc(280)
+        k = m.alloc(400)
         m.put(k + 27, bytes([kind]))
-        m.put(k + 72, P(m.cstr(name)) + P(m.cstr(ns) if ns else 0))
-        m.put(k + 92, I(vtable_size))
+        m.put(k + off["class_name"], P(m.cstr(name)) + P(m.cstr(ns) if ns else 0))
+        m.put(k + off["class_vtable_size"], I(vtable_size))
         if fields:
             arr = m.alloc(32 * len(fields))
-            for i, (fname, off, static) in enumerate(fields):
+            for i, (fname, at, static) in enumerate(fields):
                 typ = m.alloc(16)
                 m.put(typ + 8, struct.pack("<I", 0x10 if static else 0))
-                m.put(arr + 32 * i, P(typ) + P(m.cstr(fname)) + P(k) + I(off))
-            m.put(k + 152, P(arr))
-            m.put(k + 256, I(len(fields)))
+                m.put(arr + 32 * i, P(typ) + P(m.cstr(fname)) + P(k) + I(at))
+            m.put(k + off["class_fields"], P(arr))
+            m.put(k + off["class_field_count"], I(len(fields)))
         return k
 
     def obj(k, size=64):
@@ -114,12 +114,13 @@ def build(races=(18, 17, 23, 20, 24), instance=True):
     list_int = klass("List`1", kind=3)  # a generic instance: its fields are the definition's
     generic = m.alloc(16)
     m.put(generic, P(list_def))
-    m.put(list_int + 240, P(generic))
-    m.put(gs_class + 264, P(klass("GameEntity")))  # a hash chain
+    m.put(list_int + off["class_generic"], P(generic))
+    m.put(gs_class + off["class_next"], P(klass("GameEntity")))  # a hash chain
     table = m.alloc(24)
     m.put(table, P(gs_class) + P(list_def) + P(0))
-    m.put(image + 1232 + 24, struct.pack("<I", 3))
-    m.put(image + 1232 + 32, P(table))
+    cache = image + off["class_cache"]
+    m.put(cache, P(mod + 0x500) + P(mod + 0x510) + P(mod + 0x520))  # its functions: Mono's code
+    m.put(cache + 24, struct.pack("<II", 3, 3) + P(table))  # buckets, classes
 
     gs = obj(gs_class)
     lst = obj(list_int)
@@ -128,10 +129,11 @@ def build(races=(18, 17, 23, 20, 24), instance=True):
     m.put(items + 32, struct.pack("<%di" % len(races), *races))
     m.put(lst + 16, P(items) + I(len(races)))
     m.put(gs + 0x20, P(lst))
-    info, vt, statics = m.alloc(16), m.alloc(72 + 3 * 8 + 8), m.alloc(16)
-    m.put(gs_class + 208, P(info))
+    info, vt, statics = m.alloc(16), m.alloc(off["vtable_methods"] + 3 * 8 + 8), m.alloc(16)
+    m.put(gs_class + off["class_runtime_info"], P(info))
     m.put(info + 8, P(vt))
-    m.put(vt + 72 + 3 * 8, P(statics))
+    m.put(vt, P(gs_class))
+    m.put(vt + off["vtable_methods"] + 3 * 8, P(statics))
     m.put(statics + 8, P(gs if instance else 0))
     return m, mod, gs
 
@@ -154,6 +156,19 @@ class MonoTest(unittest.TestCase):
         self.assertEqual(Hearthstone(Mono(m.read, root_domain_function(m.read, mod))).reading(), Reading(gs))
         m, mod, _ = build(instance=False)  # no game
         self.assertIsNone(Hearthstone(Mono(m.read, root_domain_function(m.read, mod))).reading())
+
+    def test_a_unity_upgrade_moves_the_structures(self):
+        """The offsets of Mono 6.12 on Linux, where a real process was read the same way."""
+        moved = dict(memory.OFF, domain_assemblies=200, assembly_image=104, class_cache=1240, class_name=64, class_namespace=72,
+                     class_vtable_size=84, class_fields=144, class_runtime_info=200, class_generic=224, class_field_count=240,
+                     class_next=248, vtable_methods=80)
+        m, mod, gs = build(off=moved)
+        fn = root_domain_function(m.read, mod)
+        with self.assertRaises(OSError):
+            Hearthstone(Mono(m.read, fn))
+        found = memory.hearthstone(m.read, fn)
+        self.assertEqual(found.mono.off, moved)
+        self.assertEqual(found.reading(), Reading(gs, ("BEAST", "DRAGON", "ELEMENTAL", "MECHANICAL", "PIRATE")))
 
     def test_not_the_code_expected(self):
         m, mod, _ = build()

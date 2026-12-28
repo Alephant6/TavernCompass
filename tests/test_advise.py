@@ -45,6 +45,18 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(seen[6], (6, ["BG28_590", "BG26_159", "BG34_Giant_302", "BG29_503", "BG28_303"]))
         self.assertEqual(seen[3], (0, []))  # never fought yet
 
+    def test_marks_of_a_spell_in_hand(self):
+        """One that is locked for some turns, and what a Timewarped Scroll has become."""
+        t, ids = turn7(), {}
+        t.recruit_snapshot(ids)
+        head = "D 20:00:00.0000000 GameState.DebugPrintPower() -     "
+        for n, (ench, turns, to) in enumerate((("TB_BaconShop_HP_068e3", 2, ids["hand"][2]), ("BG34_Treasure_610e", 0, ids["hand"][3]), ("TB_BaconShopBadsongE", 0, ids["hand"][4]))):
+            tags = {"ZONE": "PLAY", "CARDTYPE": "ENCHANTMENT", "ATTACHED": to, "TAG_SCRIPT_DATA_NUM_1": turns}
+            t.feed_lines([f"{head}FULL_ENTITY - Creating ID={99001 + n} CardID={ench}\n", *(f"{head}    tag={k} value={v}\n" for k, v in tags.items()),
+                          f"{head}TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION \n"])
+        hand = t.recruit_snapshot()["hand"]
+        self.assertEqual([(c.get("ench"), c.get("ench_data")) for c in hand[2:]], [(["TB_BaconShop_HP_068e3"], [2]), (["BG34_Treasure_610e"], [0]), (None, None)])
+
     def test_none_in_combat(self):
         from taverncompass.game import Tracker
         t = Tracker()
