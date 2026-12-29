@@ -57,7 +57,7 @@ use std::sync::{Arc, Mutex};
 use half::f16;
 use half::slice::HalfFloatSliceExt;
 use hsbg_engine::actions::{A_ACTIVATE, A_BUY, A_CANCEL, A_CHOOSE, A_END, A_MOVE, A_PLAY, A_SELL, N_ACTIONS, N_BOARD, N_HAND, N_POS};
-use hsbg_engine::cards::{CardId, CardKind, db};
+use hsbg_engine::cards::{CardId, CardKind, World, db, enter, world};
 use comp::{NET_CARDS, NET_FLOATS, choices, observe};
 use packed::Packed;
 use hsbg_engine::setup::Zone;
@@ -286,6 +286,8 @@ struct Slot {
     start: [Option<(u32, u64)>; SEATS],
     /// Of the cards of this game, the share that shows no number (`set_strange`), and the draw of which.
     strange: (f64, u64),
+    /// The world it is played in (`set_worlds`): every thread that touches the game enters it first.
+    world: Option<World>,
     /// Per seat: the family of cards it practises with (`set_practice`), and whether one that takes over a real player's game is to.
     family: [Option<usize>; SEATS],
     practises: [bool; SEATS],
@@ -352,7 +354,7 @@ struct Rules<'a> {
     marks: &'a [u32],
     book: &'a [Arc<comp::Comp>],
     families: &'a [(Arc<comp::Comp>, f32)],
-    kits: &'a [(Arc<comp::Comp>, f32)],
+    bots: [bool; SEATS],
 }
 
 /// A card as a network is told of it: its number, or, if it is a stranger in this game (`Arena::set_strange`), the number past
@@ -391,7 +393,7 @@ impl Slot {
         }
         for p in 0..SEATS {
             if let Some((when, r)) = self.kit[p] && when == turn as u32 && self.follows(p).is_none() && self.game.players[p].alive {
-                school(&mut self.game, p, rules.kits, r);
+                school(&mut self.game, p, r);
             }
         }
         if turn == rules.deal_at.0 && let Some(i) = self.deal {
@@ -413,7 +415,7 @@ impl Slot {
         }
     }
 
-    /// The seats that follow real players act until a network's seat must act or the game is over.
+    /// The seats that follow real players, and the bot's, act until a network's seat must act or the game is over.
     fn advance(&mut self, rules: &Rules) {
         self.new_turn(rules);
         for _ in 0..10_000 {
@@ -421,6 +423,9 @@ impl Slot {
             for p in 0..self.game.players.len() {
                 if let Some(k) = self.follows(p) && !self.game.is_over() && self.game.needs_action(p) {
                     progressed |= real_turn(&mut self.game, p, &rules.tracks[k]);
+                    self.new_turn(rules);
+                } else if rules.bots[p] && !self.game.is_over() && self.game.needs_action(p) {
+                    progressed |= bot::play_turn(&mut self.game, p);
                     self.new_turn(rules);
                 }
             }
@@ -515,22 +520,19 @@ fn give(g: &mut Game, gifts: &[Option<(u32, u8)>; SEATS]) {
     }
 }
 
-/// Seat `p` is given one to three minions for its hand: of a family of cards that go together, or, in two draws of five, any the pool of its lobby has,
-/// each as likely as the next, whatever their Tier.
-fn school(g: &mut Game, p: usize, kits: &[(Arc<comp::Comp>, f32)], r: u64) {
+/// Seat `p` is given one to three minions for its hand, any the pool of its lobby has, each as likely as the next, whatever their Tier; every other time
+/// the rest are of a type of the first. What goes together beyond that is its own to find.
+fn school(g: &mut Game, p: usize, r: u64) {
     let mut n = (N_HAND - 2).saturating_sub(g.players[p].hand.len()).min(1 + (r % 3) as usize);
-    let there = |g: &Game, c: CardId| g.pool.get(c) > 0;
-    let mut from: Vec<CardId> = match family(g, p, kits, mix(r, 2)).filter(|_| r >> 8 & 0xFF >= 102) {
-        Some(k) => kits[k].0.core.iter().chain(&kits[k].0.support).map(|&c| db().normal_of(c)).filter(|&c| there(g, c)).collect(),
-        None => vec![],
-    };
-    if from.is_empty() {
-        from = db().iter().filter(|d| d.kind == CardKind::Minion && d.normal.is_none() && there(g, d.cid)).map(|d| d.cid).collect();
-    }
-    let mut r = mix(r, 3);
+    let mut from: Vec<CardId> = db().iter().filter(|d| d.kind == CardKind::Minion && d.normal.is_none() && g.pool.get(d.cid) > 0).map(|d| d.cid).collect();
+    let (mut kin, mut r) = (r >> 8 & 1 == 1, mix(r, 3));
     while n > 0 && !from.is_empty() {
         let c = from.swap_remove((r % from.len() as u64) as usize);
         g.with_recruit(p, |x| x.give_card(0, c));
+        let types = db().get(c).races;
+        if std::mem::take(&mut kin) && !types.is_none() {
+            from.retain(|&d| db().get(d).races.intersects(types));
+        }
         (n, r) = (n - 1, mix(r, 4));
     }
     g.flush_hand_queue(p);
@@ -776,11 +778,14 @@ struct Arena {
     holds: f32,
     /// `set_school`.
     school: f32,
-    kits: Vec<(Arc<comp::Comp>, f32)>,
+    /// `set_bots`.
+    bots: [bool; SEATS],
     /// `set_morrow`.
     ahead: bool,
     /// The share of the cards that show no number, on average over the games (`set_strange`).
     strange: f64,
+    /// The share of the games played in a world of their own, and how far those are from the printed one (`set_worlds`).
+    worlds: (f64, f32, f32),
     utility: [f32; SEATS],
     /// A tribe, and the share of the games whose lobbies are to be without it (`set_without`).
     without: (Races, f64),
@@ -819,7 +824,12 @@ struct Spread;
 
 impl tactics::Pieces for Spread {
     fn work<S>(self, n: usize, start: impl Fn() -> S + Sync + Send, piece: impl Fn(&mut S, usize) -> f32 + Sync + Send) -> Vec<f32> {
-        (0..n).into_par_iter().with_min_len(n.div_ceil(24)).map_init(start, piece).collect()
+        let w = world();
+        let own = |s: &mut S, i| {
+            let _in = enter(w);
+            piece(s, i)
+        };
+        (0..n).into_par_iter().with_min_len(n.div_ceil(24)).map_init(start, own).collect()
     }
 }
 
@@ -840,6 +850,9 @@ fn threads(n: usize) -> PyResult<Arc<rayon::ThreadPool>> {
 impl Arena {
     fn fresh(&self, i: usize, episode: u64) -> Slot {
         let s = mix(mix(self.seed, i as u64), episode);
+        let own = self.worlds.0 > (mix(s, 0x3081D) >> 11) as f64 / (1u64 << 53) as f64;
+        let world = own.then(|| World { seed: mix(s, 0x3081E), types: self.worlds.1, cards: self.worlds.2 });
+        let _in = enter(world);
         let position = self.pick_position(s);
         let (start, game) = match position {
             Some(k) => ([None; SEATS], Game { rng: Rng::new(mix(s, 0x9052)), ..self.positions[k].clone().expect("one that can be drawn") }),
@@ -852,6 +865,7 @@ impl Arena {
         });
         Slot {
             strange: (2.0 * self.strange * draw, mix(s, 0x57A7)),
+            world,
             episode,
             recs: vec![],
             rng: Rng::new(s ^ 0xA5A5),
@@ -1189,9 +1203,10 @@ impl Arena {
             stray: 0.0,
             holds: 0.0,
             school: 0.0,
-            kits: vec![],
+            bots: [false; SEATS],
             ahead: false,
             strange: 0.0,
+            worlds: (0.0, 0.0, 0.0),
             utility: by_place(),
             without: (Races::NONE, 0.0),
             pool: self::threads(threads)?,
@@ -1225,7 +1240,7 @@ impl Arena {
         if self.pace.is_none() {
             return Err(PyValueError::new_err("no pace: call set_book first, a network plays far worse without it"));
         }
-        let rules = Rules { tracks: &self.tracks, starts: &self.starts, deals: &self.deals, deal_at: self.deal_at, marks: &self.marks, book: &self.book, families: &self.families, kits: &self.kits };
+        let rules = Rules { tracks: &self.tracks, starts: &self.starts, deals: &self.deals, deal_at: self.deal_at, marks: &self.marks, book: &self.book, families: &self.families, bots: self.bots };
         let (book, pace, tac, seed) = (&self.book, &self.pace, &self.tactics, self.seed);
         let (holds, ahead) = (if self.learn { self.holds } else { 0.0 }, self.ahead);
         let slots = &mut self.slots;
@@ -1238,6 +1253,7 @@ impl Arena {
                         if s.over {
                             return vec![]; // it need not have been played to its end
                         }
+                        let _in = enter(s.world);
                         s.advance(&rules);
                         if s.game.is_over() {
                             return vec![];
@@ -1303,6 +1319,7 @@ impl Arena {
                 let of_game = |(gi, x): (usize, _)| std::iter::repeat(gi).zip(x);
                 let hard: Vec<(usize, &mut Root)> = roots.iter_mut().enumerate().flat_map(of_game).filter(aiming).collect();
                 hard.into_par_iter().for_each(|(gi, r)| {
+                    let _in = enter(slots[gi].world);
                     let g = &slots[gi].game;
                     let k = mix(seed ^ 0x7AC, (gi as u64) << 32 ^ (g.turn as u64) << 8 ^ r.seat as u64);
                     tactics::lean(tac, g, r.seat, r.comp.as_deref(), k, &mut r.bias, &r.mask, Spread);
@@ -1359,7 +1376,7 @@ impl Arena {
         let (rows, logits, values, learn) = (&*rows, &*logits, &*values, learn.as_deref());
         let (seed, lam, keep, once, utility) = (self.seed, [self.lam, self.value_lam], self.learn, self.once, self.utility);
         let stray = if keep { self.stray } else { 0.0 };
-        let rules = Rules { tracks: &self.tracks, starts: &self.starts, deals: &self.deals, deal_at: self.deal_at, marks: &self.marks, book: &self.book, families: &self.families, kits: &self.kits };
+        let rules = Rules { tracks: &self.tracks, starts: &self.starts, deals: &self.deals, deal_at: self.deal_at, marks: &self.marks, book: &self.book, families: &self.families, bots: self.bots };
         let (heed, share) = ((self.heed, self.grows), self.twins.1);
         let slots = &mut self.slots;
         let finished: Vec<(Vec<Done>, Option<[u8; SEATS]>, bool)> = py.detach(|| {
@@ -1371,6 +1388,7 @@ impl Arena {
                         if s.over {
                             return (vec![], None, false);
                         }
+                        let _in = enter(s.world);
                         if let Some(h) = &mut s.half {
                             for (i, _) in roots.iter().enumerate().filter(|(_, r)| r.mask.iter().filter(|&&m| m).count() > 1) {
                                 h.see(s.game.turn as u32, values[2 * rows[first + i] as usize]);
@@ -1613,15 +1631,17 @@ impl Arena {
         self.holds = share;
     }
 
-    /// This share of the network's seats, each game anew, is given one to three minions once, on a turn from 2 to 9: of `families` (a JSON list of comps, as
-    /// `set_book`'s `book`), or any at all, of every Tier. All else is its own to do, and learnt from as ever: so it plays every card, and cards that go
-    /// together, before it has learnt to pass them by, and learns what they are for. Starts the arena's games over.
-    fn set_school(&mut self, share: f32, families: &str) -> PyResult<()> {
-        let read: Vec<serde_json::Value> = serde_json::from_str(families).map_err(|e| PyValueError::new_err(e.to_string()))?;
-        self.kits = read.iter().map(|x| (Arc::new(comp::Comp::from_json(x).0), 1.0)).collect();
+    /// This share of the network's seats, each game anew, is given one to three minions once (`school`), on a turn from 2 to 9. All else is its own to do,
+    /// and learnt from as ever: so it plays every card before it has learnt to pass it by, and learns what each is for. Starts the arena's games over.
+    fn set_school(&mut self, share: f32) {
         self.school = share;
         self.restart();
-        Ok(())
+    }
+
+    /// These seats are played by the engine's scripted bot: something to measure the networks by. Starts the arena's games over.
+    fn set_bots(&mut self, seats: Vec<usize>) {
+        self.bots = std::array::from_fn(|p| seats.contains(&p));
+        self.restart();
     }
 
     /// Whether a network is told what its cards will be when the next turn begins (grown.rs `morrow`); zeros otherwise.
@@ -1729,6 +1749,18 @@ impl Arena {
     /// The games that began from a position and ended since the last call: (the position, seat 0's place).
     fn take_places(&mut self) -> Vec<(usize, u8)> {
         std::mem::take(&mut self.placed)
+    }
+
+    /// This share of the games is played in worlds of their own, whose types and cards are stronger or weaker than printed by these spreads
+    /// (engine/src/cards.rs `World`): what wins has to be judged from what the cards say. Starts the arena's games over.
+    fn set_worlds(&mut self, share: f64, types: f32, cards: f32) {
+        self.worlds = (share, types, cards);
+        self.restart();
+    }
+
+    /// By how much each type (as `Races::NAMES`) and each game's world: the logarithm of its strength, 0 for a printed one.
+    fn worlds(&self) -> Vec<Vec<f32>> {
+        self.slots.iter().map(|s| (0..Races::COUNT).map(|r| s.world.map_or(0.0, |w| w.types * w.kind(r))).collect()).collect()
     }
 
     /// This share of the games are to be in lobbies without `tribe` (as `Races::NAMES` has it), beside those that are by chance: what a network

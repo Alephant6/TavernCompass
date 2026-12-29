@@ -48,13 +48,14 @@ LED = ("guided", "midway", "suited")
 MAIN = 3  # so many of a tribe, and more than of any other, make it the main one
 HARD = 0.35  # lobbies.met's `hard`: 0.6 is first place in two games of five, 0.2 in one of twelve (2026-12-26)
 MARKS = [6, 8, 10, 12, 14]
+WORLDS = (0.5, 0.3)  # how far the worlds of --worlds are from the printed one: the spreads of each type's strength and of each card's (Arena.set_worlds)
 
 
 class Exams:
     """The exams, from the real boards in `human` and the guides in `guides`."""
 
-    def __init__(self, human, guides, strange=0.0, own=False, morrow=False):
-        self.strange, self.morrow = strange, morrow
+    def __init__(self, human, guides, strange=0.0, own=False, morrow=False, worlds=0.0):
+        self.strange, self.morrow, self.worlds = strange, morrow, worlds
         self.train, self.held, everyone = real_boards(human)
         self.book = book_of(guides, own)
         bend = bend_of(human)
@@ -69,6 +70,8 @@ class Exams:
         a.set_real_seats(self.opponents[kind], list(range(1, 8)), REAL_MIN)
         a.set_marks(MARKS)
         a.set_strange(self.strange)
+        if self.worlds:
+            a.set_worlds(self.worlds, *WORLDS)
         a.set_morrow(self.morrow)
         a.set_book(*self.book, float(kind in LED), float(kind == "midway"), float(kind == "suited"))
         a.set_tactics(**TACTICS)
@@ -161,6 +164,8 @@ def main():
     ap.add_argument("--games", type=int, default=2048)
     ap.add_argument("--seeds", type=int, nargs="+", default=[32, 33, 34, 35])
     ap.add_argument("--tactics", type=json.loads, default={}, help="other weights for lobbies.TACTICS, for every network: '{\"target\": 0}' for what they know by themselves")
+    ap.add_argument("--worlds", type=float, default=0.0, help="share of the lobbies whose types and cards are stronger or weaker than printed, the same for "
+                    "every network (Arena.set_worlds): whether it judges what to build, or knows one answer by heart")
     ap.add_argument("--strange", type=float, default=0.0, help="share of the cards that show no number, in each game others, the same for every "
                     "network (Arena.set_strange): how each would fare in a new patch")
     ap.add_argument("--gpu-mem", type=float, default=0.4)
@@ -168,7 +173,7 @@ def main():
     args = ap.parse_args()
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.cuda.set_per_process_memory_fraction(args.gpu_mem)
-    L, exams, text = tcarena.layout(), Exams(args.human, args.guides, args.strange), np.load(args.text)
+    L, exams, text = tcarena.layout(), Exams(args.human, args.guides, args.strange, worlds=args.worlds), np.load(args.text)
     first, live = {}, dict(TACTICS)
     for path in args.nets:
         state, t = torch.load(path, map_location="cpu", weights_only=False), time.time()

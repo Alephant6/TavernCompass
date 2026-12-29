@@ -218,7 +218,7 @@ def main():
                     "then: what a move is for is seen long before the placement (KataGo learnt 1.65 times as fast by foretelling who will own each point, 1902.10565)")
     ap.add_argument("--does", type=float, default=0.0, help="weight of foretelling what each action does, to the board, the Gold and the hand, now and by the next turn: the engine's own "
                     "answer, at every step and without luck, so that what a card is for is known before what it is worth")
-    ap.add_argument("--school", type=float, default=0.0, help="share of the network's seats that are given one to three minions on some turn, cards that go together or any at all, of every Tier "
+    ap.add_argument("--school", type=float, default=0.0, help="share of the network's seats that are given one to three minions on some turn, any of the lobby's, of every Tier "
                     "(Arena.set_school): each card is played before the policy has learnt to pass it by")
     ap.add_argument("--holds", type=float, default=0.0, help="share of the turns on which a seat begins to keep one of its cards for one to four turns, up to six if it gets better with time, whatever its policy would do "
                     "(Arena.set_holds): what is always sold at once never shows what it would have become")
@@ -227,6 +227,8 @@ def main():
     ap.add_argument("--own", action="store_true", help="the program does not lean on the policy for what can be learnt: no pace for going up a tier, nothing for Gold to be gained, a full hand "
                     "or a free Refresh kept; what it works out by fighting (whom a buff goes to) and what is known of the next opponent stay")
     ap.add_argument("--text", default="runs/cardtext.npy")
+    ap.add_argument("--worlds", type=float, nargs=3, default=(0.0, 0.5, 0.3), metavar=("SHARE", "TYPES", "CARDS"), help="this share of the lobbies is played with cards stronger or weaker than printed, each "
+                    "type and each card by a factor of its own, the spreads of whose logarithms these are (Arena.set_worlds): what to build is then to be judged from the cards, and not known by heart")
     ap.add_argument("--strange", type=float, default=0.0, help="share of the cards whose number the networks do not see, others in every game: they are "
                     "to play them by what is written on them, as they must those of a new patch (Arena.set_strange)")
     ap.add_argument("--without", nargs=2, metavar=("TRIBE", "SHARE"), help="this share of the lobbies are to be without that tribe, beside those that are by chance "
@@ -362,10 +364,12 @@ def main():
         a.set_utility(UTILITY.tolist())
         a.set_stray(args.stray)
         a.set_strange(args.strange)
+        if args.worlds[0]:
+            a.set_worlds(*args.worlds)
         a.set_holds(args.holds)
         a.set_morrow(args.morrow)
         if args.school:
-            a.set_school(args.school, json.dumps(families_of(exams.train, exams.book)))
+            a.set_school(args.school)
         if args.without:
             a.set_without(args.without[0], float(args.without[1]))
     if args.twins[0]:

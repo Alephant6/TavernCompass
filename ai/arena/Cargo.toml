@@ -12,7 +12,7 @@ name = "tcarena"
 crate-type = ["cdylib"]
 
 [dependencies]
-hsbg-engine = { path = "../../engine" }
+hsbg-engine = { path = "../../engine", features = ["worlds"] }
 pyo3 = { version = "0.29.2", features = ["extension-module", "abi3-py312"] }
 rayon = "1.11"
 half = "2"

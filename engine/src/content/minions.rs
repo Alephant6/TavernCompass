@@ -1120,7 +1120,7 @@ fn paradox_golem(c: &mut Ctx, me: Me) {
     // Deathrattle reads the living minion.
     let (a, h) = c
         .deathrattle_stats(me.side, me.eid)
-        .unwrap_or_else(|| (db().get(me.card).atk, db().get(me.card).hp));
+        .unwrap_or_else(|| db().stats(me.card));
     let mut m = c.new_minion(me.side, cid(GOLEM));
     m.set_stats(a.saturating_mul(me.g()), h.saturating_mul(me.g()));
     c.summon(me.side, me.pos, m);

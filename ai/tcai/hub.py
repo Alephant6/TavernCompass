@@ -42,7 +42,7 @@ def give(path, out, run=None, about=None):
         (out / "training_log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     args = json.loads((Path(run) / "args.json").read_text()) if run else state.get("args", {})
     (out / "config.json").write_text(json.dumps({
-        "model_type": "taverncompass", **(about or {}), "game_build": L["RULES"], "license": "apache-2.0", **size_of(sd), "parameters": sum(p.numel() for p in net.parameters()),
+        "model_type": "taverncompass", **(about or {}), "game_build": L["RULES"], "license": "agpl-3.0", **size_of(sd), "parameters": sum(p.numel() for p in net.parameters()),
         "input": {k: L[k] for k in ("NET_FLOATS", "OBS_CARDS", "N_ACTIONS", "N_CARDS")}, "training": {k: v for k, v in args.items() if k not in HERE}}, indent=2, ensure_ascii=False) + "\n")
 
 

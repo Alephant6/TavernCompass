@@ -111,13 +111,14 @@ impl Minion {
     pub fn new(eid: EntityId, card: CardId) -> Minion {
         let d = db().get(card);
         debug_assert!(d.kind == CardKind::Minion, "{} is not a minion", d.id);
+        let (atk, hp) = db().stats(card);
         let ds = d.kw.has(Kw::DIVINE_SHIELD);
         Minion {
             eid,
             card,
-            atk: d.atk,
-            hp: d.hp,
-            max_hp: d.hp,
+            atk,
+            hp,
+            max_hp: hp,
             kw: d.kw,
             bonus_kw: Kw::NONE,
             shield_hits: if ds { 1 } else { 0 },
@@ -148,8 +149,8 @@ impl Minion {
             destroyed: false,
             attacked: false,
             killed_by: 0,
-            peak_atk: d.atk,
-            peak_hp: d.hp,
+            peak_atk: atk,
+            peak_hp: hp,
             combat_only: false,
             gems: 0,
             gem_atk: 0,

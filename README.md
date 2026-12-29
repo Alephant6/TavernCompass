@@ -58,7 +58,7 @@
 - **贴着真实的大厅**：开了上传的浮窗，每局结束后把这局的操作记录（每一步的局面和你的操作，匿名）传给社区站；训练用的对手、开局和考试都来自这些真实对局。
 - **随自动更新送达**：网络约 35 MB，有新的才下载。右键菜单里可以关掉。
 
-这是第一个带网络的测试版，训练还在继续，后面会换更强的。它不是总对：觉得某一步不对，到 [Issues](https://github.com/lihan3238/TavernCompass/issues) 告诉我们。代码和训练记录在 [`ai/`](ai/README.md)；练出来的网络，包括放弃的路线，都公开在 [Hugging Face](https://huggingface.co/TavernCompass)。
+这是第一个带网络的测试版，训练还在继续，后面会换更强的。它不是总对：觉得某一步不对，到 [Issues](https://github.com/lihan3238/TavernCompass/issues) 告诉我们。代码和训练记录在 [`ai/`](ai/README.md)；练出来的网络，包括放弃的路线，都公开在 [Hugging Face](https://huggingface.co/TavernCompass)。各版网络打得怎么样，看 [Top4Bench 排行榜](https://huggingface.co/spaces/TavernCompass/Top4Bench)；你也可以拿自己的 AI 来打榜。
 
 ## 社区：没有中心服务器
 
@@ -158,8 +158,7 @@
 
 ## 许可
 
-- 代码：[AGPL-3.0](LICENSE)（开源许可：修改后发布或拿来提供网络服务，都要公开源码）。
-- 出牌网络：[Apache-2.0](https://huggingface.co/TavernCompass)（开源许可：可以商用、可以改，保留声明就行）。
+- 代码和[出牌网络](https://huggingface.co/TavernCompass)：[AGPL-3.0](LICENSE)（开源许可：修改后发布或拿来提供网络服务，都要公开源码）。
 - 读内存的方法和数据结构位置：来自 [UnitySpy](https://github.com/Zero-to-Heroes/unity-spy-.net4.5)（Firestone 用的读取库），MIT 许可，声明在 `taverncompass/memory.py` 末尾。
 - 战斗模拟引擎（`engine/`）：来自 [HSBRSIM](https://github.com/Gallo13th/HSBRSIM) 对 [AutoTavern](https://github.com/MCG-NJU/AutoTavern)（开源的酒馆战棋模拟器）的分支，MIT 许可，见 `engine/LICENSE`。
 - 攻略：版权归各自作者，按文件里写的许可使用；种子攻略是 CC0（放弃全部权利）。

@@ -5,8 +5,6 @@
 //! Only what the overlay can tell in a real game is here (side.rs `set_side`): a number the network learns from in the
 //! arena and that is always 0 on a player's screen would teach it wrong.
 
-use std::sync::LazyLock;
-
 use hsbg_engine::Game;
 use hsbg_engine::actions::{N_BOARD, N_CHOICE, N_HAND, N_POWERS, N_SHOP};
 use hsbg_engine::cards::{CardId, db};
@@ -49,19 +47,18 @@ pub const ALL_F: usize = N_OWN * GROWN_F + TALLY_F + N_OPP + N_OPP * THEIRS_F + 
 /// Observations are kept as f16, which ends at 65504.
 const MOST: f32 = 60000.0;
 
-/// The printed numbers of every card whose numbers change.
-static PRINTED: LazyLock<Vec<Vec<i32>>> = LazyLock::new(|| {
-    db().iter().map(|d| if changes(d.cid) { d.nums.clone() } else { vec![] }).collect()
-});
-
 fn changes(c: CardId) -> bool {
-    script(c).is_some_and(|s| s.shown.is_some())
+    script(c).is_some_and(|s| s.shown.is_some()) || db().varied(c)
 }
 
 fn read(c: &Ctx, x: Shown, out: &mut [f32]) {
-    let Some(f) = script(x.card).and_then(|s| s.shown) else { return };
-    let printed = &PRINTED[x.card.idx()];
-    for (i, v) in f(c, &x).into_iter().take(N_NUMBERS).enumerate() {
+    let printed = &db().get(x.card).nums;
+    let now = match script(x.card).and_then(|s| s.shown) {
+        Some(f) => f(c, &x),
+        None if db().varied(x.card) => (0..printed.len()).map(|k| db().num(x.card, k)).collect(),
+        None => return,
+    };
+    for (i, v) in now.into_iter().take(N_NUMBERS).enumerate() {
         out[i] = (v as f32).clamp(-MOST, MOST);
         out[N_NUMBERS + i] = (v as f32 - printed.get(i).copied().unwrap_or(0) as f32).clamp(-MOST, MOST);
     }
