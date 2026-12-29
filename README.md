@@ -159,6 +159,7 @@
 ## 许可
 
 - 代码：[AGPL-3.0](LICENSE)（开源许可：修改后发布或拿来提供网络服务，都要公开源码）。
+- 出牌网络：[Apache-2.0](https://huggingface.co/TavernCompass)（开源许可：可以商用、可以改，保留声明就行）。
 - 读内存的方法和数据结构位置：来自 [UnitySpy](https://github.com/Zero-to-Heroes/unity-spy-.net4.5)（Firestone 用的读取库），MIT 许可，声明在 `taverncompass/memory.py` 末尾。
 - 战斗模拟引擎（`engine/`）：来自 [HSBRSIM](https://github.com/Gallo13th/HSBRSIM) 对 [AutoTavern](https://github.com/MCG-NJU/AutoTavern)（开源的酒馆战棋模拟器）的分支，MIT 许可，见 `engine/LICENSE`。
 - 攻略：版权归各自作者，按文件里写的许可使用；种子攻略是 CC0（放弃全部权利）。

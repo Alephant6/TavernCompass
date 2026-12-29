@@ -1,5 +1,5 @@
 """Networks for others, as they lie on Hugging Face (huggingface.co/TavernCompass): a folder each, with the weights (safetensors), what the network is
-and how it was trained (config.json), and the log of its training (log.jsonl).
+and how it was trained (config.json), and the log of its training (training_log.jsonl).
 
   python -m tcai.hub take FOLDER OUT.pt                      a checkpoint for tcai.ppo --init, tcai.exam and tcai.export, from a folder downloaded there;
                                                              beside it cardtext.npy, which those ask for as runs/cardtext.npy
@@ -39,16 +39,17 @@ def give(path, out, run=None, about=None):
     upto = (about or {}).get("round")
     rows = [r for r in rows if upto is None or r.get("iteration", 0) <= upto]
     if rows:
-        (out / "log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        (out / "training_log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     args = json.loads((Path(run) / "args.json").read_text()) if run else state.get("args", {})
     (out / "config.json").write_text(json.dumps({
-        **(about or {}), "model_type": "taverncompass-recruit", **size_of(sd), "parameters": sum(p.numel() for p in net.parameters()),
-        "input": {k: L[k] for k in ("NET_FLOATS", "OBS_CARDS", "N_ACTIONS", "N_CARDS")}, "training": {k: v for k, v in args.items() if k not in HERE}}, indent=1, ensure_ascii=False))
+        "model_type": "taverncompass", **(about or {}), "game_build": L["RULES"], "license": "apache-2.0", **size_of(sd), "parameters": sum(p.numel() for p in net.parameters()),
+        "input": {k: L[k] for k in ("NET_FLOATS", "OBS_CARDS", "N_ACTIONS", "N_CARDS")}, "training": {k: v for k, v in args.items() if k not in HERE}}, indent=2, ensure_ascii=False) + "\n")
 
 
 def take(folder, out):
     about = json.loads((folder / "config.json").read_text())
     sd = read(folder / "model.safetensors")[0]
+    out.parent.mkdir(parents=True, exist_ok=True)
     torch.save({"net": sd, "args": about.get("training", {}), "iteration": about.get("round", 0)}, out)
     text = out.parent / "cardtext.npy"
     if not text.exists():
@@ -65,7 +66,7 @@ def main():
     a.add_argument("checkpoint", type=Path)
     a.add_argument("out", type=Path)
     a.add_argument("--run", type=Path)
-    a.add_argument("--set", nargs="*", default=[], help="KEY=VALUE to say in config.json: line, parent, round, result, tried")
+    a.add_argument("--set", nargs="*", default=[], help="KEY=VALUE to say in config.json: name, version, line (its name in EXPERIMENTS.md), parent, round")
     args = ap.parse_args()
     if args.do == "take":
         take(args.folder, args.out)

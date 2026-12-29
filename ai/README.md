@@ -49,7 +49,11 @@
 6. **试用**：`tcai.export` 导出到 `ai/runs/advisor-名字.safetensors`，`--check` 核对 `bgsim` 和 PyTorch（训练框架）的输出一致。两局之间用 `TC_NET=那个文件 tools/remote/deploy.sh --restart` 只装到维护者自己的浮窗，看 `error.log`，打几局后看 `tools/followed.py`（照建议打的真实对局名次）：**这才是网络有没有用的标准**。
 7. **发布**：放到 `ai/advisor.safetensors`（`tools/release.py` 只从这里取，试用的不放），再发版。
 8. **记录**：结论写进 EXPERIMENTS.md。
-9. **公开放下的路线**：放弃的、被换下的网络连同对照放上 [Hugging Face](https://huggingface.co/TavernCompass)（发布模型的网站）：`bg-recruit-18m` 是目前最强的和随浮窗发布的，`bg-recruit-lines` 是放下的各条。`python3 -m tcai.hub give 存档 文件夹 --run runs/名字 --set line=名字 parent=起点 round=轮数 result=结果 tried=试了什么` 打包（会去掉路径这类只属于本机的参数），上传以后在那边的 README 里加一行。玩家的对局不公开。正在练的主线放下以后才公开。社区在上面做出更强的，就学过来或者换线。
+9. **公开放下的路线**：网络放上 [Hugging Face](https://huggingface.co/TavernCompass)（发布模型的网站），许可是 Apache-2.0。正在练的主线放下以后才公开；玩家的对局不公开。社区在上面做出更强的，就学过来或者换线。
+   - **名字**：`TavernCompass-<游戏><第几代>-<参数量>`，比如 `TavernCompass-BG1-18M`。权重从头练过，或者改了输入格式，就是新的一代，另开仓库：旧家谱是 `BG1`，从零练的主线是 `BG2`。
+   - **版本**：一个仓库只放一个模型，文件在根目录。同一代里练得更久或换了规则版本，发 `v1.1`、`v1.2`，打成标签，打了不再动；`main` 是最新的。
+   - **放弃的路线**连同对照放进那一代的 `-Ablations`（消融实验），一条一个文件夹，名字说清试了什么（`turn-discount`，不叫 `near`）；我们自己的名字写在 `config.json` 的 `line`。
+   - `python3 -m tcai.hub give 存档 文件夹 --run runs/名字 --set name=名字 version=版本 line=名字 parent=起点 round=轮数` 打包，会去掉路径这类只属于本机的参数。模型卡用英文写，中文放 `README_zh.md`，成绩写进元数据的 `model-index`。
 
 ## 改动要守住的
 

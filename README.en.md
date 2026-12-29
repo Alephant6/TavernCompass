@@ -130,6 +130,7 @@ Issues and pull requests in English are fine. Attach `error.log`, but never `Pow
 ## License
 
 - Code: [AGPL-3.0](LICENSE).
+- Networks: [Apache-2.0](https://huggingface.co/TavernCompass).
 - Reading memory: method and offsets from [UnitySpy](https://github.com/Zero-to-Heroes/unity-spy-.net4.5), MIT.
 - Combat engine (`engine/`): from [HSBRSIM](https://github.com/Gallo13th/HSBRSIM)'s fork of [AutoTavern](https://github.com/MCG-NJU/AutoTavern), MIT.
 - Guides belong to their authors, under the license each states. Those shipped with the program are CC0.
