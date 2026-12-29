@@ -7,6 +7,7 @@ export const NODE_README = `${REPO}/blob/main/node/README.md`;
 export const GUIDE_FORMAT = `${REPO}/blob/main/docs/guide-format.md`;
 export const COMP_RATING = `${REPO}/blob/main/docs/comp-rating.md`;
 export const PROTOCOL = `${REPO}/blob/main/docs/protocol.md`;
+export const NODES = `${REPO}/blob/main/docs/decentralization.md`;
 
 /** Whether the visitor is on a Mac: which download and which paths to show. */
 export const MAC = navigator.userAgent.includes('Macintosh');

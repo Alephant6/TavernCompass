@@ -347,28 +347,23 @@ _k32 = None
 
 
 def _win():
-    """kernel32 typed for this file (an instance of its own: the program types windll's its own
-    way), PROCESSENTRY32W and ctypes."""
+    """kernel32 and user32 typed for this file (instances of its own: the program types windll's its own
+    way), and ctypes."""
     global _k32
     if _k32 is None:
         import ctypes
         from ctypes import wintypes
 
-        class Entry(ctypes.Structure):
-            _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
-                        ("th32DefaultHeapID", ctypes.c_void_p), ("th32ModuleID", wintypes.DWORD),
-                        ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
-                        ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
-                        ("szExeFile", ctypes.c_wchar * 260)]
-        k = ctypes.WinDLL("kernel32", use_last_error=True)
-        k.CreateMutexW.restype = k.OpenMutexW.restype = k.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        k, u = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("user32")
+        k.CreateMutexW.restype = k.OpenMutexW.restype = k.OpenProcess.restype = wintypes.HANDLE
         k.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
         k.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
-        k.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
-        k.Process32FirstW.argtypes = k.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+        k.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
         k.CloseHandle.argtypes = [wintypes.HANDLE]
-        k.ProcessIdToSessionId.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
-        _k32 = (k, Entry, ctypes)
+        u.FindWindowExW.restype = wintypes.HWND
+        u.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+        u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        _k32 = (k, u, ctypes)
     return _k32
 
 
@@ -423,33 +418,20 @@ def mutex_exists(name: str) -> bool:
     return True
 
 
-def _session(k, ctypes, pid: int) -> int | None:
-    sid = ctypes.c_ulong()
-    return sid.value if k.ProcessIdToSessionId(pid, ctypes.byref(sid)) else None
-
-
 def hearthstone_pids() -> set[int]:
-    """The Hearthstone processes running in this Windows session (another user's, logged on at the same
-    time, is not ours to serve): one snapshot of the process list. On macOS, this user's."""
+    """The Hearthstone processes with a window on this desktop (another user's, logged on at the same time, is not
+    ours to serve), as taverncompass/memory.py's find_pid looks for them. On macOS, this user's."""
     if MAC:
         return mac_pids()
-    k, Entry, ctypes = _win()
-    h = k.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
-    if not h or h == ctypes.c_void_p(-1).value:
-        raise OSError(f"no process snapshot: error {ctypes.get_last_error()}")
-    try:
-        e = Entry()
-        e.dwSize = ctypes.sizeof(Entry)
-        out = set()
-        ok = k.Process32FirstW(h, ctypes.byref(e))
-        while ok:
-            if e.szExeFile.lower() == GAME:
-                out.add(e.th32ProcessID)
-            ok = k.Process32NextW(h, ctypes.byref(e))
-    finally:
-        k.CloseHandle(h)
-    ours = _session(k, ctypes, os.getpid())
-    return {p for p in out if ours is None or _session(k, ctypes, p) in (ours, None)}
+    k, u, ctypes = _win()
+    out, hwnd, pid, path = set(), None, ctypes.c_ulong(), ctypes.create_unicode_buffer(1024)
+    while hwnd := u.FindWindowExW(None, hwnd, "UnityWndClass", None):
+        u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if h := k.OpenProcess(0x1000, False, pid):  # PROCESS_QUERY_LIMITED_INFORMATION
+            if k.QueryFullProcessImageNameW(h, 0, path, ctypes.byref(ctypes.c_ulong(1024))) and path.value.lower().endswith("\\" + GAME):
+                out.add(pid.value)
+            k.CloseHandle(h)
+    return out
 
 
 def mac_pids() -> set[int]:

@@ -14,20 +14,20 @@ import sys
 import numpy as np
 
 import tcarena
-from .lobbies import HUMAN, arenas, bend_of, book_of, real_boards
+from .lobbies import HUMAN, arenas, bend_of, real_boards
 from .play import Rows
 
 ASKED = 45_000  # decisions of each kind of lobby, about 10 seconds
 
 
 def rule(floats):
-    """Scores and two values for each position, from its own numbers alone."""
+    """Scores and a value for each position, from its own numbers alone."""
     x = np.nan_to_num(floats[:, 100:345].astype(np.float32), nan=0, posinf=1, neginf=1)
     z = np.sin(x * 7 + np.arange(x.shape[1], dtype=np.float32) * 0.37) * 1.5
     z[:, 16:23] -= 2.5  # sells less, ends the turn less: games that go somewhere
     z[:, 0] -= 1
     z[:, 2] -= 2
-    return z.astype(np.float32), np.stack([np.sin(floats[:, 0].astype(np.float32)) * 0.5, np.full(len(x), 0.5, np.float32)], 1)
+    return z.astype(np.float32), np.sin(floats[:, 0].astype(np.float32)) * 0.5
 
 
 def digests(a, L):
@@ -52,7 +52,7 @@ def digests(a, L):
 def main():
     L, lines = tcarena.layout(), real_boards(HUMAN)[0]
     for seed in map(int, sys.argv[1:] or (5, 6)):
-        for kind, (a,) in arenas(lines, bend_of(HUMAN), book_of("../guides"), games=24, real_games=96, groups=1, seed=seed, guided=0.5).items():
+        for kind, (a,) in arenas(lines, bend_of(HUMAN), games=24, real_games=96, groups=1, seed=seed).items():
             a.set_marks([8, 10])
             print(seed, kind, *digests(a, L), flush=True)
     sys.stdout.flush()

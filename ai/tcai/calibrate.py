@@ -1,7 +1,7 @@
 """How strong the real seats must be drawn so that the opponents still in the game are as strong, turn by
 turn, as those real games met.
 
-    python -m tcai.calibrate NET [--human DIR] [--guides DIR]
+    python -m tcai.calibrate NET [--human DIR]
 
 lobbies.met gives each seat a rank among the boards met on a turn. Those boards are already of players
 who lived to that turn, and in the arena the weak seats go out first as well: drawn evenly, the
@@ -19,7 +19,7 @@ import numpy as np
 import tcarena
 import torch
 
-from .lobbies import HUMAN, LIVE_RULES, REAL_MIN, TACTICS, bend_of, book_of, met, met_boards, power, real_boards
+from .lobbies import HUMAN, LIVE_RULES, REAL_MIN, TACTICS, bend_of, met, met_boards, power, real_boards
 from .model import net_of
 from .play import finish, player
 
@@ -38,11 +38,10 @@ def alive(marks):
     return out
 
 
-def play(net, fn, L, opponents, games, seed, book):
+def play(net, fn, L, opponents, games, seed):
     a = tcarena.Arena(games, seed, LIVE_RULES, once=True)
     a.set_real_seats(opponents, list(range(1, 8)), REAL_MIN)
     a.set_marks(MARKS)
-    a.set_book(*book, 0.0, 0.0)
     a.set_tactics(**TACTICS)
     (places, marks, _), = finish([(a, 0)], net, (fn, None), L)
     return places[:, 0], alive(marks)
@@ -52,7 +51,6 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("net")
     ap.add_argument("--human", default=str(HUMAN))
-    ap.add_argument("--guides", default="../guides")
     ap.add_argument("--text", default="runs/cardtext.npy")
     ap.add_argument("--games", type=int, default=384)
     ap.add_argument("--rounds", type=int, default=6)
@@ -64,13 +62,12 @@ def main():
     net = net_of(torch.load(args.net, map_location="cpu", weights_only=False)["net"], L, np.load(args.text)).cuda().eval()
     fn = player(net)
     lines = real_boards(args.human)[2]
-    book = book_of(args.guides)
     seen_there = {t: np.array([power(r) for r in rs]) for t, rs in met_boards(lines).items()}
     file = Path(args.human) / "bend.json"
     bend = {t: 1.0 for t in seen_there} if args.fresh or not file.exists() else bend_of(args.human)
     found = []
     for k in range(args.rounds + 1):
-        places, seen = play(net, fn, L, met(lines, seed=k, bend=bend), args.games, 70 + k, book)
+        places, seen = play(net, fn, L, met(lines, seed=k, bend=bend), args.games, 70 + k)
         ranks = {t: (np.searchsorted(seen_there[t], x, "left") + np.searchsorted(seen_there[t], x, "right")) / 2 / len(seen_there[t])
                  for t, x in seen.items() if len(x) >= 60}
         print(json.dumps({"round": k, "place": round(float(places.mean()), 2), "first": round(float((places == 1).mean()), 3),

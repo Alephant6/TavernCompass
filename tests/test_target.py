@@ -1,4 +1,4 @@
-"""What the advice plays toward: nothing, or the guide the player picked."""
+"""The guide the player picks: the right strip and the shop marks; and a small network for the advice to be asked of."""
 import json
 import random
 import struct
@@ -36,7 +36,7 @@ def tiny_net(path: Path, d: int = 16, heads: int = 2, seed: int = 1):
             shapes[f"{name}.bias"] = [out]
     for name, n in (("n1", d), ("n2", d), ("qn", d // heads), ("kn", d // heads)):
         shapes[f"blocks.0.{name}.weight"] = [n]
-    shapes.update({"goal.weight": [d, L["GOAL_G"]], "goal.bias": [d], "goal_card.weight": [d, d], "gift.weight": [d, d], "more.weight": [d, d], "theirs.weight": [d, L["THEIRS_F"]], "worth": [d], "copies": [d],
+    shapes.update({"tavern.weight": [d, L["TAVERN_G"]], "tavern.bias": [d], "gift.weight": [d, d], "more.weight": [d, d], "theirs.weight": [d, L["THEIRS_F"]], "copies": [d],
                    "grown.weight": [d, L["GROWN_F"]], "tally.weight": [d, L["TALLY_F"]], "seen": [d]})
     rng = random.Random(seed)
     header, blobs, off = {"__metadata__": {"d": str(d), "layers": "1", "heads": str(heads)}}, [], 0
@@ -62,60 +62,33 @@ GUIDES = ("流派：甲\n种族：龙\n核心：高效机师、无害的骨颅\n
           "流派：乙\n种族：机械\n核心：手风琴机器人、机器人发射机\n")
 
 
-class FollowTest(unittest.TestCase):
-    """What the advice plays toward (sim/src/comp.rs): the guide the player picked, else nothing."""
-
-    def test_comp_request(self):
-        from taverncompass.guides import Comp
-        from taverncompass.sim import FOLLOW, comp_request
-        c = Comp(name="x", file="x.txt", tribes=["DRAGON"], core=[name("BG31_301"), "没有这张"], extra=[name("BG28_300")])
-        self.assertEqual(comp_request(c), {"core": ["BG31_301"], "support": ["BG28_300"], "tribes": ["DRAGON"], **FOLLOW})
-        self.assertEqual(comp_request(None), {"core": [], "tier": 6, "turn": 10})
-
+class TargetTest(unittest.TestCase):
     def test_early_cards_and_shape(self):
         """过渡 cards are support cards as before (ratings and the community site read those) and
         early ones besides; 成型 gives the tier and turn the comp is together by."""
         from taverncompass.guides import parse
-        from taverncompass.sim import FOLLOW, comp_request
         c, = parse("流派：x\n种族：龙\n核心：高效机师、无害的骨颅\n辅助：机器人发射机\n过渡：手风琴机器人\n"
                    "成型：4 本拿高效机师，6 本骨颅；第 9 回合前后\n")
         self.assertEqual((c.extra, c.early, c.shape), ([name("BG37_180"), name("BG26_147")], [name("BG26_147")], (6, 9)))
-        self.assertEqual(comp_request(c), {"core": ["BG31_301", "BG28_300"], "support": ["BG37_180"],
-                                           "early": ["BG26_147"], "tier": 6, "turn": 9, "tribes": ["DRAGON"], **FOLLOW})
         self.assertEqual(parse("流派：y\n核心：高效机师\n成型：拿到就能打\n")[0].shape, (0, 0))
         self.assertEqual(parse("流派：y\n核心：高效机师\n成型：7 回合 5 本\n")[0].shape, (5, 7))
         # Early cards stop lighting up in the shop once the comp should be together
         self.assertEqual((c.support_at(8), c.support_at(9)), ([name("BG37_180"), name("BG26_147")], [name("BG37_180")]))
-        t, = parse("流派：z\n核心：高效机师、无害的骨颅\n饰品：铁炉堡锻砧\n")
-        self.assertEqual(comp_request(t)["trinkets"], ["BG30_MagicItem_403"])
 
     @unittest.skipUnless(BGSIM.exists(), "bgsim not built (cd sim && cargo build --release)")
-    def test_bgsim_follows(self):
-        """A heavy bias on a card in the shop makes buying it the advice, whichever card it is."""
+    def test_a_network_answers(self):
+        """The advice of a network, whatever its weights, is one of the moves there are."""
         from taverncompass.sim import Simulator
-        snap = turn7().recruit_snapshot()
         with tempfile.TemporaryDirectory() as d:
             net = Path(d) / "net.safetensors"
             tiny_net(net)
             sim = Simulator(BGSIM)
             try:
-                for card in ("BG26_147", "BG31_301"):
-                    a = sim.ask({"advise": snap, "net": str(net), "seed": 1, "ms": 2000,
-                                 "comp": {"core": [card], "support": [], "weight": 30}})
-                    self.assertEqual((a["best"]["kind"], a["best"]["card"]), ("buy", card))
-                paced = sim.ask({"advise": snap, "net": str(net), "seed": 1, "ms": 2000,
-                                 "comp": {"core": [], "tier": 6, "turn": 7, "refresh": 40}})
-                # Tribes alone: the shop's dragon is bought, and with another tribe's comp not one of its minions.
-                kin = [sim.ask({"advise": snap, "net": str(net), "seed": 1, "ms": 2000, "comp": {"core": [], "tribes": [t], "level": 0,
-                                "refresh": 0, "kin": 40, "stray": 40}})["cands"] for t in ("DRAGON", "MURLOC")]
-                bad = sim.ask({"advise": snap, "net": str(net), "comp": {"core": ["NOPE_1"]}})
+                a = sim.ask({"advise": turn7().recruit_snapshot(), "net": str(net), "seed": 1, "ms": 2000})
             finally:
                 sim.close()
-        bought = [{c["card"]: c["prior"] for c in x if c["kind"] == "buy" and cards.tier_of(c["card"]) and c["card"] != "BG28_520"} for x in kin]
-        self.assertGreater(bought[0]["BG31_301"], 0.99)
-        self.assertLess(max(bought[1].values(), default=0), 1e-6)
-        self.assertEqual(paced["best"]["kind"], "refresh")  # without a core card named, any card may be missing
-        self.assertEqual(bad["comp_unknown"], ["NOPE_1"])
+        self.assertIn(a["best"]["kind"], ("buy", "sell", "play", "refresh", "upgrade", "freeze", "power", "magnetize"))
+        self.assertAlmostEqual(sum(a["places"]), 1, places=4)
 
     def test_rows(self):
         from taverncompass.guides import Comp, Match
@@ -124,28 +97,24 @@ class FollowTest(unittest.TestCase):
         a = Comp(name="甲", file="t.txt", core=[name("BG31_301"), name("BG28_300")], extra=[name("BG37_180")])
         matches = [Match(a, [], a.core, [])]
         text = lambda rows: [" ".join(c.text for c in r if c.text) for r in rows]  # noqa: E731
-        def rows(ms, m=None, pinned=None, listing=False, **kw):
-            return ingame.target_block(g, m, ms, pinned, listing, **kw).rows
-        listed = rows(matches, listing=True)
-        self.assertEqual(text(listed), ["选阵容 收起", "✓ AI 自由选", "", "攻略 已有核心", "甲  0/2"])
-        self.assertEqual([r[1].action for r in listed[1:] if len(r) > 1 and r[1].action], ["guide:auto", "guide:pick:t.txt|甲"])
+        def rows(ms, m=None, listing=False):
+            return ingame.target_block(g, m, ms, listing).rows
+        self.assertEqual(text(rows(matches)), ["已有核心", "甲  0/2"])  # none picked: what to pick from, the best first
         many = [Match(Comp(name=n, file=f"{k}.txt", core=a.core), [], a.core, []) for k, n in enumerate("甲甲乙丙丁戊己庚")]
         many.append(Match(Comp(name="辛（某卡）", file="x.txt", core=a.core), [], a.core, []))
-        self.assertEqual(text(rows(many, listing=True))[4:], [f"{n}  0/2" for n in "甲乙丙丁戊己"] + ["全部 8 篇 ▾"])  # one of a name
-        self.assertEqual(text(rows(many, listing="all"))[4:], [f"{n}  0/2" for n in "甲乙丙丁戊己庚辛"])
-        pinned = rows(matches, matches[0], a.key)
+        self.assertEqual(text(rows(many))[1:], [f"{n}  0/2" for n in "甲乙丙丁戊己"] + ["全部 8 篇 ▾"])  # one of a name
+        self.assertEqual(text(rows(many, listing="all")), ["已有核心 收起"] + [f"{n}  0/2" for n in "甲乙丙丁戊己庚辛"])
+        pinned = rows(matches, matches[0])
         self.assertEqual(text(pinned)[0], "攻略 甲  0/2  换")
         self.assertIn(f"缺 ①{name('BG28_300')} | ⑤{name('BG31_301')}", " | ".join(text(pinned)))  # the comp's own cards
+        self.assertEqual(text(rows(matches, matches[0], True)), ["已有核心 收起", "✓ 甲  0/2"])
         self.assertEqual(ingame.target_marks(g, matches[0]), [(1, 5, "核心"), (3, 5, "核心")])
-        self.assertEqual(text(rows(matches)), ["阵容 AI 自由选  换"])
-        self.assertEqual(text(rows(matches, networked=False)), ["阵容 选一篇 ▾"])  # no network: nobody else to choose
         self.assertIsNone(ingame.target_block(g, None))  # nothing to pick from
         self.assertEqual(ingame.target_marks(g, None), [])
 
     def test_session(self):
         from taverncompass.guides import GuideBook
         from taverncompass.session import Session
-        from taverncompass.sim import FOLLOW
         from taverncompass.stats import JsonFileStats
         from .test_advise import FakeAdvisor
         with tempfile.TemporaryDirectory() as d:
@@ -158,18 +127,20 @@ class FollowTest(unittest.TestCase):
             s.set_log_path(FOLDER)
             s.feed(turn7_lines())
             s.caught_up()
-            asked = lambda: {k: a.asked[-1][1][1].get(k) for k in ("core", "support", "tribes", "weight")}  # noqa: E731
-            free = {"core": [], "support": None, "tribes": None, "weight": None}
-            s.tracker.game.owned = [name("BG31_301"), name("BG28_300"), name("BG37_180")]  # all of 甲: still not chosen for the player
+            s.tracker.game.owned = [name("BG31_301"), name("BG28_300"), name("BG37_180")]  # all of 甲: still not picked for the player
             s.refresh()
-            self.assertEqual((asked(), s.guide_panel.text(), s.marks), (free, "[推荐阵容] 阵容 AI 自由选  换", []))
+            self.assertTrue(s.guide_panel.text().startswith("[推荐阵容]  已有核心 |  甲  2/2"), s.guide_panel.text())
+            self.assertEqual(s.marks, [])
             s.tracker.game.owned = []
+            asked = len(a.asked)
             s.action("guide:pick:t.txt|甲")
-            self.assertEqual(asked(), {"core": ["BG31_301", "BG28_300"], "support": ["BG37_180"], "tribes": ["DRAGON"], "weight": FOLLOW["weight"]})
             self.assertIn("甲  0/2  换", s.guide_panel.text())
             self.assertIn(("shop", 2, 5, "核心"), s.marks)  # BG31_301, missing, third in the shop
-            s.action("guide:pick:t.txt|乙")  # another picked: followed from now on
-            self.assertEqual(asked()["core"], ["BG26_147", "BG37_180"])
-            s.action("guide:auto")
-            self.assertEqual((asked(), s.guide_panel.text()), (free, "[推荐阵容] 阵容 AI 自由选  换"))
+            s.action("guide:list")
+            self.assertIn("✓ 甲  0/2", s.guide_panel.text())
+            s.action("guide:pick:t.txt|乙")
+            self.assertIn("乙  0/2  换", s.guide_panel.text())
+            s.action("guide:pick:t.txt|乙")  # the one picked again: none
+            self.assertIn("已有核心", s.guide_panel.text())
+            self.assertEqual((s.marks, len(a.asked)), ([], asked))  # the advice does not look at the guide
             store.close()

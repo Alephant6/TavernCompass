@@ -21,9 +21,8 @@ export const sum = (xs: number[]): number => xs.reduce((a, b) => a + b, 0);
 /** Below this many games a figure is shown dimmed with its count. */
 export const THIN = 5;
 
-/** The tier a rating shows, with "?" while tentative. */
-export const tierText = (tier: string | null, firm: boolean): string =>
-	tier ? `${tier}${firm ? '' : '?'}` : '';
+/** Effective games before a guide has a tier (taverncompass/ratings.py MIN_GAMES). */
+export const NEED = 50;
 
 /** Rows a long table or list shows before it is opened up. */
 export const PAGE = 60;

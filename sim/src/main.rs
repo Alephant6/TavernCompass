@@ -39,7 +39,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 mod advise;
-mod comp;
 mod grown;
 mod kernel;
 mod net;
@@ -47,6 +46,7 @@ mod recruit;
 mod replay;
 mod side;
 mod tactics;
+mod view;
 use net::Net;
 use side::{SideIn, blank_game, set_side};
 
@@ -165,7 +165,7 @@ fn answer(req: Request) -> Value {
 fn layout() -> Value {
     use hsbg_engine::actions::{N_ACTIONS, N_BOARD, N_CHOICE, N_HAND, N_POWERS, N_SHOP};
     use hsbg_engine::obs::*;
-    json!({"OBS_FLOATS": comp::NET_FLOATS, "OBS_CARDS": comp::NET_CARDS, "GOAL_G": comp::GOAL_G, "GOAL_C": comp::GOAL_C, "N_GIFT": comp::N_GIFT, "GROWN_F": grown::GROWN_F, "TALLY_F": grown::TALLY_F, "N_MORE": comp::N_MORE, "THEIRS_F": grown::THEIRS_F, "N_ACTIONS": N_ACTIONS, "GLOBAL_F": GLOBAL_F,
+    json!({"OBS_FLOATS": view::NET_FLOATS, "OBS_CARDS": view::NET_CARDS, "TAVERN_G": view::TAVERN_G, "N_GIFT": view::N_GIFT, "GROWN_F": grown::GROWN_F, "TALLY_F": grown::TALLY_F, "N_MORE": view::N_MORE, "THEIRS_F": grown::THEIRS_F, "N_ACTIONS": N_ACTIONS, "GLOBAL_F": GLOBAL_F,
            "N_QUESTS": N_QUESTS, "QUEST_F": QUEST_F, "PENDING_KINDS": PENDING_KINDS, "MINION_F": MINION_F,
            "ITEM_F": ITEM_F, "OPP_F": OPP_F, "N_OPP": N_OPP, "N_BOARD": N_BOARD, "N_HAND": N_HAND, "N_SHOP": N_SHOP,
            "N_CHOICE": N_CHOICE, "N_POWERS": N_POWERS, "N_SECRETS": N_SECRETS,
@@ -191,7 +191,7 @@ fn infer(nets: &mut Nets, v: &Value) -> Result<Value, String> {
         .iter()
         .map(|o| (serde_json::from_value(o["floats"].clone()).unwrap_or_default(), serde_json::from_value(o["cards"].clone()).unwrap_or_default()))
         .collect();
-    let (nf, nc) = (comp::NET_FLOATS, comp::NET_CARDS);
+    let (nf, nc) = (view::NET_FLOATS, view::NET_CARDS);
     if obs.iter().any(|(f, c)| f.len() != nf || c.len() != nc) {
         return Err(format!("an observation is {nf} floats and {nc} cards"));
     }
@@ -232,19 +232,8 @@ fn dump(b: &recruit::Built) -> Value {
            "unknown": b.unknown, "unmatched": b.unmatched})
 }
 
-/// The comp to follow, from `"comp": {"core": [card ids], ...}` (comp.rs `Comp::from_json`; none
-/// without the key), and the ids the engine does not have.
-fn comp_of(v: &Value) -> (Option<comp::Comp>, Vec<String>) {
-    let c = &v["comp"];
-    if !c.is_object() {
-        return (None, vec![]);
-    }
-    let (comp, unknown) = comp::Comp::from_json(c);
-    (Some(comp), unknown)
-}
-
-/// `{"advise": SNAPSHOT, "net": PATH, "ms": 150, "seed": 1, "comp": COMP}`: the advisor's answer
-/// (advise.rs), following the comp when there is one; with `"dump": true` instead the engine state
+/// `{"advise": SNAPSHOT, "net": PATH, "ms": 150, "seed": 1}`: the advisor's answer
+/// (advise.rs); with `"dump": true` instead the engine state
 /// the snapshot became.
 fn advise(nets: &mut Nets, v: &Value) -> Result<Value, String> {
     let snap: recruit::Snapshot = serde_json::from_value(v["advise"].clone()).map_err(|e| format!("bad snapshot: {e}"))?;
@@ -254,13 +243,8 @@ fn advise(nets: &mut Nets, v: &Value) -> Result<Value, String> {
         return Ok(dump(&built));
     }
     let net = nets.get(v["net"].as_str().ok_or("no net")?)?;
-    let (comp, comp_unknown) = comp_of(v);
-    let budget = advise::Budget { ms: v["ms"].as_u64().unwrap_or(150), seed, tactics: tactics::Tactics::LIVE, width: 16, fights: 16, comp };
-    let mut out = advise::advise(net, &built, &budget);
-    if !comp_unknown.is_empty() {
-        out["comp_unknown"] = json!(comp_unknown);
-    }
-    Ok(out)
+    let budget = advise::Budget { ms: v["ms"].as_u64().unwrap_or(150), seed, tactics: tactics::Tactics::LIVE, width: 16, fights: 16 };
+    Ok(advise::advise(net, &built, &budget))
 }
 
 fn handle(nets: &mut Nets, line: &str) -> Value {

@@ -124,7 +124,6 @@
 <svelte:head><title>{t('发布攻略')} · {ts(data.site.name)}</title></svelte:head>
 
 <section class="head">
-	<p class="eyebrow">{t('写攻略')}</p>
 	<h1>{data.base ? t('改进这篇攻略') : t('发布流派攻略')}</h1>
 	{#if data.base}
 		<p class="sub">
@@ -133,24 +132,20 @@
 		</p>
 	{:else}
 		<p class="sub">
-			{t('一篇写一个流派 每行写“项目：内容” 只发自己写的')}
 			<a class="link" href={GUIDE_FORMAT}>{t('格式说明')}</a>
 		</p>
 	{/if}
-	<p class="sub">
-		{t('发出去以后，所有社区站和每个连着社区站的浮窗都会收到；浮窗会在对局里按它提示你缺哪张卡')}
-	</p>
 </section>
 
 <div class="cols">
 	<form class="panel editor" onsubmit={publish}>
 		<div class="two">
 			<label>
-				<span class="lab">{t('作者名')} <span class="faint">{t('公开显示')}</span></span>
+				<span class="lab">{t('作者名')}</span>
 				<input class="field" bind:value={author} maxlength="40" autocomplete="nickname" />
 			</label>
 			<label>
-				<span class="lab">{t('许可')} <span class="faint">{t('别人可以怎么用')}</span></span>
+				<span class="lab">{t('许可')}</span>
 				<select class="field" bind:value={license}>
 					{#each data.site.licenses as l (l)}<option>{l}</option>{/each}
 				</select>
@@ -213,82 +208,62 @@
 			{#if check}<span class="status" class:err={!!check.error} class:ok={!check.error}>
 					{check.error || t('可以发布')}
 				</span>{/if}
-			<span class="faint sign">
-				{t('作者身份记在这个浏览器里，换浏览器或清掉本站的 cookie 就算另一位作者')}
-			</span>
+			<span class="faint">{t('以后只能在这个浏览器里撤回')}</span>
 		</div>
 	</form>
 
-	<aside class="side">
-		<section class="panel block" aria-live="polite">
+	{#if check}
+		<aside class="panel block side" aria-live="polite">
 			<h2 class="section-title">{t('检查')}</h2>
-			{#if !check}
-				<p class="faint">{t('写正文时，这里会检查每个卡名能不能认出来')}</p>
+			{#if check.error}
+				<p class="err">{check.error}</p>
 			{:else}
-				{#if check.error}
-					<p class="err">{check.error}</p>
-				{:else}
-					<p class="ok">{t('可以发布')}</p>
-				{/if}
-				{#if check.name}
-					<p class="pname">
-						<b>{check.name}</b>
-						{#each check.tribes?.length ? check.tribes.map((n) => nm(n)) : [t('中立')] as tribe (tribe)}<span
-								class="chip"
-							>
-								{tribe}
-							</span>{/each}
-					</p>
-				{/if}
-				{#if check.core?.length}
-					<h3>{t('核心')} <span class="faint num">{check.core.length}</span></h3>
-					<div class="chips">
-						{#each check.core as [n, tier] (n)}<span class="pc">
-								<TierPip {tier} size={16} />{nm(n)}
-							</span>{/each}
-					</div>
-				{/if}
-				{#if check.extra?.length}
-					<h3>{t('辅助')} <span class="faint num">{check.extra.length}</span></h3>
-					<div class="chips">
-						{#each check.extra as [n, tier] (n)}<span class="pc">
-								<TierPip {tier} size={16} />{nm(n)}
-							</span>{/each}
-					</div>
-				{/if}
-				{#if check.heroes?.length}
-					<h3>{t('英雄')}</h3>
-					<p class="plain">{list(check.heroes.map(nm))}</p>
-				{/if}
-				{#if check.unknown?.length}
-					<h3 class="bad">{t('认不出的名字')}</h3>
-					<div class="chips">
-						{#each check.unknown as n (n)}<span class="chip unknown">{n}</span>{/each}
-					</div>
-				{/if}
+				<p class="ok">{t('可以发布')}</p>
 			{/if}
-		</section>
-		<section class="panel block">
-			<h2 class="section-title">{t('完整度')}</h2>
-			<div
-				class="meter"
-				role="meter"
-				aria-valuemin="0"
-				aria-valuemax="100"
-				aria-valuenow={check?.completeness ?? 0}
-			>
-				<i style:width="{check?.completeness ?? 0}%"></i>
-			</div>
-			<p class="score num">
-				<b>{check?.completeness ?? 0}</b> / 100 <span class="faint">{t('只给你看 不影响发布')}</span>
-			</p>
-			{#if check?.hints.length}
+			{#if check.name}
+				<p class="pname">
+					<b>{check.name}</b>
+					{#each check.tribes?.length ? check.tribes.map((n) => nm(n)) : [t('中立')] as tribe (tribe)}<span
+							class="chip"
+						>
+							{tribe}
+						</span>{/each}
+				</p>
+			{/if}
+			{#if check.core?.length}
+				<h3>{t('核心')} <span class="faint num">{check.core.length}</span></h3>
+				<div class="chips">
+					{#each check.core as [n, tier] (n)}<span class="pc">
+							<TierPip {tier} size={16} />{nm(n)}
+						</span>{/each}
+				</div>
+			{/if}
+			{#if check.extra?.length}
+				<h3>{t('辅助')} <span class="faint num">{check.extra.length}</span></h3>
+				<div class="chips">
+					{#each check.extra as [n, tier] (n)}<span class="pc">
+							<TierPip {tier} size={16} />{nm(n)}
+						</span>{/each}
+				</div>
+			{/if}
+			{#if check.heroes?.length}
+				<h3>{t('英雄')}</h3>
+				<p class="plain">{list(check.heroes.map(nm))}</p>
+			{/if}
+			{#if check.unknown?.length}
+				<h3 class="bad">{t('认不出的名字')}</h3>
+				<div class="chips">
+					{#each check.unknown as n (n)}<span class="chip unknown">{n}</span>{/each}
+				</div>
+			{/if}
+			{#if check.hints.length}
+				<h3>{t('还可以补')}</h3>
 				<ul class="hints dots">
 					{#each check.hints as h (h)}<li>{h}</li>{/each}
 				</ul>
 			{/if}
-		</section>
-	</aside>
+		</aside>
+	{/if}
 </div>
 
 <style>
@@ -423,8 +398,6 @@
 		font-size: 13.5px;
 	}
 	.side {
-		display: grid;
-		gap: 1rem;
 		position: sticky;
 		top: 5rem;
 	}
@@ -474,31 +447,8 @@
 	.plain {
 		font-size: 13.5px;
 	}
-	.meter {
-		height: 8px;
-		border-radius: 999px;
-		background: rgb(200 146 47 / 0.18);
-		overflow: hidden;
-	}
-	.meter i {
-		display: block;
-		height: 100%;
-		background: var(--color-series);
-		border-radius: 999px;
-		transition: width 0.3s;
-	}
-	.score {
-		margin-top: 0.4rem !important;
-		font-size: 13px;
-		color: var(--color-dim);
-		white-space: pre;
-	}
-	.score b {
-		font-size: 18px;
-		color: var(--color-ink);
-	}
 	.hints {
-		margin: 0.6rem 0 0;
+		margin: 0;
 		padding-left: 1.1rem;
 		font-size: 13px;
 		color: var(--color-dim);

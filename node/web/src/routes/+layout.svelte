@@ -77,14 +77,8 @@
 
 <footer class="foot">
 	<p>
-		<a class="link" href="/nodes">{t('关于本站')}</a><a class="link" href={REPO}>{t('浮窗源码')}</a><a
-			class="link"
-			href="/guides/new"
-		>
-			{t('发布攻略')}
-		</a>
+		<a class="link" href="/nodes">{t('关于本站')}</a><a class="link" href={REPO}>{t('浮窗源码')}</a>
 	</p>
-	<p>{t('攻略版权归作者 按其所选许可公开')}</p>
 	<p>{t('卡牌名称与数据 © Blizzard Entertainment 本站与暴雪、网易无关')}</p>
 </footer>
 

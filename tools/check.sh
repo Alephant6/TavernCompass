@@ -17,13 +17,14 @@ check() {  # NAME COMMAND...
   else
     touch "$logs/failed"
     echo "FAILED  $name  $((SECONDS - t)) s"
-    grep -vE '^(\.+|test .* ok|)$' "$logs/$name" | tail -30 | sed 's/^/        /'
+    grep -vE '^(\.+|test .* ok|)$' "$logs/$name" | tail -80 | sed 's/^/        /'
   fi
 }
 cargo_in() { (cd "$1" && shift && cargo "$@"); }
-each_test_file() { ls tests/test_*.py | sed 's#/#.#; s/\.py$//' | xargs -P 8 -n 1 python3 -W ignore -m unittest; }
+one_test_file() { local o; o=$(python3 -W ignore -m unittest "$1" 2>&1) || { echo "$1"; tail -25 <<< "$o"; return 1; }; }  # silent when it passes
+each_test_file() { ls tests/test_*.py | sed 's#/#.#; s/\.py$//' | xargs -P 8 -I{} bash -c 'one_test_file {}'; }
 web() { cd node/web && pnpm build && pnpm check && pnpm lint; }  # the build goes to node/compassnode/static: commit it too
-export -f cargo_in each_test_file web
+export -f cargo_in one_test_file each_test_file web
 
 # The overlay's tests play with bgsim: it comes first.
 rules='^(engine/|sim/|taverncompass/data/bg_cards\.json)'
@@ -38,9 +39,10 @@ if touches '^(node/|taverncompass/(share\.py|commons/))'; then
 fi
 touches '^node/web/' && check "web" bash -c web &
 if touches "$rules"; then
-  (check "engine-tests" bash -c 'cargo_in engine test --release --no-fail-fast'
+  # The tests without optimization: built again in seconds, not a minute, and an overflow is an error.
+  (check "engine-tests" bash -c 'cargo_in engine test --no-fail-fast'
    check "random-cards" env HSBG_RULES= bash -c 'cargo_in engine run --release --example fuzz -- 200 && cargo_in engine run --release --example probe -- 20'
-   check "sim-tests" bash -c 'cargo_in sim test --release --no-fail-fast') &
+   check "sim-tests" bash -c 'cargo_in sim test --no-fail-fast') &
   (check "build-complab" bash -c 'cargo_in tools/complab build --release'
    if [ -d "$HOME/.local/share/taverncompass/games" ]; then
      check "real-options" python3 tools/optioncheck.py

@@ -16,10 +16,9 @@ import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import cards
 from .cards import base_hero_id
 from .events import RACE_ZH
-from .game import COUNTER_TAGS, PLAYER_EFFECTS, PLAYER_ENCHANTS, TYPE_STATS
+from .game import CARAPACE_STATS, COUNTER_TAGS, NEXT_FIGHT, PLAYER_EFFECTS, PLAYER_ENCHANTS, TYPE_STATS
 
 EXE = "bgsim.exe" if sys.platform == "win32" else "bgsim"
 NET = "advisor.safetensors"  # the advisor's network, beside EXE; without it there is no advice
@@ -41,6 +40,7 @@ class Odds:
 
 # What bgsim maps to the engine's player counters (see Tracker._player_counters and sim/src/main.rs).
 PLAYER_TAGS = COUNTER_TAGS + tuple(n for names in PLAYER_ENCHANTS.values() for n in names if n) + tuple(PLAYER_EFFECTS.values()) \
+    + NEXT_FIGHT + CARAPACE_STATS \
     + tuple(f"{race}_{stat}" for race in RACE_ZH for stat in TYPE_STATS)
 
 
@@ -53,7 +53,7 @@ def side_input(side: dict) -> dict:
             "minions": [{k: m[k] for k in MINION_KEYS if k in m} for m in side.get("minions", [])],
             "loaded": [{k: m[k] for k in MINION_KEYS + ("power",) if k in m} for m in side.get("loaded", [])],
             "hand": [{k: m[k] for k in MINION_KEYS + ("linked", "plays") if k in m} for m in side.get("hand", [])],
-            "extras": side.get("extras", []), "secrets": side.get("secrets", []),
+            "extras": side.get("extras", []), "secrets": side.get("secrets", []), "quests": side.get("quests", []),
             "deity": side.get("deity")}
 
 
@@ -271,42 +271,9 @@ class LatestWorker:
                 self._running = False
 
 
-# With no comp picked the network chooses by itself, but for a real player's levelling: it learnt with it (ai/), and
-# without it would never level.
-PACE = {"tier": 6, "turn": 10}
-# How hard a comp the player picked pulls (sim/src/comp.rs), in logits: its core cards, levelling to its schedule,
-# refreshing for what is missing, minions of its tribes, and against those of others. Found on the network's own games by a
-# random guide (2026-12-26, 1280 each, picked on turn 1 / on turn 4 to 9; with none it places 1.65): these place 2.40 / 2.12,
-# 57% / 44% end as the comp's tribe, with 18% of the core. 30, 14, 12, 14, 14 placed 3.09 / 2.69 for 77% / 57% and 26%:
-# with nothing of the comp in the Tavern it refreshed all its Gold away. Of that, refusing other tribes cost most.
-FOLLOW = {"weight": 20, "level": 10, "refresh": 0, "kin": 14, "stray": 4}
-
-
-def comp_request(comp) -> dict:
-    """What bgsim plays toward (sim/src/comp.rs): the comp of the guide the player picked (guides.Comp), its
-    core, support and early cards and trinkets by id, its tribes, and the tier and turn it is together by when it
-    says so; or None (none picked: PACE)."""
-    if comp is None:
-        return {"core": [], **PACE}
-    ids = cards.ids_by_name()
-    tier, turn = comp.shape
-    out = {"core": [ids[n] for n in comp.core if n in ids],
-           "support": [ids[n] for n in comp.extra if n in ids and n not in comp.early], "tribes": comp.tribes, **FOLLOW}
-    if comp.early:
-        out["early"] = [ids[n] for n in comp.early if n in ids]
-    if comp.trinkets:
-        tr = cards.trinket_ids_by_name()
-        out["trinkets"] = [cid for n in comp.trinkets for cid in tr.get(n, [])]
-    if tier:
-        out["tier"] = tier
-    if turn:
-        out["turn"] = turn
-    return out
-
-
 class AdviceWorker(LatestWorker):
     """The advisor (sim/src/advise.rs: the network in bgsim, searching in the engine) for a recruit
-    snapshot (Tracker.recruit_snapshot) and the comp the player follows (comp_request, or None)."""
+    snapshot (Tracker.recruit_snapshot)."""
 
     name = "advisor"
 
@@ -315,5 +282,4 @@ class AdviceWorker(LatestWorker):
         super().__init__(sim)
 
     def request(self, payload) -> dict:
-        snap, comp = payload
-        return {"advise": snap, "net": self.net, "ms": self.ms, "seed": 1, **({"comp": comp} if comp else {})}
+        return {"advise": payload, "net": self.net, "ms": self.ms, "seed": 1}

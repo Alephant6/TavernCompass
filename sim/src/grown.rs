@@ -10,7 +10,6 @@ use hsbg_engine::actions::{N_BOARD, N_CHOICE, N_HAND, N_POWERS, N_SHOP};
 use hsbg_engine::cards::{CardId, db};
 use hsbg_engine::engine::Ctx;
 use hsbg_engine::obs::N_OPP;
-use hsbg_engine::rng::Rng;
 use hsbg_engine::script::{Shown, script};
 use hsbg_engine::state::{Item, Minion, Pending};
 use hsbg_engine::types::Races;
@@ -34,28 +33,21 @@ const COUNTS: usize = 27 + crate::side::LASTING.len() + 1 + 2 * Races::COUNT + 7
 pub const TALLY_F: usize = N_POWERS * GROWN_F + COUNTS + 2 * N_HELD * 2 * N_NUMBERS;
 /// Of each opponent: the health the last combat cost it, and the triples it has made.
 pub const THEIRS_F: usize = 2;
-/// Of each card on the board and in hand, if the turn ended now (`morrow`): the Attack and Health it gains before the fight, those it
-/// has gained when the next turn has begun, by how much the numbers of its text change until then, and whether it is gone.
-pub const MORROW_F: usize = 4 + N_NUMBERS + 1;
-/// Then of the player: the stats of the board that fights, and the next turn's Gold, cards in hand and price of the next Tier.
-pub const MORROW_P: usize = 4;
-pub const MORROW: usize = (N_BOARD + N_HAND) * MORROW_F + MORROW_P;
 /// Everything here: of each own card (board, hand, shop, choice), of the player, for each opponent how many turns
-/// ago its board was seen, then `THEIRS_F`, then what the next turn brings.
-pub const ALL_F: usize = N_OWN * GROWN_F + TALLY_F + N_OPP + N_OPP * THEIRS_F + MORROW;
+/// ago its board was seen, then `THEIRS_F`.
+pub const ALL_F: usize = N_OWN * GROWN_F + TALLY_F + N_OPP + N_OPP * THEIRS_F;
 
 /// Observations are kept as f16, which ends at 65504.
 const MOST: f32 = 60000.0;
 
 fn changes(c: CardId) -> bool {
-    script(c).is_some_and(|s| s.shown.is_some()) || db().varied(c)
+    script(c).is_some_and(|s| s.shown.is_some())
 }
 
 fn read(c: &Ctx, x: Shown, out: &mut [f32]) {
     let printed = &db().get(x.card).nums;
     let now = match script(x.card).and_then(|s| s.shown) {
         Some(f) => f(c, &x),
-        None if db().varied(x.card) => (0..printed.len()).map(|k| db().num(x.card, k)).collect(),
         None => return,
     };
     for (i, v) in now.into_iter().take(N_NUMBERS).enumerate() {
@@ -134,74 +126,6 @@ fn tally(g: &Game, p: usize) -> Vec<i32> {
     v.extend([st.spells_cast_turn, st.tavern_spells_cast_turn, st.minions_played_turn, st.elementals_played_turn, st.last_damage, st.combat_cards,
               due(crate::side::NEXT_TURN[1])]);
     v
-}
-
-/// The numbers of a card's text as they stand.
-fn numbers(g: &mut Game, p: usize, it: &Item) -> [f32; N_NUMBERS] {
-    let mut out = [0.0; 2 * N_NUMBERS];
-    if changes(it.card()) {
-        g.with_recruit(p, |c| {
-            read(c, match it {
-                &Item::Spell { card, data } => on_card(card, data),
-                Item::Minion(m) => on_minion(m),
-            }, &mut out)
-        });
-    }
-    std::array::from_fn(|i| out[i])
-}
-
-/// Fills `out` (`MORROW` numbers, zero) with what the next turn makes of seat `p`'s cards if this one ended now, losses in the fight left
-/// out: a player reads on a Scout that it will offer a higher Tier, and knows the Gold to come. The engine plays it on a copy with luck of
-/// its own, so that nothing of what the game is going to draw shows.
-pub fn morrow(g: &Game, p: usize, out: &mut [f32]) {
-    let mut now = g.clone();
-    let mut next = g.clone();
-    let Some(other) = (0..g.players.len()).find(|&q| q != p && g.players[q].alive) else { return };
-    next.players[other].ended_turn = false; // or the round would be fought
-    next.players[p].pending.clear();
-    next.players[p].waiting.clear();
-    next.rng = Rng::new(0x3077 ^ (g.turn as u64) << 8 ^ p as u64);
-    if next.end_turn(p).is_err() || !next.players[p].alive || next.turn != g.turn {
-        return;
-    }
-    let of = |g: &Game, eid: u32| {
-        let pl = &g.players[p];
-        let hand = pl.hand.iter().filter_map(|h| h.item.as_minion());
-        pl.board.iter().chain(hand).find(|m| m.eid == eid).cloned()
-    };
-    let total = |g: &Game| g.players[p].board.iter().map(|m| (m.atk + m.hp) as f32).sum::<f32>();
-    let fights = next.clone();
-    next.skip_to_next_turn(p);
-    let (cards, mine) = out.split_at_mut((N_BOARD + N_HAND) * MORROW_F);
-    let pl = &g.players[p];
-    let board = pl.board.iter().take(N_BOARD).enumerate().map(|(i, m)| (i, 0, Item::Minion(m.clone())));
-    let hand = pl.hand.iter().take(N_HAND).enumerate().map(|(i, h)| (N_BOARD + i, h.hid, h.item.clone()));
-    for (i, hid, it) in board.chain(hand) {
-        let out = &mut cards[i * MORROW_F..(i + 1) * MORROW_F];
-        let then = match &it {
-            Item::Minion(m) => {
-                if let Some(x) = of(&fights, m.eid) {
-                    out[0] = ((x.atk - m.atk) as f32).clamp(-MOST, MOST);
-                    out[1] = ((x.hp - m.hp) as f32).clamp(-MOST, MOST);
-                }
-                of(&next, m.eid).map(|x| {
-                    out[2] = ((x.atk - m.atk) as f32).clamp(-MOST, MOST);
-                    out[3] = ((x.hp - m.hp) as f32).clamp(-MOST, MOST);
-                    Item::Minion(x)
-                })
-            }
-            Item::Spell { .. } => next.players[p].hand.iter().find(|h| h.hid == hid).map(|h| h.item.clone()),
-        };
-        match then {
-            None => out[MORROW_F - 1] = 1.0,
-            Some(x) => {
-                let (a, b) = (numbers(&mut now, p, &it), numbers(&mut next, p, &x));
-                out[4..4 + N_NUMBERS].iter_mut().zip(a.iter().zip(b)).for_each(|(o, (a, b))| *o = (b - a).clamp(-MOST, MOST));
-            }
-        }
-    }
-    let then = &next.players[p];
-    mine.copy_from_slice(&[total(&fights).min(MOST), then.gold as f32, then.hand.len() as f32, then.upgrade_cost as f32]);
 }
 
 /// Fills `out` (ALL_F numbers, zero) with what has grown for seat `p`.
@@ -290,32 +214,6 @@ mod tests {
         // Ambitious Cannoneer: End your turn with this at 6 Attack or higher.
         let left = |n: i32| seen(json!({"tier": 5, "minions": [{"card": "BG37_314", "atk": 4, "hp": 9, "tier": 4, "data": [n, 0, 0, 0]}]})).1[2 * N_NUMBERS + 2];
         assert_eq!((left(1), left(0)), (1.0, 0.0));
-    }
-
-    #[test]
-    fn what_the_next_turn_brings_is_seen() {
-        // Patient Scout: Discover a Tier 1 minion when sold; it offers a higher Tier each turn. A Tavern Coin stays in hand.
-        let side = json!({"tier": 3, "minions": [{"card": "BG24_715", "atk": 1, "hp": 1, "tier": 2, "data": [2, 0, 0, 0]}, {"card": "BG26_146", "atk": 4, "hp": 9, "tier": 5, "ench": ["BG28_814e"], "ench_data": [5], "ench_data2": [3]}],
-                          "hand": [{"card": "BG28_810", "atk": 0, "hp": 0}]});
-        let (mut g, _) = seen(side);
-        g.turn = 5;
-        let mut f = vec![0.0; MORROW];
-        morrow(&g, 0, &mut f);
-        let card = |i: usize| f[i * MORROW_F..(i + 1) * MORROW_F].to_vec();
-        assert_eq!(card(0), [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0], "a Scout offers one Tier more");
-        assert_eq!(card(1)[..4], [5.0, 4.0, 5.0, 4.0], "Echoing Roar comes before the fight and stays, and so does the Lullabot's own Health");
-        assert_eq!((g.players[0].hand.len(), card(N_BOARD)), (1, vec![0.0; MORROW_F]), "a coin is still there");
-        assert_eq!(f[MORROW - MORROW_P..][..3], [24.0, 8.0, 1.0], "the board that fights, the Gold of turn 6 and the hand");
-    }
-
-    #[test]
-    fn a_turn_that_opens_with_a_choice_goes_on_behind_it() {
-        // Malchezaar, no Refresh left, beside a trinket that Discovers at the start of the turn: two are left again, and the card is in hand.
-        let (mut g, _) = seen(json!({"tier": 3, "minions": [{"card": "BG26_524", "atk": 5, "hp": 4, "tier": 4, "data": [0, 0, 0, 0]}], "extras": ["BG30_MagicItem_420"]}));
-        g.turn = 8;
-        let mut f = vec![0.0; MORROW];
-        morrow(&g, 0, &mut f);
-        assert_eq!((f[4], f[MORROW - 2]), (2.0, 1.0));
     }
 
     #[test]

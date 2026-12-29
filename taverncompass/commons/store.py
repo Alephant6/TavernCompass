@@ -302,9 +302,8 @@ class ItemStore(Logs):
                         "license": c.license[:60], "day": c.day, "parent": c.parent if c.parent in known else "",
                         "root": r.line, "tribes": c.tribes, "core": c.core, "extra": c.extra, "heroes": c.heroes,
                         "timing": c.timing, "rating": c.rating, "likes": c.likes, **r.as_dict(),
-                        "turns": r.turns, "places": r.places, "final_places": r.final_places, "seq": c.seq})
-        out.sort(key=lambda g: (g["status"] == "retired", g["tier"] is None, g["delta"] if g["tier"] else 0,
-                                -g["likes"], -g["seq"]))
+                        "turns": r.turns, "places": r.places, "seq": c.seq})
+        out.sort(key=lambda g: (g["status"] == "retired", g["delta"], -g["likes"], -g["seq"]))
         lines = Counter(g["root"] for g in out)
         for g in out:
             g["versions"] = lines[g["root"]]

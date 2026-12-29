@@ -18,7 +18,7 @@ import tcarena
 from .export import read, write
 from .model import net_of, size_of
 
-HERE = {"run", "init", "ref", "human", "guides", "text", "gpu_mem", "threads", "groups"}  # settings that say where, not how
+HERE = {"run", "init", "ref", "human", "text", "gpu_mem", "threads", "groups"}  # settings that say where, not how
 
 
 def clean(row):
@@ -43,7 +43,7 @@ def give(path, out, run=None, about=None):
     args = json.loads((Path(run) / "args.json").read_text()) if run else state.get("args", {})
     (out / "config.json").write_text(json.dumps({
         "model_type": "taverncompass", **(about or {}), "game_build": L["RULES"], "license": "agpl-3.0", **size_of(sd), "parameters": sum(p.numel() for p in net.parameters()),
-        "input": {k: L[k] for k in ("NET_FLOATS", "OBS_CARDS", "N_ACTIONS", "N_CARDS")}, "training": {k: v for k, v in args.items() if k not in HERE}}, indent=2, ensure_ascii=False) + "\n")
+        "input": {k: L[k] for k in ("OBS_FLOATS", "OBS_CARDS", "N_ACTIONS", "N_CARDS")}, "training": {k: v for k, v in args.items() if k not in HERE}}, indent=2, ensure_ascii=False) + "\n")
 
 
 def take(folder, out):

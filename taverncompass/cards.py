@@ -34,6 +34,10 @@ def name_of_dbf(dbf: int | None) -> str:
     return hit[1]["name"] if hit else ""
 
 
+def id_of_dbf(dbf: int | None) -> str:
+    return _table()[1].get(dbf, ("",))[0]
+
+
 def name_of(card_id: str) -> str:
     row = _table()[0].get(card_id)
     return row["name"] if row else ""
@@ -120,16 +124,6 @@ def ids_by_name() -> dict[str, str]:
     out = {}
     for cid, name, *_ in pool():
         out.setdefault(name, cid)
-    return out
-
-
-@lru_cache(maxsize=1)
-def trinket_ids_by_name() -> dict[str, list[str]]:
-    """Trinket name -> its card ids."""
-    out: dict[str, list[str]] = {}
-    for cid, row in _table()[0].items():
-        if row.get("type") == "BATTLEGROUND_TRINKET" and row.get("name"):
-            out.setdefault(row["name"], []).append(cid)
     return out
 
 

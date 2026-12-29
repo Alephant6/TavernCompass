@@ -77,13 +77,13 @@ class WebsiteTest(unittest.TestCase):
         src = (WEB / "lib/en.ts").read_text(encoding="utf-8")
         entry = re.compile(r"^\t'((?:[^'\\]|\\.)*)': '((?:[^'\\]|\\.)*)',?$", re.M)
         self.en = dict(entry.findall(src))
-        self.server = set(dict(entry.findall(src[src.index("// from the server"):])))
+        self.server = set(dict(entry.findall(src[:src.index("// end of what the server sends")])))
         self.pages = {str(p.relative_to(WEB)): p.read_text(encoding="utf-8") for p in WEB.rglob("*")
                       if p.suffix in (".svelte", ".ts") and p.name != "en.ts"}
 
     def test_each_text_has_its_english_and_is_used(self):
         used = {k for text in self.pages.values() for k in re.findall(r"\bt\(\s*'((?:[^'\\]|\\.)*)'", text)}
-        self.assertGreater(len(used), 200)
+        self.assertGreater(len(used), 100)
         self.assertEqual(sorted(used - self.en.keys()), [])
         everything = "\n".join(self.pages.values())
         self.assertEqual(sorted(k for k in self.en.keys() - self.server if f"'{k}'" not in everything), [])

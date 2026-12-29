@@ -20,10 +20,10 @@ use std::time::Instant;
 use hsbg_engine::actions::{A_CHOOSE, A_END, A_FREEZE, A_REFRESH, Action, N_BOARD};
 use hsbg_engine::Game;
 use hsbg_engine::rng::Rng;
-use hsbg_engine::state::{Item, Pending};
+use hsbg_engine::state::{Continuation, Item, Pending};
 use serde_json::{Value, json};
 
-use crate::comp::{Comp, choices, observe};
+use crate::view::{choices, observe};
 use crate::net::{Input, Net};
 use crate::recruit::Built;
 use crate::tactics::{OneByOne, TRAINED, Tactics, lean, order_board};
@@ -45,8 +45,6 @@ pub struct Budget {
     pub width: usize,
     /// Simulated fights per board order tried before the turn ends.
     pub fights: u32,
-    /// The comp the player follows: its bias on the logits, at the root and in the look-ahead.
-    pub comp: Option<Comp>,
 }
 
 /// (candidates kept, copies of each, actions looked ahead after it) per round.
@@ -67,7 +65,7 @@ fn random_outcome(a: usize) -> bool {
     )
 }
 
-/// What seat 0 may choose (comp.rs `choices`).
+/// What seat 0 may choose (view.rs `choices`).
 pub(crate) fn legal(g: &Game) -> Vec<bool> {
     choices(g, 0)
 }
@@ -101,11 +99,10 @@ fn refreshes_next(net: &Net, g: &Game, budget: &Budget) -> bool {
     if c.apply_index(0, A_FREEZE).is_err() {
         return false;
     }
-    let (mask, o) = (legal(&c), observe(&c, 0, budget.comp.as_ref()));
+    let (mask, o) = (legal(&c), observe(&c, 0));
     let mut logits = net.forward(&[Input { floats: &o.floats, cards: &o.cards, legal: Some(&mask) }], true).remove(0).logits;
-    if let Some(x) = &budget.comp {
-        x.bias(&c, 0, &mut logits, &mask);
-    }
+    let pace = Tactics { level: budget.tactics.level, refresh: budget.tactics.refresh, ..Default::default() };
+    lean(&pace, &c, 0, budget.seed, &mut logits, &mask, OneByOne);
     best_legal(&logits, &mask) == Some(A_REFRESH)
 }
 
@@ -140,9 +137,9 @@ fn alike<T: PartialEq>(xs: &[T]) -> (Vec<usize>, Vec<usize>) {
     (first, of)
 }
 
-/// Plays each job's look-ahead with the network's best action (biased toward `comp`), in lockstep
+/// Plays each job's look-ahead with the network's best action, in lockstep
 /// so that each step is one batched evaluation; returns the evaluations made.
-fn run(net: &Net, jobs: &mut [Job], comp: Option<&Comp>) -> usize {
+fn run(net: &Net, jobs: &mut [Job]) -> usize {
     let mut evals = 0;
     loop {
         let (mut step, mut end) = (vec![], vec![]);
@@ -153,7 +150,7 @@ fn run(net: &Net, jobs: &mut [Job], comp: Option<&Comp>) -> usize {
             return evals;
         }
         if !end.is_empty() {
-            let obs: Vec<_> = end.iter().map(|&i| observe(&jobs[i].g, 0, comp)).map(|o| (o.floats, o.cards)).collect();
+            let obs: Vec<_> = end.iter().map(|&i| observe(&jobs[i].g, 0)).map(|o| (o.floats, o.cards)).collect();
             let (first, of) = alike(&obs);
             let xs: Vec<Input> = first.iter().map(|&k| Input { floats: &obs[k].0, cards: &obs[k].1, legal: None }).collect();
             let out = net.forward(&xs, false);
@@ -165,7 +162,7 @@ fn run(net: &Net, jobs: &mut [Job], comp: Option<&Comp>) -> usize {
         if !step.is_empty() {
             let obs: Vec<_> = step
                 .iter()
-                .map(|&i| (observe(&jobs[i].g, 0, comp), legal(&jobs[i].g)))
+                .map(|&i| (observe(&jobs[i].g, 0), legal(&jobs[i].g)))
                 .map(|(o, mask)| (o.floats, o.cards, mask))
                 .collect();
             let (first, of) = alike(&obs);
@@ -174,10 +171,7 @@ fn run(net: &Net, jobs: &mut [Job], comp: Option<&Comp>) -> usize {
             for ((&i, &u), (_, _, mask)) in step.iter().zip(&of).zip(&obs) {
                 let (j, out) = (&mut jobs[i], &outs[u]);
                 let mut logits = out.logits.clone();
-                if let Some(c) = comp {
-                    c.bias(&j.g, 0, &mut logits, mask);
-                }
-                lean(&TRAINED, &j.g, 0, comp, mix(j.cand as u64, j.steps as u64), &mut logits, mask, OneByOne);
+                lean(&TRAINED, &j.g, 0, mix(j.cand as u64, j.steps as u64), &mut logits, mask, OneByOne);
                 match best_legal(&logits, mask) {
                     Some(a) if a != A_END && j.g.apply_index(0, a).is_ok() => j.steps -= 1,
                     _ => j.value = Some(out.value), // it would end the turn here, or can do nothing more
@@ -213,6 +207,10 @@ fn describe(b: &Built, g: &Game, a: usize) -> Value {
                 json!({"kind": "choose", "i": i, "card": options.get(i).map(|x| card(*x))})
             }
             Some(Pending::Quest { options, .. }) => json!({"kind": "choose", "i": i, "card": options.get(i).map(|x| card(x.0))}),
+            // The second minion of a Hero Power that takes two.
+            Some(Pending::Target { options, cont: Continuation::Followup { card: c, .. } }) => {
+                json!({"kind": "power", "card": card(*c), "on": options.get(i).and_then(|&eid| place(b, g, eid))})
+            }
             _ => json!({"kind": "choose", "i": i}),
         },
         Some(Action::Play { hand, pos }) => {
@@ -247,9 +245,9 @@ fn aim(net: &Net, b: &Built, g: &Game, action: usize, budget: &Budget) -> Value 
     }
     for _ in 0..2 {
         let options = match c.players[0].pending.last() {
-            Some(Pending::Target { options, .. }) => Some(options.clone()),
+            Some(Pending::Target { options, .. }) if out.get("on").is_none() => Some(options.clone()),
             Some(Pending::ChooseOne { .. }) => None,
-            _ => break,
+            _ => break, // a second target is advised once the first is clicked
         };
         let Some(found) = search(net, &c, budget, budget.ms / 4) else { break };
         let a = found.cands[found.best].action;
@@ -330,12 +328,9 @@ fn search(net: &Net, g: &Game, budget: &Budget, ms: u64) -> Option<Found> {
     let t0 = Instant::now();
     let mut mask = legal(g);
     spare_life(g, &mut mask);
-    let o = observe(g, 0, budget.comp.as_ref());
+    let o = observe(g, 0);
     let mut root = net.forward(&[Input { floats: &o.floats, cards: &o.cards, legal: Some(&mask) }], true).remove(0);
-    if let Some(c) = &budget.comp {
-        c.bias(g, 0, &mut root.logits, &mask);
-    }
-    lean(&budget.tactics, g, 0, budget.comp.as_ref(), budget.seed, &mut root.logits, &mask, OneByOne);
+    lean(&budget.tactics, g, 0, budget.seed, &mut root.logits, &mask, OneByOne);
     let mut evals = 1;
     let mut order: Vec<usize> = (0..mask.len()).filter(|&a| mask[a]).collect();
     if mask[A_FREEZE] && order.len() > 1 {
@@ -391,7 +386,7 @@ fn search(net: &Net, g: &Game, budget: &Budget, ms: u64) -> Option<Found> {
                 break;
             }
             let t = Instant::now();
-            let n = run(net, &mut jobs, budget.comp.as_ref());
+            let n = run(net, &mut jobs);
             evals += n;
             per_eval = t.elapsed().as_secs_f64() / n.max(1) as f64;
             for &ci in &alive {
@@ -462,8 +457,7 @@ pub fn advise(net: &Net, b: &Built, budget: &Budget) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::comp::choices;
-    use hsbg_engine::actions::A_BUY;
+    use hsbg_engine::actions::{A_BUY, A_UPGRADE};
     use hsbg_engine::cards::db;
 
     /// Turn 6, Tavern Tier 4, `gold` Gold after a loss (or a win), these cards in the Tavern, in hand
@@ -482,7 +476,7 @@ mod tests {
     /// What tactics.rs adds to the action, with these weights.
     fn added(g: &Game, t: Tactics, a: usize) -> f32 {
         let mut l = vec![0.0; hsbg_engine::actions::N_ACTIONS];
-        lean(&t, g, 0, Some(&Comp::pace()), 1, &mut l, &choices(g, 0), OneByOne);
+        lean(&t, g, 0, 1, &mut l, &choices(g, 0), OneByOne);
         l[a]
     }
 
@@ -500,6 +494,17 @@ mod tests {
         let others = ["BG26_146", "BG24_003", "BG26_802", "BG35_883", "BG32_820", "BG37_051", "BG33_825"];
         let hand = |n: usize| added(&state(0, "W", &[], &[plain, "BGS_018"], &others[..n]), t, play);
         assert_eq!((hand(5), hand(6), hand(7)), (0.0, 1.0, 0.0));
+    }
+
+    #[test]
+    fn the_pace_of_the_tavern_tier() {
+        let t = Tactics { level: 6.0, refresh: 2.0, ..Default::default() };
+        let mut g = state(9, "W", &["BGS_004"], &[], &[]);
+        assert_eq!((added(&g, t, A_UPGRADE), added(&g, t, A_REFRESH)), (0.0, 2.0), "tier 4 on turn 6: in time");
+        g.players[0].tier = 3;
+        assert_eq!(added(&g, t, A_UPGRADE), 6.0);
+        g.players[0].gold = 0;
+        assert_eq!((added(&g, t, A_UPGRADE), added(&g, t, A_REFRESH)), (0.0, 0.0), "nothing to pay with");
     }
 
     #[test]

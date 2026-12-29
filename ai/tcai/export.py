@@ -51,7 +51,7 @@ def fold(sd: dict) -> dict:
         x = sd.pop("about").double().matmul(sd.pop("words.0.weight").double().T) + sd.pop("words.0.bias").double()
         table = table + torch.nn.functional.silu(x).matmul(sd.pop("words.2.weight").double().T)
     sd["card.weight"] = table.float()
-    return {k: v for k, v in sd.items() if not k.startswith(("damage.", "heed."))}
+    return {k: v for k, v in sd.items() if not k.startswith("damage.")}
 
 
 def write(path: Path, tensors: dict, meta: dict, dtype=torch.float16):
@@ -87,8 +87,6 @@ def read(path: Path) -> tuple[dict, dict]:
 
 
 def export(sd: dict, args: dict, out: Path, f32: bool = False):
-    if "blocks.0.again" in sd:
-        raise SystemExit("bgsim (sim/src/net.rs) goes through each layer once: teach it the second time first")
     meta = {"format": "tcnet-1", **size_of(sd), "iteration": args.get("iteration", 0)}
     write(out, fold(sd), meta, torch.float32 if f32 else torch.float16)
     print(f"{out}: {out.stat().st_size / 1e6:.1f} MB, d={meta['d']}, {meta['layers']} layers, iteration {meta['iteration']}")
@@ -130,7 +128,7 @@ def check(path: Path, bgsim: str, checkpoint: str | None = None, n: int = 64):
     L = layout(bgsim)
     net = reference(path, L)
     f, c = random_obs(L, n)
-    logits, v, *_ = net(f, c)
+    logits, v, _ = net(f, c)
     rust = bgsim_infer(bgsim, path, f, c)
     rl = torch.tensor([r["logits"] for r in rust])
     rv = torch.tensor([r["value"] for r in rust])

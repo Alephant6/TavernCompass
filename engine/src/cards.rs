@@ -226,8 +226,6 @@ pub struct CardDef {
     pub stale: bool,
     /// The numbers in the English text, in order: what the scripts read (`CardDb::num`).
     pub nums: Vec<i32>,
-    /// Of them, one bit each: the Attack and Health it gives ("+2") that its script reads. A world may change them (`World`).
-    pub gives: u32,
     /// Which of them are the N of "Avenge (N)" and of "Activate (N)".
     pub avenge_at: Option<u8>,
     pub activate_at: Option<u8>,
@@ -337,9 +335,6 @@ struct RawCard {
     bg_cost: Option<i32>,
     #[serde(default)]
     stale: Option<String>,
-    /// The numbers of the text that its script does not read (tools/patch.py `measure`).
-    #[serde(default)]
-    fixed: Vec<u8>,
 }
 
 pub struct CardDb {
@@ -483,7 +478,6 @@ impl CardDb {
                     bg_cost: c.bg_cost,
                     stale: c.stale.is_some(),
                     nums: numbers(&c.text),
-                    gives: gives(&c.text, &c.fixed),
                     avenge_at: number_after(&c.text, "Avenge ("),
                     activate_at: number_after(&c.text, "Activate ("),
                 }
@@ -527,29 +521,12 @@ impl CardDb {
         if WATCHED.get().0 == Some(self.normal_of(c)) {
             WATCHED.set((WATCHED.get().0, WATCHED.get().1 | 1 << k));
         }
-        let d = self.get(c);
-        let n = d.nums.get(k).copied().unwrap_or(0);
-        #[cfg(feature = "worlds")]
-        if let Some(w) = world()
-            && d.gives >> k & 1 == 1
-        {
-            return w.of(self, c, n, k as u64);
-        }
-        n
-    }
-    /// Whether a number of this card's text may differ from the printed one in the world this thread plays in.
-    #[inline]
-    pub fn varied(&self, c: CardId) -> bool {
-        cfg!(feature = "worlds") && self.get(c).gives != 0 && world().is_some()
+        self.get(c).nums.get(k).copied().unwrap_or(0)
     }
     /// The Attack and Health a minion of this card comes with.
     #[inline]
     pub fn stats(&self, c: CardId) -> (i32, i32) {
         let d = self.get(c);
-        #[cfg(feature = "worlds")]
-        if let Some(w) = world() {
-            return (w.of(self, c, d.atk, 98), w.of(self, c, d.hp, 99));
-        }
         (d.atk, d.hp)
     }
     /// After how many friendly deaths the card's Avenge goes off.
@@ -574,99 +551,6 @@ impl CardDb {
 pub fn numbers(text: &str) -> Vec<i32> {
     let digits = text.split(|c: char| !c.is_ascii_digit());
     digits.filter_map(|n| n.parse().ok()).collect()
-}
-
-fn gives(text: &str, fixed: &[u8]) -> u32 {
-    let starts = text.char_indices().filter(|&(i, c)| c.is_ascii_digit() && !text[..i].ends_with(|x: char| x.is_ascii_digit()));
-    let given = starts.enumerate().filter(|&(k, (i, _))| k < 32 && text[..i].ends_with('+') && !fixed.contains(&(k as u8)));
-    given.fold(0, |a, (k, _)| a | 1 << k)
-}
-
-/// A world whose cards are stronger or weaker than those printed: the Attack and Health of minions, and what cards give of them. Each type
-/// has its own strength in it and so has each card, the logarithms normal with these spreads. For training (feature `worlds`): what
-/// is best is then to be judged from the cards, not known by heart. Costs, counts and Tiers stay.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct World {
-    pub seed: u64,
-    pub types: f32,
-    pub cards: f32,
-}
-
-#[cfg(feature = "worlds")]
-thread_local! {
-    static WORLD: std::cell::Cell<Option<World>> = const { std::cell::Cell::new(None) };
-}
-
-/// The world this thread plays in; None is the printed one.
-#[inline]
-pub fn world() -> Option<World> {
-    #[cfg(feature = "worlds")]
-    return WORLD.get();
-    #[cfg(not(feature = "worlds"))]
-    None
-}
-
-/// This thread plays in the world until the guard is dropped.
-#[cfg(feature = "worlds")]
-pub fn enter(w: Option<World>) -> Entered {
-    Entered(WORLD.replace(w))
-}
-
-#[cfg(feature = "worlds")]
-pub struct Entered(Option<World>);
-
-#[cfg(feature = "worlds")]
-impl Drop for Entered {
-    fn drop(&mut self) {
-        WORLD.set(self.0);
-    }
-}
-
-#[cfg(feature = "worlds")]
-impl World {
-    /// Two numbers from 0 to 1 for the thing `of`.
-    fn draw(&self, of: u64) -> (f32, f32) {
-        let mut r = crate::rng::Rng::new(self.seed ^ of.wrapping_mul(0x9E37_79B9_7F4A_7C15));
-        let mut unit = || ((r.next_u64() >> 40) as f32 + 0.5) / (1u64 << 24) as f32;
-        (unit(), unit())
-    }
-
-    /// A normal number for the thing `of`.
-    fn normal(&self, of: u64) -> f32 {
-        let (a, b) = self.draw(of);
-        (-2.0 * a.ln()).sqrt() * (std::f32::consts::TAU * b).cos()
-    }
-
-    /// How strong the `r`-th type is, in spreads.
-    pub fn kind(&self, r: usize) -> f32 {
-        self.normal(1 + r as u64)
-    }
-
-    /// By how much this card's numbers are multiplied: a third to three times.
-    pub fn strength(&self, db: &CardDb, c: CardId) -> f32 {
-        let c = db.normal_of(c);
-        let d = db.get(c);
-        let races = if d.races == Races::NONE { d.assoc } else { d.races };
-        let of = (0..Races::COUNT).filter(|r| races != Races::ALL && races.0 >> r & 1 == 1);
-        let (sum, n) = of.fold((0.0, 0), |(s, n), r| (s + self.kind(r), n + 1));
-        let kind = sum / n.max(1) as f32;
-        (self.types * kind + self.cards * self.normal(0x1000 + c.idx() as u64)).exp().clamp(1.0 / 3.0, 3.0)
-    }
-
-    /// The number `n` of the card as it is here: a golden card's is twice the normal one's where it is printed so.
-    fn of(&self, db: &CardDb, c: CardId, n: i32, k: u64) -> i32 {
-        if n <= 0 {
-            return n;
-        }
-        let normal = db.normal_of(c);
-        let twice = normal != c && n % 2 == 0 && {
-            let d = db.get(normal);
-            n == 2 * match k { 98 => d.atk, 99 => d.hp, _ => d.nums.get(k as usize).copied().unwrap_or(0) }
-        };
-        let (n, times) = if twice { (n / 2, 2) } else { (n, 1) };
-        let up = self.draw((0x1_0000 + normal.idx() as u64) << 8 | k).0;
-        times * ((n as f32 * self.strength(db, c) + up) as i32).max(1)
-    }
 }
 
 /// Which of the text's numbers follows `word`.
@@ -699,35 +583,6 @@ pub fn cid(id: &str) -> CardId {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// In a world of its own a card's stats and what it gives differ, a golden one's stay twice as much, and nothing else changes.
-    #[cfg(feature = "worlds")]
-    #[test]
-    fn worlds_change_what_cards_give_and_no_more() {
-        let d = db();
-        let all = || d.iter().map(|c| (d.stats(c.cid), (0..c.nums.len()).map(|k| d.num(c.cid, k)).collect::<Vec<_>>())).collect::<Vec<_>>();
-        let printed = all();
-        let w = Some(World { seed: 7, types: 0.5, cards: 0.3 });
-        let inside = enter(w);
-        let (mut moved, here) = (0, all());
-        for (c, (p, h)) in d.iter().zip(printed.iter().zip(&here)) {
-            for k in 0..c.nums.len() {
-                let same = p.1[k] == h.1[k];
-                assert!(same || c.gives >> k & 1 == 1, "{} {k}", c.id);
-                moved += !same as u32;
-                let n = c.normal.map(|n| (d.get(n).nums.get(k).copied().unwrap_or(0), n));
-                assert!(n.is_none_or(|(x, n)| p.1[k] != 2 * x || h.1[k] == 2 * d.num(n, k) || d.get(n).gives >> k != c.gives >> k), "{} {k}: {:?} {:?}", c.id, p.1, h.1);
-            }
-        }
-        assert!(moved > 200 && here.iter().zip(&printed).filter(|(a, b)| a.0 != b.0).count() > 1000);
-        {
-            let _printed = enter(None);
-            assert!(all() == printed);
-        }
-        assert!(all() == here);
-        drop(inside);
-        assert!(all() == printed);
-    }
 
     #[test]
     fn loads_and_links_golden() {

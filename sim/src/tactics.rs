@@ -1,21 +1,26 @@
-//! What a few candidate moves are worth, worked out in the engine and added to the policy's logits
-//! like a comp's bias (comp.rs): the network can still prefer something else. They are things its
-//! input does not show or it has not learnt: the Gold a card leaves behind, and how much stronger the
-//! board fights with a buff on one minion or another. Shared by bgsim and ai/arena, where they were
+//! What a few candidate moves are worth, worked out in the engine and added to the policy's
+//! logits: the network can still prefer something else. They are things its
+//! input does not show or it has not learnt: the pace at which real players go up a tier, the Gold a card leaves behind, and how much
+//! stronger the board fights with a buff on one minion or another. Shared by bgsim and ai/arena, where they were
 //! measured (ai/README.md): a rule of thumb that lost places there, or changed nothing on real boards,
 //! is not here.
 
 use hsbg_engine::Game;
 use hsbg_engine::cards::db;
-use hsbg_engine::actions::{A_BUY, A_CHOOSE, A_MOVE, A_PLAY, A_REFRESH, Action, N_BOARD, N_POS};
+use hsbg_engine::actions::{A_BUY, A_CHOOSE, A_MOVE, A_PLAY, A_REFRESH, A_UPGRADE, Action, N_BOARD, N_POS};
 use hsbg_engine::rng::Rng;
 use hsbg_engine::state::{Item, Minion, Pending, Player};
 
-use crate::comp::Comp;
+use crate::view::tier_for;
 
 /// The weights, in logits; 0 leaves that part out.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Tactics {
+    /// For going up a tier while below the pace of real players (view.rs `tier_for`). Without it the network never did where
+    /// they do 37% of the time (270 decisions, 2026-12-23).
+    pub level: f32,
+    /// For a Refresh: they refresh 23% of the times they could refresh or buy, the network 3%.
+    pub refresh: f32,
     /// Per Gold a card of the tavern leaves over: a minion bought, played and sold at once, a spell
     /// bought and cast. Less of it the less life is left, when it costs Health (`SAFE`).
     pub gold: f32,
@@ -37,14 +42,14 @@ pub struct Tactics {
 #[allow(dead_code)] // the overlay's; the arena sets its own
 impl Tactics {
     /// What the overlay plays with.
-    pub const LIVE: Tactics = Tactics { gold: 8.0, hand: 2.0, target: 1000.0, save: 3.0, guess: 30.0, again: 11, raise: 0.12 };
+    pub const LIVE: Tactics = Tactics { level: 6.0, refresh: 2.0, gold: 8.0, hand: 2.0, target: 1000.0, save: 3.0, guess: 30.0, again: 11, raise: 0.12 };
 }
 
 /// What the network learnt with (tcai.lobbies TACTICS): where it plays on by itself, in the look-ahead of the advice and
 /// in the plan. Left alone it hardly tells one target from another: its first choice is the engine's in 27 of 100
 /// (2026-12-26).
 #[allow(dead_code)]
-pub const TRAINED: Tactics = Tactics { gold: 8.0, hand: 2.0, target: 100.0, save: 3.0, guess: 30.0, again: 0, raise: 0.25 };
+pub const TRAINED: Tactics = Tactics { level: 6.0, refresh: 2.0, gold: 8.0, hand: 2.0, target: 100.0, save: 3.0, guess: 30.0, again: 0, raise: 0.25 };
 
 /// How many of the opponents' boards a board is measured against.
 const FOES: usize = 3;
@@ -316,10 +321,8 @@ pub fn guess(g: &Game, p: usize, open: &Pending) -> Option<Vec<bool>> {
     Some(options.iter().map(had).collect())
 }
 
-/// Adds what the moves are worth to the legal actions' `logits`. `comp`: what the seat plays by (its
-/// cards are not to spare).
-#[allow(clippy::too_many_arguments)]
-pub fn lean(t: &Tactics, g: &Game, p: usize, comp: Option<&Comp>, seed: u64, logits: &mut [f32], legal: &[bool], pieces: impl Pieces) {
+/// Adds what the moves are worth to the legal actions' `logits`.
+pub fn lean(t: &Tactics, g: &Game, p: usize, seed: u64, logits: &mut [f32], legal: &[bool], pieces: impl Pieces) {
     let pl = &g.players[p];
     match pl.pending.last() {
         Some(Pending::Target { options, .. }) if t.target != 0.0 => {
@@ -346,14 +349,19 @@ pub fn lean(t: &Tactics, g: &Game, p: usize, comp: Option<&Comp>, seed: u64, log
                 logits[A_CHOOSE + i] += t.guess;
             }
         }
-        None => recruit(t, g, p, comp, logits, legal),
+        None => recruit(t, g, p, logits, legal),
     }
 }
 
-fn recruit(t: &Tactics, g: &Game, p: usize, comp: Option<&Comp>, logits: &mut [f32], legal: &[bool]) {
+fn recruit(t: &Tactics, g: &Game, p: usize, logits: &mut [f32], legal: &[bool]) {
     let pl = &g.players[p];
+    if legal[A_UPGRADE] && pl.tier < tier_for(g.turn) {
+        logits[A_UPGRADE] += t.level;
+    }
+    if legal[A_REFRESH] {
+        logits[A_REFRESH] += t.refresh;
+    }
     let room = N_BOARD - pl.board.len().min(N_BOARD);
-    let spare = |m: &Minion| comp.is_none_or(|c| c.worth(m.card, g.turn) <= 0.0);
     let in_hand: Vec<usize> = (0..pl.hand.len()).filter(|&i| matches!(pl.hand[i].item, Item::Minion(_))).collect();
     let plays = |i: usize| A_PLAY + i * N_POS..A_PLAY + (i + 1) * N_POS;
     if t.gold != 0.0 {
@@ -365,7 +373,7 @@ fn recruit(t: &Tactics, g: &Game, p: usize, comp: Option<&Comp>, logits: &mut [f
     }
     if t.hand != 0.0 && room > 0 && in_hand.len() > room {
         let size = |i: &usize| pl.hand[*i].item.as_minion().map_or(i32::MAX, |m| m.atk + m.hp);
-        let weakest = in_hand.iter().copied().filter(|&i| pl.hand[i].item.as_minion().is_some_and(&spare)).min_by_key(size);
+        let weakest = in_hand.iter().copied().min_by_key(size);
         if let Some((i, n)) = weakest.and_then(|i| Some((i, gain(g, p, None, i).filter(|&n| n > 0.0)?))) {
             plays(i).filter(|&a| legal[a]).for_each(|a| logits[a] += t.hand * n);
         }
@@ -395,7 +403,7 @@ mod tests {
             g.players[0].scouted[1] = Scouted { board: std::sync::Arc::new(board), turn: 3 };
             g.players[0].pending = vec![Pending::Discover { source: card(source), options: options.clone() }].into();
             let (mut logits, legal) = (vec![0.0; A_CHOOSE + 2], vec![true; A_CHOOSE + 2]);
-            lean(&Tactics::LIVE, &g, 0, None, 1, &mut logits, &legal, OneByOne);
+            lean(&Tactics::LIVE, &g, 0, 1, &mut logits, &legal, OneByOne);
             logits[A_CHOOSE..].to_vec()
         };
         for source in ["BG23_HERO_303p2", "BG37_Giant_910", "BG37_Giant_910_G"] {

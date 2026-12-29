@@ -60,25 +60,24 @@ def passes(count):
 
 
 class Answer(torch.nn.Module):
-    """A network's answer to a pass of decisions, as the arena sends them: the logits, and how likely each
-    place is, with how far a guide will be kept to behind them. All in one graph once compiled: every operation outside one costs the graphics card's driver
-    some 15 us under WSL, whatever its size."""
+    """A network's answer to a pass of decisions, as the arena sends them: the logits, and how likely each place is. All in one
+    graph once compiled: every operation outside one costs the graphics card's driver some 15 us under WSL, whatever its size."""
 
-    def __init__(self, net, critic):
+    def __init__(self, net, judge):
         super().__init__()
-        self.net, self.critic = net, critic
+        self.net, self.judge = net, judge
 
     def forward(self, floats, cards, tokens):
         floats = finite(floats)
-        logits, v, _, heed, *_ = self.net(floats, cards.long(), tokens)
-        if self.critic:
-            v = self.critic(floats, cards.long(), tokens)[1]
-        return logits.float(), torch.cat([F.softmax(v.float(), -1), heed.float()[:, None]], 1)
+        logits, v, _ = self.net(floats, cards.long(), tokens)
+        if self.judge:
+            v = self.judge(floats, cards.long(), tokens)[1]
+        return logits.float(), F.softmax(v.float(), -1)
 
 
-def player(net, critic=None):
-    """`net`, compiled to play; the places are `critic`'s if there is one."""
-    return compiled(Answer(net, critic), mode="reduce-overhead")
+def player(net, judge=None):
+    """`net`, compiled to play; the places are `judge`'s, another network's, if there is one."""
+    return compiled(Answer(net, judge), mode="reduce-overhead")
 
 
 class Group:
@@ -94,7 +93,7 @@ class Group:
         pinned = lambda t, *shape: torch.zeros(self.room, *shape, dtype=t, pin_memory=True)  # noqa: E731
         self.room = rows
         self.floats, self.cards = pinned(torch.float16, self.L["OBS_FLOATS"]), pinned(torch.int16, self.L["OBS_CARDS"])
-        self.logits, self.places = pinned(torch.float32, self.L["N_ACTIONS"]), pinned(torch.float32, 9)
+        self.logits, self.places = pinned(torch.float32, self.L["N_ACTIONS"]), pinned(torch.float32, 8)
 
     def ask(self):
         """The decisions the group waits for, laid out for the passes they take: each network's, and of
@@ -139,8 +138,7 @@ class Group:
             for (a, _), at in zip(self.arenas, into[1]):
                 into[0].take(a, at)
         self.event.synchronize()
-        foretold = self.places.numpy()
-        values = np.stack([foretold[:, :8] @ UTILITY.numpy(), foretold[:, 8]], 1)
+        values = self.places.numpy() @ UTILITY.numpy()
         logits, values = self.logits.numpy().view(np.uint8), values.view(np.uint8)
         list(self.each(lambda a, rows, learn: a[0].play(rows.view(np.uint8), logits, values, learn), self.arenas, self.rows, self.learn))
         return self
@@ -183,7 +181,7 @@ class Turns:
 
 def finish(arenas, net, fns, L):
     """Arenas made with `once` play their games to the end, answered by `fns` (Group.answer): [(placements [lobbies, 8],
-    the boards of each lobby's marks, (its tribes, the guide of seat 0))] in the order of `arenas` (as Group's), lobby by lobby."""
+    the boards of each lobby's marks, (its tribes,))] in the order of `arenas` (as Group's), lobby by lobby."""
     turns = Turns([[x] for x in arenas], net, L)
     out = {id(a): {} for a, _ in arenas}
 
@@ -202,8 +200,8 @@ class Rows:
     each) and stays packed as the arena had it, a fifth of that, until somebody asks for some rows. `room`: how many to expect."""
 
     SEEN = {"floats": np.float16, "cards": np.int16, "mask": bool, "bias": np.float16}
-    ONE = {"turn": np.uint8, "action": np.uint8, "logp": np.float32, "value": np.float32, "adv": np.float32, "ret": np.float32, "heed": np.float32, "place": np.uint8,
-           "size": np.float32, "size2": np.float32, "size4": np.float32, "life1": np.float32, "life2": np.float32, "life4": np.float32, **{f"did{i}": np.float32 for i in range(5)}, "damage": np.uint8, "stray": np.uint8}
+    ONE = {"turn": np.uint8, "action": np.uint8, "logp": np.float32, "value": np.float32, "adv": np.float32, "ret": np.float32, "place": np.uint8,
+           "size": np.float32, "damage": np.uint8}
 
     def __init__(self, room, L):
         self.n, self.kept = 0, tcarena.Kept()

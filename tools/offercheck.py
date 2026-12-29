@@ -16,10 +16,12 @@ Each decision of the games is done again in the engine from the logged state, wi
   Discovers  options the engine never gives, not with MANY seeds either, and their mean Tier.
 A gap is a lead, not a verdict: the log's next state may come before or after what the action set off
 (a choice still open, the Timewarp's visit), so look at one before changing a rule.
-Looked at and left (2026-12-27): a play from the eleventh place of the hand (a Timewarp card comes to a full hand;
+Looked at and left (2026-12-30): a play from the eleventh place of the hand (a Timewarp card comes to a full hand;
 the engine has ten); a Discover from the next opponent's board of now, which we do not see (Holmes, both of them, and
 Spy Scouting); f1dac15c turn 9, a Timewarped Holmes that guessed wrong; 207a72b3 turn 10, a Golden Timewarped
-Tickatus that asked three times (twice on the three turns after it, as its text says); one Refresh of a468984d
+Tickatus that asked three times (twice on the three turns after it, as its text says); 6f017114 turn 14, a prize that
+came once the full hand had room; 29e495b9 turn 16, a Discover of Hero Powers with one of the Rat King's forms, where
+the engine offers the power that takes them; 6ddcfb73 turn 10, a Soul Swap's second click, no choice in the log; one Refresh of a468984d
 turn 13 whose +3/+3 the log has twice until the next action begins; the Timewarped Amalgadon, in none of 107 Major
 visits (4 expected); BG37_Giant_911 and BG34_Giant_038, 24 and 22 times where 11 are expected, in 66 Minor visits:
 the 48 visits of older traces (--old) have 5 and 6 for 6, so it is chance.

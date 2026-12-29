@@ -36,8 +36,7 @@ During a game:
 - **Lethal warnings.** Red when your next opponent's last board could kill you, green when you could kill them.
 - **Combat odds.** 10,000 simulated fights with the two real boards: win, tie, loss and the range of damage.
 - **Opponents' boards.** The next opponent's last board is always shown. Point at a portrait on the leaderboard for anyone else's.
-- **Two ways to play.** Pick no comp and the advisor weighs everything on its own. Pick a guide on the right and the advice follows it. You can change at any time.
-- **Comp guides.** The list is sorted for this lobby: green is recommended, white has all its cards here, yellow lacks some core cards, and red (under "All") cannot be built. Once picked, it shows the core cards you have and need, and marks them in the shop.
+- **Comp guides.** The list on the right is sorted for this lobby and your cards: green is recommended, white has all its cards here, yellow lacks some core cards, and red (under "All") cannot be built. Pick one and it shows the core cards you have and need, and marks them in the shop.
 - **Refresh odds.** The chance that one refresh shows a core card you still need.
 - **Hero choice.** Stats from real games, and which guides suit each hero.
 - **Timewarp.** How well each option fits your board and your guide.

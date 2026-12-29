@@ -47,7 +47,7 @@
 
 ## 检查
 
-**`tools/check.sh`**：看改了哪些文件，把该跑的一起跑，每项一行，失败的附日志。平常约 15 秒；动了规则、卡牌数据或 `sim/` 约 2 分半，包括重编、随机打牌和拿真实对局核对。`tools/check.sh 提交` 从那个提交算起，`--all` 全跑。没有 `node/.venv` 时按 `node/requirements-dev.txt` 用 uv 建。
+**`tools/check.sh`**：看改了哪些文件，把该跑的一起跑，每项一行，失败的附日志。平常约 15 秒；动了规则、卡牌数据或 `sim/` 约 2 分钟，包括重编、随机打牌和拿真实对局核对。`tools/check.sh 提交` 从那个提交算起，`--all` 全跑。没有 `node/.venv` 时按 `node/requirements-dev.txt` 用 uv 建。
 
 它查不出、要自己做的：
 

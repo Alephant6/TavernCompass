@@ -1,5 +1,5 @@
 """Who a network plays against, and by what: the boards of real games (tcai.human's boards.jsonl) made into
-players that seats follow (Arena.set_real_seats), the guides and bonuses the overlay plays by, and the lobbies a
+players that seats follow (Arena.set_real_seats), the bonuses the overlay plays by, and the lobbies a
 network learns in."""
 from __future__ import annotations
 
@@ -19,10 +19,8 @@ REAL_MIN = 6
 # tcai.human puts the real games of that version.
 RULES, LIVE_RULES = (tcarena.layout()[k] for k in ("RULES", "LIVE"))
 HUMAN = DATA / "human" / RULES
-# What the overlay adds to the logits besides the comp's (sim/src/tactics.rs LIVE): the seats that play
-# by the guides play with it too.
-TACTICS = {"gold": 8.0, "hand": 2.0, "target": 100.0, "save": 3.0, "guess": 30.0}
-ALONE = {"gold": 0.0, "hand": 0.0, "save": 0.0}  # of a network that is to find those out itself (tcai.ppo --own)
+# What the program adds to the logits while a network learns (sim/src/tactics.rs TRAINED): it learns to play with it.
+TACTICS = {"level": 6.0, "refresh": 2.0, "gold": 8.0, "hand": 2.0, "target": 100.0, "save": 3.0, "guess": 30.0}
 
 
 def power(r):
@@ -124,49 +122,19 @@ def stronger(lines, share):
     return "\n".join(json.dumps(r) for _, rs in sorted(turns.items()) for r in sorted(rs, key=power, reverse=True)[:max(1, round(len(rs) * share))])
 
 
-def book_of(folder, own=False):
-    """(the guides a seat can pick, what the others play by) for Arena.set_book, as the overlay sends them to bgsim. `own`: no pace is
-    leant on the others, who go up a tier when they think best (tcai.ppo --own)."""
-    from taverncompass.guides import GuideBook
-    from taverncompass.sim import comp_request
-    b = GuideBook(Path("/nonexistent"), builtin=Path(folder))
-    b.refresh()
-    return json.dumps([comp_request(c) for c in b.comps if len(c.core) > 1]), json.dumps(comp_request(None) | ({"level": 0.0, "refresh": 0.0} if own else {}))
-
-
-def families_of(lines, book):
-    """What seats can practise with (Arena.set_practice), as comps: the guides of `book`, and the minions of the last board from turn 7
-    on of every player of `lines` who came in the top half with four of the pool's minions or more on it."""
-    from taverncompass import cards
-    from taverncompass.cardart import plain
-    pool, last = {c for c, _, kind, tier, _, duos in cards.pool() if kind == "MINION" and tier and not duos}, {}
-    for r in map(json.loads, lines.splitlines()):
-        own = sorted({plain(m["card"]) for m in r["side"].get("minions", [])} & pool)
-        if r["turn"] >= 7 and (r["place"] or 8) <= 4 and len(own) >= 4 and r["turn"] >= last.get(r["who"], (0,))[0]:
-            last[r["who"]] = r["turn"], own
-    return json.loads(book) + [{"core": own} for own in sorted({tuple(x[1]) for x in last.values()})]
-
-
 def on_turns(lines, first, last):
     """The boards of `lines` of the turns `first` to `last`."""
     return "\n".join(x for x in lines.splitlines() if first <= json.loads(x)["turn"] <= last)
 
 
-def arenas(lines, bend, book, games=72, real_games=576, groups=2, gifts=0.2, starts=0.5, starts_top=0.5,
-           starts_turns=(5, 10), lam=(0.99, 0.99), value_lam=(0.99, 0.99), seed=1, threads=0, players=400, vary=0.0, hard=((1.0, 1.0),), guided=0.0, midway=0.5, suited=0.0,
-           whole=0.0, whole_hard=1.0):
+def arenas(lines, bend, games=72, real_games=576, groups=2, gifts=0.2, starts=0.5, starts_top=0.5,
+           starts_turns=(5, 10), lam=(0.99, 0.99), value_lam=(0.99, 0.99), seed=1, threads=0, players=400, vary=0.0, hard=((1.0, 1.0),)):
     """The lobbies a network learns in, one arena of each kind for every group: {"self": of networks alone,
     "real": all seats but the first follow `players` players made of `lines` (`met`)}. `hard`: (how strong they are, as `met` has it,
     its share of those lobbies), all of a lobby alike; the first is "real", the others are kinds of their own ("real 0.6").
-    `gifts`, `starts`, `guided`: the shares of the
-    network's seats given tavern tiers for free, going on from the strongest `starts_top` of real boards of
-    `starts_turns`, and playing by a guide (of those that do not go on), `midway` of these from the middle of the game on;
-    `suited`: of those that do go on, the share that does so by the guide that suits the board best.
-    `whole`: the share of the lobbies with real players that begin from a whole position of a real game, a kind of their own ("whole"),
-    its opponents as strong as `whole_hard` says (tcai.positions.Positions gives them the positions)."""
-    rungs = {f"real {h}" if i else "real": (met(lines, n=players, bend=bend, vary=vary, hard=h), share * (1 - whole)) for i, (h, share) in enumerate(hard)}
-    if whole:
-        rungs["whole"] = met(lines, n=players, bend=bend, vary=vary, hard=whole_hard), whole
+    `gifts`, `starts`: the shares of the network's seats given tavern tiers for free, and going on from the strongest `starts_top` of real
+    boards of `starts_turns`."""
+    rungs = {f"real {h}" if i else "real": (met(lines, n=players, bend=bend, vary=vary, hard=h), share) for i, (h, share) in enumerate(hard)}
     out = {"self": [], **{name: [] for name in rungs}}
     sides = stronger(on_turns(lines, *starts_turns), starts_top)
     for j in range(groups):
@@ -175,7 +143,6 @@ def arenas(lines, bend, book, games=72, real_games=576, groups=2, gifts=0.2, sta
                 a = tcarena.Arena(n, seed + k + 100 * j, LIVE_RULES, learn=True, lam=tuple(lam), value_lam=tuple(value_lam), threads=threads)
                 if name in rungs:
                     a.set_real_seats(rungs[name][0], list(range(1, 8)), REAL_MIN)
-                a.set_book(*book, guided, midway, suited)
                 a.set_tactics(**TACTICS)
                 a.set_gifts(gifts)
                 a.set_starts(sides, starts)

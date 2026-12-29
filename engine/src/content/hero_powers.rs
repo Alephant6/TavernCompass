@@ -58,9 +58,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     // (Also when it comes back after a swap had ended an earlier one.)
                     let slot = slot_of(c, me.side, me.card);
                     c.set_card_data(me.side, me.card, slot as i32 + 1);
-                    // Got on Turn 1 after the turn had started (Finley's Discover): the
-                    // first choice is not lost. Later in the game it starts next turn.
-                    if c.g.turn == 1 && !c.combat {
+                    // Got after the turn had started, it asks at once (331ae9dd turn 10, by a Discover).
+                    if c.g.turn > 0 && !c.combat {
                         super::power_of_the_storm(c, me.side);
                     }
                 }),

@@ -484,7 +484,7 @@ def web_names(request: Request):
 
 @app.get("/api/web/nodes")
 def web_nodes():
-    return {"totals": views.totals(db), "peers": views.peers(db), "logs": views.logs(db)}
+    return {"totals": views.totals(db), "peers": views.peers(db)}
 
 
 # --- pages: every path the app routes serves its shell ---------------------------------------------
@@ -537,13 +537,6 @@ def page(request: Request):
 @app.get("/guides/new")
 def write_page():
     return _shell(200, "pool")
-
-
-@app.get("/guides/{gid}.txt", response_class=PlainTextResponse)
-def guide_text(gid: str):
-    _guide(gid)
-    return PlainTextResponse(db.guide_text(gid), headers={
-        "Content-Disposition": f"attachment; filename=guide-{gid}.txt"}, media_type="text/plain; charset=utf-8")
 
 
 @app.get("/guides/{gid}")

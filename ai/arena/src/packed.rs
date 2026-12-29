@@ -4,7 +4,7 @@ use half::f16;
 use hsbg_engine::actions::N_ACTIONS;
 
 /// The parts, in values of 16 bits: floats, cards, bias. Each begins a block of 64 of its own.
-const PARTS: [usize; 3] = [crate::FLOATS, crate::NET_CARDS, N_ACTIONS];
+const PARTS: [usize; 3] = [crate::NET_FLOATS, crate::NET_CARDS, N_ACTIONS];
 const BLOCKS: usize = PARTS[0].div_ceil(64) + PARTS[1].div_ceil(64) + PARTS[2].div_ceil(64);
 const LEGAL: usize = N_ACTIONS.div_ceil(64);
 

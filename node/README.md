@@ -120,3 +120,5 @@ pnpm build                                       # 写到 node/compassnode/stati
 ```
 
 `pnpm check` 用 svelte-check（Svelte 的类型检查工具），`pnpm lint` 用 Prettier（代码格式化工具）和 ESLint（JavaScript 代码检查工具）。改了 `node/web` 就重新 `pnpm build`，把 `node/compassnode/static` 和源码一起提交。同样的源码构建出的文件逐字节相同（版本号取源码的哈希），所以没改源码时重新构建不会产生改动。Docker 镜像总是从源码重新构建网页，不用提交的那份。
+
+速度（一个核，354 局、21 篇攻略的真实数据，2026-12-30）：启动 0.3 秒，占内存 55–71 MB；接口和页面 1–2 毫秒，数据变了以后第一次要重算，最慢的英雄统计 57 毫秒；收一局 0.2 毫秒，收一条轨迹 2 毫秒，每满 64 条轨迹封一次包 1.8 秒。网页第一次打开下载 83 KB，之后从缓存来。

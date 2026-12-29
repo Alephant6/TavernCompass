@@ -29,14 +29,18 @@ from tcai import games as kept  # noqa: E402
 from taverncompass import cards, logparse, trace  # noqa: E402
 from taverncompass.gamelog import open_log  # noqa: E402
 
-# reason -> tags (2026-12-26)
+# reason -> tags (2026-12-30)
 SILENT = {
     "which entity it is, came from or aims at": "ENTITY_ID CREATOR CREATOR_DBID COPIED_FROM_ENTITY_ID LAST_AFFECTED_BY DISPLAYED_CREATOR "
         "CARD_TARGET LINKED_ENTITY DARK_GIFT_ENTITY HERO_POWER_ENTITY HERO_POWER PLAYER_ID MODULAR_ENTITY_PART_1 MODULAR_ENTITY_PART_2 "
-        "1715 3225 3226 3536 2753",
+        "1715 3225 3226 3536 2753 1254 1304 3508 3532 3539 3546 3549 3652 3779 3977 5048 3927 3191 BACON_EVOLUTION_CARD_ID",
     "the clock of the game, which the turn says": "TURN STEP NEXT_STEP NUM_TURNS_IN_PLAY NUM_TURNS_IN_HAND TIMEOUT MISSION_EVENT "
         "SPAWN_TIME_COUNT BACON_TURNS_UNTIL_ALT_TAVERN BACON_TIMES_VISITED_ALT_TAVERN BACON_IN_COMBAT_PHASE BACON_COMBAT_DAMAGE_CAP "
-        "BACON_COMBAT_DAMAGE_CAP_ENABLED MAXHANDSIZE 4741 1882 1323 4419 4526 1466 2181 2374 2263 1196 1037",
+        "BACON_COMBAT_DAMAGE_CAP_ENABLED MAXHANDSIZE 4741 1882 1323 4419 4526 1466 2181 2374 2263 1196 1037 1453 1484 2029 2335 4163 "
+        "SCORE_VALUE_1 SCORE_VALUE_2",
+    "a keyword, a use, a mark or a price that is known from elsewhere (prices: tools/offercheck.py)": "3614 3617 3621 3622 3530 3531 1555 2711 4019 "
+        "2882 2471 3669 3670 3676 3437 4904 4937 4984 5050 COST CARD_ALTERNATE_COST TAG_LAST_KNOWN_COST_IN_HAND BACON_SELL_VALUE "
+        "HAS_DARK_GIFT LUNAHIGHLIGHTHINT LITERALLY_UNPLAYABLE BACON_EVOLUTION_CARD_OVERWRITE_ATK BACON_EVOLUTION_CARD_OVERWRITE_HEALTH",
     "what the client draws": "TRIGGER_VISUAL LOCK_VISUAL USE_ALTERNATE_CARD_TEXT SUPPRESS_ALL_SUMMON_VO UNPLAYABLE_VISUALS GOLDSPARKLES_HINT "
         "HEALING_DOES_DAMAGE_HINT POWERED_UP COMBO_ACTIVE HAS_DRAG_TO_BUY BACON_DUO_PASSABLE BACON_DUO_NOTPASSABLE BACON_DUOS_PUNISH_LEAVERS "
         "BACON_COIN_ON_ENEMY_MINIONS BACON_CHOSEN_BOARD_SKIN_ID BACON_PAIR_CANDIDATE BACON_TRIPLE_CANDIDATE BACON_TRIGGER_UPBEAT "
@@ -48,7 +52,9 @@ SILENT = {
     "says again what is read (the same number in 93-100% of 9000 decisions, 2026-12-26)": "3491 4640 4836 4986 1739",
     "counts no card in play asks for": "NUM_OPTIONS_PLAYED_THIS_TURN NUM_CARDS_PLAYED_THIS_TURN NUM_RESOURCES_SPENT_THIS_GAME "
         "NUM_MINIONS_PLAYER_KILLED_THIS_TURN NUM_MINIONS_KILLED_THIS_TURN NUM_FRIENDLY_MINIONS_THAT_DIED_THIS_TURN "
-        "NUM_FRIENDLY_MINIONS_THAT_DIED_THIS_GAME CORPSES 2245 2793 3050 3673 4112 4212 4809",
+        "755 1153 1420 1469 1486 1487 1569 1573 1575 1588 1854 1914 2016 2262 2267 2268 2336 2358 2717 2786 2813 3068 3075 3110 3112 3685 3687 3809 "
+        "3834 3962 4101 4230 4299 4441 4449 4453 4500 4551 4552 4553 4580 4630 4684 4695 4709 4773 4810 4825 4826 4837 4866 4898 "
+        "ARMOR_GAINED_THIS_GAME CORPSES 2245 2793 3050 3673 4112 4212 4809",
 }
 KNOWN = {tag: why for why, tags in SILENT.items() for tag in tags.split()}
 LISTS = ("board", "hand", "shop", "choice")  # many cards, one reading for all
@@ -157,7 +163,7 @@ def look(path: Path) -> list:
 
 def unnamed() -> list[tuple[str, str, str]]:
     """The player enchantments of the cards in play that no code of ours names: (id, name, text)."""
-    rows = {c["id"]: c for c in json.loads(kept.TABLE.read_text(encoding="utf-8"))["cards"]}
+    rows = {c["id"]: c for c in json.loads(patch.TABLE.read_text(encoding="utf-8"))["cards"]}
     code = "".join((ROOT / f).read_text(encoding="utf-8") for f in ("taverncompass/game.py", "sim/src/side.rs", "sim/src/recruit.rs"))
     out = []
     for i, c in patch.client(int(kept.current()))[0].items():

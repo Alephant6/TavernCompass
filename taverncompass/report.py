@@ -19,8 +19,7 @@ def print_guides(book) -> None:
         if r.get("status") == "retired":
             print("  " + t("{comp}：已淘汰（{why}）", comp=c.name, why=ratings.text(r)))
         elif r.get("tier"):
-            print("  " + t("{comp}：{tier}，{n} 局", comp=c.name, tier=r["tier"], n=r["games"])
-                  + ("" if r.get("firm") else t("，初步")))
+            print("  " + t("{comp}：{tier}，{n} 局", comp=c.name, tier=r["tier"], n=r["games"]))
         if c.unmatched():
             print("  " + t("{comp}：认不出 {names}", comp=c.name, names=listed(c.unmatched())))
     for e in book.errors:

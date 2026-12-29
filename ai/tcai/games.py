@@ -20,7 +20,7 @@ from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from taverncompass import trace  # noqa: E402
+from taverncompass import cards, trace  # noqa: E402
 from taverncompass.game import HUM  # noqa: E402
 from taverncompass.rules import current, rules_of  # noqa: E402
 
@@ -60,7 +60,9 @@ def restated(t: dict) -> dict:
     """A trace as today's format writes it. What the nodes keep stays as it was sent:
     before 18, `power_games` was the first power's number alone and the Fodders to come had a place of their own;
     before 20, a minion that was sold stood on the board while the Discover of its sale was open, and a Humming
-    Bird's Attack was still on during a visit to the Timewarp."""
+    Bird's Attack was still on during a visit to the Timewarp; some have a sixth tribe, of a minion from another lobby."""
+    if len(t["tribes"]) > 5:
+        t = {**t, "tribes": _five(t)}
     if t["v"] >= 20:
         return t
     was, now, out, last = {}, {}, [], None
@@ -80,6 +82,13 @@ def restated(t: dict) -> dict:
         out.append({**d, "s": trace.delta(now, new)})
         now, last = new, (d["a"], len(board))
     return {**t, "decisions": out}
+
+
+def _five(t: dict) -> list[str]:
+    """The tribes the Tavern sold most different minions of."""
+    sold = {x["card"] for s in trace.states(t) for x in s["shop"]}
+    seen = Counter(r[0] for r in (cards.races_of(c) for c in sold) if len(r) == 1)
+    return sorted(sorted(t["tribes"], key=lambda r: -seen[r])[:5])
 
 
 def _after_combat(m: dict) -> dict:

@@ -1,40 +1,27 @@
 <script lang="ts">
 	import { t } from '#lib/i18n.ts';
 
-	// Effective games against the two thresholds of docs/comp-rating.md: 15 for a tentative tier,
-	// 50 for a firm one.
+	import { NEED } from '../format';
+
+	// How far the games go towards a tier; two weeks ago's count half.
 	let { n }: { n: number } = $props();
-	const MAX = 50;
-	const PRELIM = 15;
-	const fill = $derived(Math.min(1, n / MAX));
-	const goal = $derived(n < PRELIM ? PRELIM : n < MAX ? MAX : 0);
-	// Rounded down: 14.6 shown as 15 would read as enough for a tier it does not have yet.
-	const shown = $derived(n < 10 ? (Math.floor(n * 10) / 10).toFixed(1) : String(Math.floor(n)));
+	const shown = $derived(Math.floor(n));
 </script>
 
 <div class="sm">
 	<div class="row">
-		<span title={t('按时间折算的局数：两周前的一局算半局')}>{t('有效局数')}</span>
-		<span class="v">
-			<b>{shown}</b>{#if goal}<span class="of">/ {goal}</span>{/if}<span class="of">
-				{t('局', { n: goal || MAX })}
-			</span>
-		</span>
+		<span>{t('离评级还差')}</span>
+		<span class="v"><b>{NEED - shown}</b> <span class="of">{t('局', { n: NEED - shown })}</span></span>
 	</div>
 	<div
 		class="track"
 		role="meter"
 		aria-valuemin="0"
-		aria-valuemax={MAX}
-		aria-valuenow={Math.min(n, MAX)}
-		aria-label={t('有效局数')}
+		aria-valuemax={NEED}
+		aria-valuenow={shown}
+		aria-label={t('离评级还差')}
 	>
-		<div class="bar" style:width="{fill * 100}%"></div>
-		<i style:left="{(PRELIM / MAX) * 100}%" title={t('15 局：初步评级')}></i>
-	</div>
-	<div class="row marks">
-		<span style:left="{(PRELIM / MAX) * 100}%">{t('初步')}</span>
-		<span style:left="100%">{t('定级')}</span>
+		<div class="bar" style:width="{(shown / NEED) * 100}%"></div>
 	</div>
 </div>
 
@@ -70,28 +57,5 @@
 		border-radius: 999px;
 		background: var(--color-series);
 		min-width: 3px;
-	}
-	.track i {
-		position: absolute;
-		top: -3px;
-		width: 2px;
-		height: 12px;
-		background: var(--color-panel);
-		transform: translateX(-1px);
-	}
-	.marks {
-		position: relative;
-		height: 1.2em;
-		margin-top: 0.2rem;
-		font-size: 11px;
-		color: var(--color-faint);
-	}
-	.marks span {
-		position: absolute;
-		white-space: nowrap;
-		transform: translateX(-50%);
-	}
-	.marks span:last-child {
-		transform: translateX(-100%);
 	}
 </style>

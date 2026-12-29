@@ -76,7 +76,6 @@
 	<section class="panel block">
 		<h2 class="section-title">{t('常一起出现')}</h2>
 		{#if c.together.length}
-			<p class="faint note">{t('有它的阵容里同场的比例')}</p>
 			<ShareBars rows={c.together} />
 		{:else}
 			<p class="faint">{t('还没有')}</p>
@@ -158,9 +157,6 @@
 		color: var(--color-faint);
 		font-size: 13px;
 		font-weight: 400;
-	}
-	.note {
-		margin: -0.4rem 0 0.7rem;
 	}
 	.uses {
 		margin-top: 1.6rem;

@@ -306,23 +306,6 @@ impl Game {
         self.players[p].turn_due
     }
 
-    /// Seat `p` alone goes on to its next turn, as if nothing had been lost in the fight between: for a copy of the game that
-    /// is asked what its cards will be then. Of a choice the turn opens with, the first card is taken; a trinket, a Quest or a
-    /// Hero Power is left, as what it brings is not known. The rest of the turn's start waits behind either.
-    pub fn skip_to_next_turn(&mut self, p: PlayerId) {
-        self.turn += 1;
-        self.start_turn_player(p);
-        self.flush_hand_queue(p);
-        for _ in 0..20 {
-            let Some(open) = self.players[p].pending.last() else { break };
-            let card = matches!(open, Pending::Discover { .. } | Pending::ChooseOne { .. } | Pending::Target { .. });
-            if !card || self.choose(p, 0).is_err() {
-                self.players[p].pending.pop();
-                self.go_on(p);
-            }
-        }
-    }
-
     pub(crate) fn start_turn_player(&mut self, p: PlayerId) {
         let cfg = &self.cfg;
         let turn = self.turn as i32;

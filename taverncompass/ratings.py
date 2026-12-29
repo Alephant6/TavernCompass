@@ -46,7 +46,7 @@ HERO_PRIOR = 20
 HALF_LIFE = 14  # days
 MAX_BEHIND = 2  # builds behind the newest that still count
 UNSETTLED = 0.5  # weight of a place read off the leaderboard while that player was still alive
-MIN_PRELIM, MIN_FIRM = 15, 50  # effective games for a tentative ("T1?") and a firm tier
+MIN_GAMES = 50  # effective games before a guide has a tier: with fewer the PRIOR alone puts nearly all in the middle one
 FINAL_SHARE = 0.6  # a final board that holds this share of the core "completed" the comp
 SUGGEST_SHARE, SUGGEST_LIFT, SUGGEST_GAMES = 0.5, 2.0, 10
 # Statuses (docs/comp-rating.md, tools/guidesim.py measured them)
@@ -103,10 +103,6 @@ class Rating:
     n_eff: float = 0.0  # effective games after the age and build weights
     delta: float = 0.0  # shrunk mean residual in places
     sd: float = 0.0  # how sure: the standard deviation of delta
-    full: int = 0  # followers whose board held FINAL_SHARE of its core at a landmark
-    final_games: int = 0  # final boards that completed the comp
-    final_avg: float | None = None
-    final_top4: float | None = None
     suggest: list = field(default_factory=list)  # cards its top-4 completed boards favour, not in the guide
     status: str = "active"  # or "retired"
     reason: str = ""  # why retired: a key of REASONS
@@ -116,34 +112,30 @@ class Rating:
     places: list = field(default_factory=lambda: [0] * 8)  # its followers by final place
     holders: int = 0  # landmark boards holding MIN_SHARE of its core
     chance: float = 0.0  # ... expected if the cards on boards fell independently
-    final_places: list = field(default_factory=lambda: [0] * 8)  # its completed final boards by place
 
     @property
     def tier(self) -> str | None:
-        return tier(self.delta) if self.n_eff >= MIN_PRELIM else None
-
-    @property
-    def firm(self) -> bool:
-        return self.n_eff >= MIN_FIRM
+        return tier(self.delta) if self.n_eff >= MIN_GAMES else None
 
     def as_dict(self) -> dict:
         return {"line": self.line, "games": self.games, "n_eff": round(self.n_eff, 1), "delta": round(self.delta, 3),
-                "sd": round(self.sd, 3), "tier": self.tier, "firm": self.firm, "full": self.full,
-                "final_games": self.final_games,
-                "final_avg": None if self.final_avg is None else round(self.final_avg, 2),
-                "final_top4": None if self.final_top4 is None else round(self.final_top4, 2), "suggest": self.suggest,
+                "sd": round(self.sd, 3), "tier": self.tier, "suggest": self.suggest,
                 "status": self.status, "reason": self.reason, "by": self.by, "gone": self.gone}
 
 
+def as_tier(author: str) -> str:
+    """An author's own rating, when it is a tier ("待验证" and the like say nothing to a player)."""
+    return author if re.fullmatch(r"[Tt]\d", author or "") else ""
+
+
 def text(rating: dict | None, author: str = "") -> str:
-    """What a panel shows: why a guide was retired ("偏弱"), else the learned tier once it is firm,
-    else the author's own when it is a tier too ("待验证" and the like say nothing to a player).
-    The games behind a tier are in --stats."""
+    """What a panel shows: why a guide was retired ("偏弱"), else the learned tier once it has one,
+    else the author's own. The games behind a tier are in --stats."""
     if rating and rating.get("status") == "retired":
         return t(SHORT.get(rating.get("reason"), "淘汰"))
-    if rating and rating.get("tier") and rating.get("firm"):
+    if rating and rating.get("tier"):
         return rating["tier"]
-    return author if re.fullmatch(r"[Tt]\d", author or "") else ""
+    return as_tier(author)
 
 
 # --- seats -----------------------------------------------------------------------------------------
@@ -416,9 +408,9 @@ def _rate_all(records, comps, pool):
     ws = weights(seats)
     hero = _hero_effects(seats, ws)
     classified: dict[int, list] = defaultdict(list)  # landmark -> [(place, weight)] of those following a guide then
-    follows = []  # (shape, landmark, seat, weight, core cards held)
+    follows = []  # (shape, landmark, seat, weight)
     seen, counts, holders = Counter(), defaultdict(Counter), Counter()  # boards at each landmark, of each card; per shape
-    finals = defaultdict(list)  # shape -> [(place, final board)]
+    completed = defaultdict(list)  # shape -> the final boards of its top fours that completed it
     top4_boards = []
     for s, w in zip(seats, ws):
         if not w:
@@ -439,23 +431,21 @@ def _rate_all(records, comps, pool):
                     holders[i] += 1
             if hits:
                 classified[turn].append((s.place, w))
-            for i, k in hits:
+            for i, _k in hits:
                 if i not in followed:
                     followed.add(i)
-                    follows.append((i, turn, s, w, k))
-        if s.final is not None and s.settled:
-            if s.place <= 4:
-                top4_boards.append(s.final)
+                    follows.append((i, turn, s, w))
+        if s.final is not None and s.settled and s.place <= 4:
+            top4_boards.append(s.final)
             for i, _k in g.fit(s.final, FINAL_SHARE):
-                finals[i].append((s.place, s.final))
+                completed[i].append(s.final)
     # Against the players following a guide at that turn, not all alive: those with no plan do
     # worse and would flatter every comp (fewer weak comps were found against them)
     base = {t: _mean(classified[t]) for t in LANDMARKS}
     sums = defaultdict(lambda: {t: [0, 0.0, 0.0, 0.0] for t in LANDMARKS})
-    full = defaultdict(int)
     places = defaultdict(lambda: [0] * 8)
     sq, sw_all = 0.0, 0.0
-    for i, turn, s, w, k in follows:
+    for i, turn, s, w in follows:
         b = base[turn]
         r = s.place - (b + hero.get(s.hero, 0.0) * (b - 1) / 3.5)
         a = sums[i][turn]
@@ -466,8 +456,6 @@ def _rate_all(records, comps, pool):
         sq += w * r * r
         sw_all += w
         places[i][s.place - 1] += 1
-        if k >= FINAL_SHARE * len(g.cores[i]):
-            full[i] += 1
     var = sq / sw_all if sw_all else 4.0  # one residual's variance
     chance = {}  # shape -> landmark boards that would hold its share of it if cards fell independently
     for i, core in enumerate(g.cores):
@@ -492,17 +480,9 @@ def _rate_all(records, comps, pool):
             n, sw, sw2, swr = (sum(v[j] for v in t.values()) for j in range(4))
             r.games, r.n_eff = n, sw * sw / sw2 if sw2 else 0.0
             r.delta, r.sd = swr / (sw + PRIOR), math.sqrt(var * (sw2 + PRIOR)) / (sw + PRIOR)
-            r.turns, r.places, r.full = t, list(places[i]), full[i]
+            r.turns, r.places = t, list(places[i])
             r.holders, r.chance = holders[i], chance[i]
-            fin = finals.get(i, [])
-            if fin:
-                r.final_games = len(fin)
-                r.final_avg = sum(p for p, _ in fin) / len(fin)
-                r.final_top4 = sum(p <= 4 for p, _ in fin) / len(fin)
-                for p, _ in fin:
-                    r.final_places[p - 1] += 1
-            known = set(c.core) | set(c.extra)
-            r.suggest = _suggest(known, [b for p, b in fin if p <= 4], top4, len(top4_boards))
+            r.suggest = _suggest(set(c.core) | set(c.extra), completed.get(i, []), top4, len(top4_boards))
         else:
             r.sd = math.sqrt(var / PRIOR)
         out[cid] = r

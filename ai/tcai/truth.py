@@ -124,7 +124,6 @@ def main():
     ap.add_argument("out", nargs="+")
     ap.add_argument("--values", metavar="NET", help="judge this network's values, NET still choosing every action: the games are the same ones whatever is judged")
     ap.add_argument("--human", default=str(HUMAN))
-    ap.add_argument("--guides", default="../guides")
     ap.add_argument("--text", default="runs/cardtext.npy")
     ap.add_argument("--kinds", nargs="+", default=("fair", "hard"), choices=KINDS)
     ap.add_argument("--positions", type=int, default=600, help="of each kind, about")
@@ -141,7 +140,7 @@ def main():
     if args.net != "-":
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.cuda.set_per_process_memory_fraction(args.gpu_mem)
-        L, exams, state = tcarena.layout(), Exams(args.human, args.guides), torch.load(args.net, map_location="cpu", weights_only=False)
+        L, exams, state = tcarena.layout(), Exams(args.human), torch.load(args.net, map_location="cpu", weights_only=False)
         net = net_of(state["net"], L, np.load(args.text)).cuda().eval()
         UTILITY.copy_(UTILITY * (1 - args.win) + args.win * torch.tensor([1.0] + [-1.0] * 7))
         TACTICS.update(state.get("args", {}).get("tactics", {}))

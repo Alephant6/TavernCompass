@@ -703,7 +703,7 @@ def draft(found: list[dict]) -> str:
         board = "、".join(n + (f"×{x['board'].count(n)}" if x["board"].count(n) > 1 else "") for n in dict.fromkeys(x["board"]))
         out += [f"流派：{x['of'].name if x.get('of') else f'草稿 {i}'}", "种族：" + "、".join(zh[t] for t in x["tribes"]), "核心：" + "、".join(dict.fromkeys(x["board"]))]
         out += ["辅助：" + "、".join(x["hold"])] if x["hold"] else []
-        out += [f"要点：成型阵容：{board}"] + [f"  {n}别用掉，留着" for n in x["hold"]] + ["评级：待验证"]
+        out += [f"要点：成型阵容：{board}"] + [f"  {n}别用掉，留着" for n in x["hold"]]
         out += [f"基于：{x['of'].id}", ""] if x.get("of") else [""]
     return "\n".join(out)
 

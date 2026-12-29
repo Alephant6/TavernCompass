@@ -66,21 +66,16 @@
 		const by = SORTS.find(([k]) => k === sort)?.[2];
 		return by ? kept.sort((a, b) => by(b) - by(a)) : kept;
 	});
-	const rated = $derived(rows.filter((g) => g.tier).length);
 </script>
 
 <svelte:head><title>{t('流派攻略')} · {ts(data.site.name)}</title></svelte:head>
 
 <section class="head">
-	<div>
-		<p class="eyebrow">{t('玩家写的')}</p>
-		<h1>{t('流派攻略')}</h1>
-		<p class="sub spaced num">
-			<span>{t('{n} 篇', { n: rows.length })}{retired ? t('（含淘汰的）') : ''}</span>
-			<span>{t('有实战评级')} {rated}</span>
-			<span>{t('数据不足')} {rows.length - rated}</span>
-		</p>
-	</div>
+	<h1>{t('流派攻略')}</h1>
+	<p class="sub spaced num">
+		<span>{t('{n} 篇', { n: rows.length })}</span>
+		<a class="link" href={COMP_RATING}>{t('评级怎么算')}</a>
+	</p>
 </section>
 
 <div class="filters panel">
@@ -129,26 +124,6 @@
 	</div>
 </div>
 
-<details class="how">
-	<summary>{t('评级怎么算')}</summary>
-	<ul class="dots">
-		<li>{t('第 6、8、10、12 回合场上有这篇的 2 张以上核心卡，就算这个玩家在走这个流派')}</li>
-		<li>{t('拿他的最终名次和同一回合在走攻略的人比：比他们平均好几名，负数是更好')}</li>
-		<li>
-			{t(
-				'局数少时评级往中间靠，免得几局运气好就排到前面；有效局数（两周前的一局算半局）到 15 给初步评级（带 ?），到 50 定级'
-			)}
-		</li>
-		<li>{t('每篇攻略单独评级，核心卡一样的几篇共用同一批对局')}</li>
-		<li>
-			{t(
-				'淘汰：核心卡退环境、数据显示明显偏弱、最近两周几乎没人走、核心卡很少一起出现，或同类（改自同一篇、核心卡大多相同）有明显更好的一篇；默认不列，数据变了会恢复'
-			)}
-		</li>
-		<li><a class="link" href={COMP_RATING}>{t('完整算法')}</a></li>
-	</ul>
-</details>
-
 {#if rows.length}
 	<div class="grid">
 		{#each rows as g (g.id)}<GuideCard {g} />{/each}
@@ -163,10 +138,6 @@
 
 <style>
 	.head {
-		display: flex;
-		align-items: flex-end;
-		justify-content: space-between;
-		gap: 1rem;
 		margin-bottom: 1rem;
 	}
 	h1 {
@@ -215,24 +186,6 @@
 		accent-color: var(--color-gold);
 		width: 15px;
 		height: 15px;
-	}
-	.how {
-		margin: 0 0 1rem;
-		font-size: 13px;
-		color: var(--color-dim);
-	}
-	.how summary {
-		cursor: pointer;
-		color: var(--color-faint);
-		width: fit-content;
-	}
-	.how summary:hover {
-		color: var(--color-ink);
-	}
-	.how ul {
-		margin: 0.4rem 0 0;
-		padding-left: 1.2rem;
-		white-space: pre-wrap;
 	}
 	.grid {
 		display: grid;

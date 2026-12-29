@@ -401,17 +401,15 @@ class NodeTest(unittest.TestCase):
         self.assertEqual(like(self.client, gid).json()["likes"], 1)  # once per visitor
         self.assertTrue(guide(self.client, gid)["liked"])
         self.assertFalse(guide(TestClient(self.app.app), gid)["liked"])  # another visitor
-        text = self.client.get(f"/guides/{gid}.txt").text
+        text = guide(self.client, gid)["text"]
         self.assertTrue(text.startswith("作者：测试\n许可：CC0 1.0\n流派：机械圣盾"))  # author and license travel in it
         from taverncompass.guides import parse
         self.assertEqual(parse(text)[0].id, gid)  # its name is its text's hash, the same everywhere
         g = listed(self.client)[0]
         self.assertEqual((g["name"], g["likes"]), ("机械圣盾", 1))
-        # game 2 ended on a mech board holding these core cards: it counts for the guide
         self.push(self.items())
         self.push(self.items(comp="另一个"))  # a second player sends the same games
         g = listed(self.client)[0]
-        self.assertEqual((g["final_games"], g["final_avg"]), (1, 1.0))
         self.assertGreaterEqual(g["games"], 1)  # followed it at a landmark turn
         self.assertIsNone(g["tier"])  # far too few games for a tier
         self.assertEqual(sum(g["places"]), g["games"])  # its followers' places
@@ -429,9 +427,6 @@ class NodeTest(unittest.TestCase):
         turns = next(x for x in self.app.db.guides() if x["id"] == gid)["turns"]
         sw, swr = sum(t[1] for t in turns.values()), sum(t[3] for t in turns.values())
         self.assertAlmostEqual(swr / (sw + ratings.PRIOR), g["delta"], places=3)
-        final = next(x for x in self.app.db.guides() if x["id"] == gid)["final_places"]
-        self.assertEqual(sum(final), g["final_games"])
-        self.assertEqual(final[0], 1)  # game 2 completed it and won
         for r in g["turns"]:
             if r["games"]:
                 lo, hi = r["interval"]
@@ -619,7 +614,6 @@ class NodeTest(unittest.TestCase):
         for path in ["/guides/ffffffffffff", "/cards/没有这张"]:  # the app shows its not-found page
             r = self.client.get(path)
             self.assertEqual((r.status_code, r.text), (404, shell), path)
-        self.assertEqual(self.client.get("/guides/ffffffffffff.txt").status_code, 404)
         self.assertEqual([(r.status_code, r.text == shell) for r in map(self.client.get, ["/somewhere", API + "/somewhere"])],
                          [(404, True), (404, False)])
         for path in ["/", "/guides", "/guides/new", "/cards", "/nodes", f"/guides/{gid}"]:  # what a page names is there
@@ -665,7 +659,7 @@ class NodeTest(unittest.TestCase):
         self.assertEqual([n for n, _ in out], [f"变体{i}" for i in range(12)] + ["只有一张"])
         self.assertTrue(all(len(r) == 12 for _, r in out[:12]))
         self.assertIn("至少", out[12][1])
-        self.assertIn("许可：CC0 1.0", self.client.get(f"/guides/{out[0][1]}.txt").text)  # the file's lines go with each
+        self.assertIn("许可：CC0 1.0", guide(self.client, out[0][1])["text"])  # the file's lines go with each
         self.assertEqual({x["license"] for x in self.app.db.guides()}, {"CC0 1.0"})
         self.assertEqual({g["key"] for g in self.app.db.guides()}, {self.app.db.owner().public})
 
@@ -705,8 +699,7 @@ class NodeTest(unittest.TestCase):
         d = self.client.post("/api/web/check", json={"text": GUIDE, "author": "x", "license": "CC0 1.0"}).json()
         self.assertEqual((d["error"], d["name"], d["tribes"]), ("", "机械圣盾", ["机械"]))
         self.assertEqual(d["core"][0], ["拔线机", 1])
-        self.assertEqual(d["completeness"], 30)  # core cards only: the rest is hinted
-        self.assertEqual(len(d["hints"]), 4)
+        self.assertEqual(len(d["hints"]), 4)  # core cards only
         odd = self.client.post("/api/web/check", json={"text": "流派：甲\n核心：拔线机、偏折机器人\n", "author": "x",
                                                       "license": "CC0 1.0"}).json()
         self.assertEqual(odd["error"], "")  # a hint, not a refusal
@@ -759,15 +752,16 @@ class ReplicationTest(unittest.TestCase):
         self.assertEqual(sync.pull(self.b.db, a), {})  # nothing new since
         self.assertEqual(self.b.db.stats_file()["source"], "社区统计 2 局")
         g = listed(self.cb)[0]
-        self.assertEqual((g["id"], g["likes"], g["final_games"]), (gid, 1, 1))
+        self.assertEqual((g["id"], g["likes"], g["games"] > 0), (gid, 1, True))
         self.assertEqual(about(self.cb)["logs"], about(self.ca)["logs"])  # it passes the log on as it is
 
         # a like made on B reaches A too, in B's log
         like(self.cb, gid)
         self.assertEqual(sync.pull(self.a.db, ClientPeer(self.cb, "http://b")), {"new": 1})
         self.assertEqual(listed(self.ca)[0]["likes"], 2)
-        self.assertEqual([(x["own"], x["vouched"], x["game"], x["post"]) for x in self.ca.get("/api/web/nodes").json()["logs"]],
-                         [(True, True, 2, 2), (False, True, 0, 1)])
+        own, other = self.a.db.own_head(), next(h for h in self.a.db.heads() if h["key"] != self.a.db.key)
+        self.assertEqual([(h["game"][0], h["post"][0]) for h in (own, other)], [(2, 2), (0, 1)])
+        self.assertIn(other["key"], self.a.db.vouched())
 
         self.b.db.add_peer("https://c.example")
         self.b.db.peer_checked("https://c.example", None)
@@ -788,7 +782,7 @@ class ReplicationTest(unittest.TestCase):
         self.assertEqual(other.delete(f"/api/web/guides/{gid}").status_code, 403)
         self.assertEqual(len(listed(self.ca)), 1)
         self.assertEqual(self.ca.delete(f"/api/web/guides/{gid}").status_code, 200)
-        self.assertEqual((listed(self.ca, None), self.ca.get(f"/guides/{gid}.txt").status_code), ([], 404))
+        self.assertEqual((listed(self.ca, None), self.ca.get(f"/api/web/guides/{gid}").status_code), ([], 404))
         r = self.ca.post("/api/web/guides", json={"author": "测试", "text": GUIDE, "license": "CC0 1.0", "agree": True})
         self.assertIn("撤回过", r.json()["error"])
         sync.pull(self.b.db, ClientPeer(self.ca, "http://a"))

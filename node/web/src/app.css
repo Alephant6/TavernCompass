@@ -123,11 +123,6 @@
 			inset 0 1px 0 rgb(230 180 80 / 0.07),
 			0 10px 30px -18px rgb(0 0 0 / 0.8);
 	}
-	.eyebrow {
-		color: var(--color-faint);
-		font-size: 12.5px;
-		letter-spacing: 0.08em;
-	}
 	.section-title {
 		display: flex;
 		align-items: center;

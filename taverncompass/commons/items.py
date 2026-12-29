@@ -35,8 +35,10 @@ MAX_INT = 1 << 40  # no number of a game is larger
 FIRST_DAY = date(2024, 1, 1)
 TRACE_FROM = 9  # the first trace format that holds whole states; nothing reads the ones before it
 SIGNED = b"taverncompass-post:"  # before a post's bytes: a signature under a post is no signature under a head
-# What items are packed with is part of the format: a change needs a new API version (sync.API)
+# What items are packed with. To unpack them only the filter and the size of its dictionary must be known: these are part of
+# the format, and a change needs a new API version (sync.API).
 LZMA = [{"id": lzma.FILTER_LZMA2, "preset": 6, "dict_size": 1 << 23, "pb": 0, "nice_len": 273}]
+QUICK = [{"id": lzma.FILTER_LZMA2, "preset": 2, "dict_size": 1 << 23, "pb": 0}]  # ten times as fast, a third larger
 
 
 class Rejected(ValueError):
@@ -86,9 +88,9 @@ def is_hole(line: bytes) -> bool:
     return len(line) == 64 and line[:1] != b"{"
 
 
-def pack(lines) -> bytes:
-    """Items (or holes) as they are kept and sent."""
-    return lzma.compress(b"\n".join(lines), format=lzma.FORMAT_RAW, filters=LZMA)
+def pack(lines, how=LZMA) -> bytes:
+    """Items (or holes) as they are kept and sent; QUICK for what is packed anew each time it is asked for."""
+    return lzma.compress(b"\n".join(lines), format=lzma.FORMAT_RAW, filters=how)
 
 
 def unpack(data: bytes, stream: str, most: int | None = None, size: int | None = None) -> list[bytes]:

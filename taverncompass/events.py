@@ -11,6 +11,9 @@ RACE_ZH = {"MIXED": "混合", "ALL": "全部",
     "MURLOC": "鱼人", "NAGA": "娜迦", "PIRATE": "海盗", "QUILBOAR": "野猪人", "UNDEAD": "亡灵",
     "ABERRATION": "畸变怪",  # 2026 tribe; the zhCN name is from card text ("召唤一个畸变怪")
 }
+# The client's numbers (TAG_RACE, python-hearthstone's Race) of the tribes a lobby can draw
+TRIBES = {11: "UNDEAD", 14: "MURLOC", 15: "DEMON", 17: "MECHANICAL", 18: "ELEMENTAL", 20: "BEAST",
+          23: "PIRATE", 24: "DRAGON", 43: "QUILBOAR", 92: "NAGA", 126: "ABERRATION"}
 
 
 def race_name(race: str) -> str:

@@ -16,14 +16,14 @@ use hsbg_engine::content::{base_power, once_per_game};
 use hsbg_engine::engine::{Phase, Place};
 use hsbg_engine::event::Event;
 use hsbg_engine::rng::Rng;
-use hsbg_engine::script::{Me, Shown, flag, is_stat_spell, script};
+use hsbg_engine::script::{Me, Shown, TargetSpec, flag, is_stat_spell, script};
 use hsbg_engine::state::{Cast, Continuation, DeityState, HandCard, Item, Minion, Pending, Rest, Scouted, ShopSlot, Waiting};
 use hsbg_engine::types::Races;
 use hsbg_engine::{Game, RulesConfig};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::side::{EVOLVING, FLIGHT, LOCK, MinionIn, SideIn, build_minion, find_whole, recheck, set_side, shows_uses};
+use crate::side::{EVOLVING, FLIGHT, LOCK, MinionIn, SWAP, SideIn, build_minion, find_whole, recheck, set_side, shows_uses};
 use crate::tactics::guess;
 
 #[derive(Deserialize)]
@@ -264,8 +264,12 @@ fn printed_extra(g: &mut Game) {
         let (card, data) = (*card, *data);
         let Some(f) = script(card).and_then(|s| s.shown).filter(|_| data > 0 && is_stat_spell(card)) else { continue };
         g.with_recruit(0, |c| {
-            let known = f(c, &Shown { side: 0, card, golden: false, minion: None, data: 0 }).first().copied().unwrap_or(0);
-            if known > 0 && data > known {
+            // The first number is the Attack; of a spell that gives none of its own ("+3 Health", then "+2/+5"), all extra.
+            let (known, at_least) = match db().get(card).id.as_str() {
+                "BG28_503" | "BG33_811" => (c.spell_extra(0).0, 0),
+                _ => (f(c, &Shown { side: 0, card, golden: false, minion: None, data: 0 }).first().copied().unwrap_or(0), 1),
+            };
+            if known >= at_least && data > known {
                 c.boost_hand_spell(0, hid, data - known, data - known);
             }
         });
@@ -562,6 +566,17 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
         .collect();
         g.players[0].pending.push(pending);
     }
+    // One of the two minions of a Soul Swap is clicked: the other is asked for.
+    if s.me.powers.iter().any(|p| p == SWAP.1) {
+        let ours = g.players[0].board.iter().zip(&board_ix).find(|(_, i)| s.me.minions[**i].ench.iter().any(|e| e == SWAP.2)).map(|(m, _)| m.eid);
+        let marked = |v: &Value| v["ench"].as_array().is_some_and(|e| e.iter().any(|x| x == SWAP.2));
+        let theirs = || g.players[0].shop.iter().zip(&shop_ix).find(|(_, i)| marked(&s.shop[**i])).map(|(x, _)| x.sid);
+        if let Some(first) = ours.or_else(theirs) {
+            let power = db().id(SWAP.0);
+            g.players[0].power_of_mut(power).into_iter().for_each(|h| h.uses_turn = 1);
+            g.with_recruit(0, |c| c.ask_followup(0, power, first, 0, TargetSpec::FriendlyOrTavern));
+        }
+    }
     g.ending_turn = false;
     Ok(Built { game: g, unknown, unmatched, seats, board_ix, hand_ix, shop_ix, board_len: s.me.minions.len() })
 }
@@ -781,6 +796,14 @@ mod tests {
         g.apply(0, Action::Play { hand: 0, pos: 0 }).unwrap();
         let _ = g.apply(0, Action::Choose(0));
         assert_eq!(g.players[0].board[0].atk, 6, "a Banana that prints +5/+5 gives it");
+        // 11ffdbd5 turn 11: with +13/+9 a Fortify shows 13, its Attack, and gives +13/+12.
+        let s = serde_json::json!({"turn": 11, "gold": 6, "hand": [{"card": "BG28_503", "spell": true, "data": 13}],
+            "me": {"hero": "", "tier": 3, "minions": [{"card": "BG25_011", "atk": 1, "hp": 4}],
+                   "player": {"TAVERN_SPELL_ATTACK_INCREASE": 13, "TAVERN_SPELL_HEALTH_INCREASE": 9}}});
+        let mut g = build(&serde_json::from_value::<Snapshot>(s).unwrap(), 1).unwrap().game;
+        g.apply(0, Action::Play { hand: 0, pos: 0 }).unwrap();
+        let _ = g.apply(0, Action::Choose(0));
+        assert_eq!((g.players[0].board[0].atk, g.players[0].board[0].hp), (14, 16));
     }
 
     /// What a Timewarped Scroll has become, a minion or a spell, turns into another card each turn; what only came to
@@ -846,6 +869,8 @@ mod tests {
             ("TB_BaconShop_HP_036", vec![94], 56),
             ("TB_BaconShop_HP_048", vec![1], 3),
             ("TB_BaconShop_HP_066", vec![2], 2),
+            ("TB_BaconShop_HP_001", vec![4, 2], 0), // Edwin: +2/+2, 4 left
+            ("TB_BaconShop_HP_001", vec![3, 6], 9), // +6/+6 after 8 cards, and one more bought
             ("BG28_HERO_800p", vec![1], 1),
         ] {
             assert_eq!(with(power, &data, none.clone()).players[0].powers[0].counter, counter, "{power}");
@@ -857,6 +882,17 @@ mod tests {
 
         let pot = serde_json::json!({"power_memory": {"BG21_HERO_020p": ["BG36_345", "BG25_011"]}});
         assert_eq!(with("BG21_HERO_020p", &[1], pot).players[0].powers[0].memory.len(), 2);
+
+        // Soul Swap after its first click: the other minion is asked for, and the two trade Attack.
+        let mut s = serde_json::json!({"turn": 6, "gold": 10, "power_games": [1], "power_uses": {"BG20_HERO_201p2": 1}, "hand": [],
+            "me": {"hero": "", "tier": 3, "powers": ["BG20_HERO_201p2"], "power_data": {"BG20_HERO_201p2": [9516, 1]}, "minions": [
+                {"card": "BG25_011", "atk": 7, "hp": 4, "ench": ["BG20_HERO_201p3e"], "ench_data": [12706]}, {"card": "BG25_011", "atk": 2, "hp": 4}]}});
+        let mut g = build(&serde_json::from_value::<Snapshot>(s.clone()).unwrap(), 1).unwrap().game;
+        g.apply(0, Action::Choose(0)).unwrap();
+        assert_eq!(g.players[0].board.iter().map(|m| m.atk).collect::<Vec<_>>(), [9, 9]);
+        assert!(!g.can_hero_power(0, 0), "used for this turn");
+        s["me"]["powers"] = serde_json::json!(["BG20_HERO_201p"]);
+        assert!(build(&serde_json::from_value::<Snapshot>(s).unwrap(), 1).unwrap().game.players[0].pending.is_empty());
 
         // Once per game: used before (`power_games`), but Shark Bait readied it.
         assert!(with("TB_BaconShop_HP_076", &[8], none.clone()).can_hero_power(0, 0));

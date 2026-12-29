@@ -34,11 +34,11 @@ def match_note(m: Match) -> str:
 LISTED = 6  # guides to pick from before "全部"
 
 
-def target_list(matches, picked: str | None, everything: bool = False, networked: bool = True) -> list:
-    """What to play toward, to pick one: nothing (the network chooses by itself), or one of the guides, the ones to go for
-    first (GuideBook.matches; `picked`: a Comp.key): the core cards you have of how many, the tier when there is one, and
-    how it stands in this lobby (match_style, match_note). Of several of one name (an original and its new version) only
-    the first, and LISTED of them, those this lobby rules out not among them, until `everything`."""
+def target_list(matches, picked: str | None = None, everything: bool = False) -> list:
+    """The guides to pick one from, the ones to go for first (GuideBook.matches; `picked`: the Comp.key of the player's): the core cards
+    you have of how many, the tier when there is one, and how it stands in this lobby (match_style, match_note). Of
+    several of one name (an original and its new version) only the first, and LISTED of them, those this lobby rules out not
+    among them, until `everything`."""
     first: dict = {}
     for m in matches:
         if m.comp.name not in first or m.comp.key == picked:
@@ -51,38 +51,32 @@ def target_list(matches, picked: str | None, everything: bool = False, networked
         guides.append((f"guide:pick:{m.comp.key}", f"{name if short.count(name) == 1 else m.comp.name}"
                        f"{'' if m.lacks else f'  {len(m.have)}/{m.core}'}{f'  {r}' if r else ''}{match_note(m)}",
                        match_style(m), m.comp.key == picked))
-    rows = [[Cell(t("选阵容"), "bold", "guide:list"), Cell(t("收起"), "dim", "guide:list")],
-            *choice_rows([("guide:auto", t("AI 自由选") if networked else t("不选"), "", picked is None)]),
-            [], [Cell(t("攻略"), "dim"), Cell(t("已有核心"), "dim")], *choice_rows(guides)]
+    fold = [Cell(t("收起"), "dim", "guide:list")] if picked or everything else []
+    rows = [[Cell(""), Cell(t("已有核心"), "dim"), *fold], *choice_rows(guides)]
     if len(shown) < len(first):
         rows += text_rows("", t("全部 {n} 篇 ▾", n=len(first)), "dim", "guide:all")
     return rows
 
 
-def target_block(game: BgGame, m: Match | None, matches=(), pinned: str | None = None, listing: bool | str = False,
-                 networked: bool = True) -> Panel | None:
-    """The right strip: the comp the player picked (`m`, session.Session._target): its core cards owned and
-    missing, those in the shop now lit (buy before you refresh), the chance one refresh shows a missing one, the
-    supporting cards in the shop, and when it is usually together. A click on its name lists what
-    else there is (`listing`: True, or "all" the guides). None picked: the network chooses by itself, if
-    there is one (`networked`)."""
-    if listing and matches:
-        rows = target_list(matches, pinned, listing == "all", networked)
-    elif m is not None:
-        rows = target_rows(game, m, bool(matches))
+def target_block(game: BgGame, m: Match | None, matches=(), listing: bool | str = False) -> Panel | None:
+    """The right strip: the guides, the ones to go for first, to pick one from (`listing`: "all" for every one of them); once the player
+    has picked one (`m`, session.Session._target) that one: its core cards owned and missing, those in the
+    shop now lit (buy before you refresh), the chance one refresh shows a missing one, the supporting cards in the shop,
+    and when it is usually together. A click on its name lists the others again (`listing`)."""
+    if m is not None and not listing:
+        rows = target_rows(game, m)
     elif matches:
-        rows = [[Cell(t("阵容"), "dim", "guide:list"),
-                 Cell(t("AI 自由选") + SEP + t("换") if networked else t("选一篇 ▾"), "", "guide:list")]]
+        rows = target_list(matches, m.comp.key if m is not None else None, listing == "all")
     else:
         return None
     return Panel("guide", t("推荐阵容"), rows=rows, compact=True)
 
 
-def target_rows(game: BgGame, m: Match, more: bool) -> list:
+def target_rows(game: BgGame, m: Match) -> list:
     c = m.comp
     r = ratings.text(c.learned, c.rating)
     name = f"{c.name}  {len(m.have)}/{m.core}{f'  {r}' if r else ''}"
-    rows = text_rows(t("攻略"), name + (SEP + t("换") if more else ""), "gold", "guide:list" if more else None)
+    rows = text_rows(t("攻略"), name + SEP + t("换"), "gold", "guide:list")
     lit = {n for n in game.shop if wanted(game, c, n)}
     rows += card_rows(t("有"), m.have, "good", lit)  # on the board or in hand
     rows += card_rows(t("缺"), m.missing, "", lit)

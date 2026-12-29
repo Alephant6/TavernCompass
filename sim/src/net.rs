@@ -12,7 +12,7 @@ use std::path::Path;
 use hsbg_engine::actions::{A_BUY, A_CHOOSE, A_MAGNETIZE, A_PLAY, A_SELL, N_ACTIONS, N_BOARD, N_CHOICE, N_HAND, N_POWERS, N_SHOP};
 use hsbg_engine::obs::{GLOBAL_F, ITEM_F, MINION_F, N_OPP, N_QUESTS, N_SECRETS, OPP_F, PENDING_KINDS, QUEST_F};
 
-use crate::comp::{GOAL_C, GOAL_G, N_GIFT, N_MORE, NET_CARDS, NET_FLOATS};
+use crate::view::{N_GIFT, N_MORE, NET_CARDS, NET_FLOATS, TAVERN_G};
 use crate::grown::{GROWN_F, TALLY_F, THEIRS_F};
 #[cfg(target_arch = "x86_64")]
 use crate::kernel::AVX2;
@@ -34,18 +34,15 @@ const F_SHOP: usize = F_HAND + N_HAND * ITEM_F;
 const F_CHOICE: usize = F_SHOP + N_SHOP * ITEM_F;
 const F_OPP: usize = F_CHOICE + N_CHOICE * ITEM_F;
 const F_OPP_BOARD: usize = F_OPP + N_OPP * OPP_F;
-// What comp.rs observe adds: each card's worth, copies owned of it, numbers, the missing core cards,
-// what is attached to each card.
-const F_WORTH: usize = hsbg_engine::obs::OBS_FLOATS;
-const F_COPIES: usize = F_WORTH + T_OPP - T_BOARD;
-const F_GOAL: usize = F_COPIES + T_OPP - T_BOARD;
+// What view.rs observe adds: the copies owned of each card, the tavern's numbers, what is attached to each card.
+const F_COPIES: usize = hsbg_engine::obs::OBS_FLOATS;
+const F_TAVERN: usize = F_COPIES + T_OPP - T_BOARD;
 // grown.rs: the numbers of each card, the player's, how long ago each opponent's board was seen, and how it fares.
-const F_GROWN: usize = F_GOAL + GOAL_G;
+const F_GROWN: usize = F_TAVERN + TAVERN_G;
 const F_TALLY: usize = F_GROWN + (T_OPP - T_BOARD) * GROWN_F;
 const F_SEEN: usize = F_TALLY + TALLY_F;
 const F_THEIRS: usize = F_SEEN + N_OPP;
-const C_GOAL: usize = hsbg_engine::obs::OBS_CARDS;
-const C_GIFT: usize = C_GOAL + GOAL_C;
+const C_GIFT: usize = hsbg_engine::obs::OBS_CARDS;
 const C_MORE: usize = C_GIFT + (T_OPP - T_BOARD) * N_GIFT;
 const C_PLAYER: usize = 1 + N_POWERS + 2;
 const C_OWNED: usize = C_PLAYER;
@@ -186,8 +183,7 @@ pub struct Net {
     minion: Lin,
     item: Lin,
     opp: Lin,
-    goal: Lin,
-    goal_card: Lin,
+    tavern: Lin,
     gift: Lin,
     more: Lin,
     grown: Lin,
@@ -195,9 +191,7 @@ pub struct Net {
     /// Added to an opponent's token for each turn since its board was seen.
     seen: Vec<f32>,
     theirs: Lin,
-    /// Added to a card's token for each unit of its worth to the comp played by.
-    worth: Vec<f32>,
-    /// The same for each normal copy owned of it.
+    /// Added to a card's token for each normal copy owned of it.
     copies: Vec<f32>,
     ob1: Lin,
     ob2: Lin,
@@ -315,15 +309,13 @@ impl Net {
             minion: t.lin("minion", d, MINION_F, true)?,
             item: t.lin("item", d, ITEM_F, true)?,
             opp: t.lin("opp", d, OPP_F, true)?,
-            goal: t.lin("goal", d, GOAL_G, true)?,
-            goal_card: t.lin("goal_card", d, d, false)?,
+            tavern: t.lin("tavern", d, TAVERN_G, true)?,
             gift: t.lin("gift", d, d, false)?,
             more: t.lin("more", d, d, false)?,
             grown: t.lin("grown", d, GROWN_F, false)?,
             tally: t.lin("tally", d, TALLY_F, false)?,
             seen: t.get("seen", &[d])?,
             theirs: t.lin("theirs", d, THEIRS_F, false)?,
-            worth: t.get("worth", &[d])?,
             copies: t.get("copies", &[d])?,
             ob1: t.lin("opp_board.0", d, MINION_F, true)?,
             ob2: t.lin("opp_board.2", d, d, true)?,
@@ -404,8 +396,7 @@ impl Net {
                 self.rows.push(r);
             }
         }
-        let (mut goal, mut goal_cards) = (Group::default(), vec![]);
-        let (mut grown, mut tally, mut theirs) = <(Group, Group, Group)>::default();
+        let (mut tavern, mut grown, mut tally, mut theirs) = <(Group, Group, Group, Group)>::default();
         let (mut glob, mut minion, mut item, mut opp, mut ob) = <(Group, Group, Group, Group, Group)>::default();
         let mut ob_cards = vec![];
         let (mut gifts, mut gifted) = (vec![], vec![]);
@@ -417,11 +408,9 @@ impl Net {
                 let row = &mut h[r * d..(r + 1) * d];
                 row.copy_from_slice(&self.slot[t * d..(t + 1) * d]);
                 if (T_BOARD..T_OPP).contains(&t) {
-                    for (at, add) in [(F_WORTH, &self.worth), (F_COPIES, &self.copies)] {
-                        let w = symlog(f[at + t - T_BOARD]);
-                        if w != 0.0 {
-                            row.iter_mut().zip(add).for_each(|(a, b)| *a += w * b);
-                        }
+                    let w = symlog(f[F_COPIES + t - T_BOARD]);
+                    if w != 0.0 {
+                        row.iter_mut().zip(&self.copies).for_each(|(a, b)| *a += w * b);
                     }
                     let now = &f[F_GROWN + (t - T_BOARD) * GROWN_F..][..GROWN_F];
                     if now.iter().any(|&v| v != 0.0) {
@@ -443,11 +432,8 @@ impl Net {
                 match t {
                     0 => {
                         glob.add(&f[..G_IN], r);
-                        goal.add(&f[F_GOAL..F_GOAL + GOAL_G], r);
+                        tavern.add(&f[F_TAVERN..F_TAVERN + TAVERN_G], r);
                         tally.add(&f[F_TALLY..F_TALLY + TALLY_F], r);
-                        let mut sum = vec![0.0; d];
-                        c[C_GOAL..C_GOAL + GOAL_C].iter().filter(|&&k| k > 0).for_each(|&k| self.emb(k, &mut sum));
-                        goal_cards.extend(sum);
                         c[..C_PLAYER].iter().for_each(|&k| self.emb(k, row));
                     }
                     1 => c[C_OWNED..C_BOARD].iter().chain(&c[C_TRINKETS..C_OPP]).for_each(|&k| self.emb(k, row)),
@@ -484,13 +470,13 @@ impl Net {
                 }
             }
         }
-        for (lin, cards, rows) in [(&self.goal_card, &goal_cards, &goal.rows), (&self.gift, &gifts, &gifted), (&self.more, &more, &with_more)] {
+        for (lin, cards, rows) in [(&self.gift, &gifts, &gifted), (&self.more, &more, &with_more)] {
             let y = lin.rows(cards, rows.len());
             for (k, &r) in rows.iter().enumerate() {
                 h[r * d..(r + 1) * d].iter_mut().zip(&y[k * d..(k + 1) * d]).for_each(|(a, b)| *a += b);
             }
         }
-        for (g, lin) in [(&goal, &self.goal), (&grown, &self.grown), (&tally, &self.tally), (&theirs, &self.theirs), (&glob, &self.glob), (&minion, &self.minion), (&item, &self.item), (&opp, &self.opp)] {
+        for (g, lin) in [(&tavern, &self.tavern), (&grown, &self.grown), (&tally, &self.tally), (&theirs, &self.theirs), (&glob, &self.glob), (&minion, &self.minion), (&item, &self.item), (&opp, &self.opp)] {
             let y = lin.rows(&g.x, g.rows.len());
             for (k, &r) in g.rows.iter().enumerate() {
                 h[r * d..(r + 1) * d].iter_mut().zip(&y[k * d..(k + 1) * d]).for_each(|(a, b)| *a += b);

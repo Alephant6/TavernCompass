@@ -10086,14 +10086,16 @@ fn power_of_the_storm_belongs_to_whoever_holds_it() {
         Some(Pending::HeroPowerChoice { options, slot, .. }) => Some((options.len(), *slot)),
         _ => None,
     };
-    // As a second Hero Power (Reinvigorating Light), got on Turn 3: nothing this turn, then
-    // a choice for that slot at every turn start.
+    // As a second Hero Power (Reinvigorating Light), got on Turn 3: a choice for that slot at once
+    // and at every turn start.
     let mut g = game(9601);
     end_turn_all(&mut g);
     end_turn_all(&mut g);
     assert_eq!(g.turn, 3);
     g.set_hero_power(0, 1, storm);
-    assert_eq!(offer(&g), None, "it starts with the next turn");
+    assert_eq!(offer(&g), Some((2, 1)));
+    g.apply(0, Action::Choose(0)).unwrap();
+    assert_eq!(offer(&g), None, "once a turn");
     for turn in 4..=6 {
         end_turn_all(&mut g);
         assert_eq!(g.turn, turn);
@@ -10108,8 +10110,7 @@ fn power_of_the_storm_belongs_to_whoever_holds_it() {
             "the Storm is not among its own offers"
         );
     }
-    // In the first slot on Turn 1 (Finley's Discover is answered after the turn began): the
-    // choice of that turn is made at once, and again every turn.
+    // In the first slot on Turn 1 (Finley's Discover is answered after the turn began).
     let mut g = game(9602);
     g.set_hero_power(0, 0, storm);
     assert_eq!(offer(&g), Some((2, 0)));

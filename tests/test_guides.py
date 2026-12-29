@@ -62,12 +62,12 @@ class ParseTest(unittest.TestCase):
 
 
 def taken(ms, pinned=None):
-    """The guide the session would play toward: the pinned one, else the closest once it fits."""
+    """As if the player had picked one: `pinned`, else the closest once it fits."""
     return ms[0] if ms and (pinned is not None or ms[0].fit >= 1) else None
 
 
 def block(g, ms, pinned=None, listing=False):
-    return ingame.target_block(g, taken(ms, pinned), ms, pinned, listing)
+    return ingame.target_block(g, taken(ms, pinned), ms, listing)
 
 
 def marks(g, ms):
@@ -204,15 +204,13 @@ class BookTest(unittest.TestCase):
         g.confirmed_races.update(lobby)
         auto = self.book.matches(lobby, g.owned)
         pirates = auto[1].comp.key
-        listed = block(g, auto, None, True)
+        listed = ingame.target_block(g, None, auto)
         picks = list(dict.fromkeys(c.action for r in listed.rows for c in r if c.action.startswith("guide:")))
-        self.assertEqual(picks[-3:], ["guide:auto", f"guide:pick:{auto[0].comp.key}", f"guide:pick:{pirates}"])
-        self.assertIn("✓ AI 自由选", listed.text())
+        self.assertEqual(picks, [f"guide:pick:{auto[0].comp.key}", f"guide:pick:{pirates}"])
         empty = ev.BgGame(hero_card="H", hero_name="我", turn=2, tier=1)
         empty.confirmed_races.update(lobby)
-        first = block(empty, self.book.matches(lobby, []))
-        self.assertIn("阵容 AI 自由选  换", first.text())  # none picked
-        self.assertNotIn("缺", first.text())
+        first = ingame.target_block(empty, None, self.book.matches(lobby, []))
+        self.assertNotIn("缺", first.text())  # none picked: a list, no guide laid out
         mine = self.book.matches(lobby, [], pinned=auto[0].comp.key)
         self.assertIn("辅助 ②吵吵模组 |  ⑤坎格尔的学徒", block(empty, mine, auto[0].comp.key, False).text())
         pinned = self.book.matches(lobby, g.owned, pinned=pirates)
@@ -234,17 +232,14 @@ class BookTest(unittest.TestCase):
         g2 = [i for i, line in enumerate(lines) if "CREATE_GAME" in line][1]
         cut = next(i for i in range(g2, len(lines)) if "tag=TURN value=17" in lines[i])  # game 2 (mechs), turn 9 shop
         s.feed(lines[:cut + 3000])
-        self.assertIn("阵容 选一篇 ▾", s.guide_panel.text())  # three of a guide's four core cards: still the player's to pick
-        s.action("guide:list")
-        self.assertIn("✓ 不选", s.guide_panel.text())  # no network here to choose by itself
-        self.assertIn("机械发射机  3/4", s.guide_panel.text())
+        self.assertIn("已有核心 |  机械发射机  3/4", s.guide_panel.text())  # three of its four core cards: still the player's to pick
         pick = next(c.action for r in s.guide_panel.rows for c in r if "海盗" in c.text and c.action)
         s.action(pick)
         self.assertIn("攻略 海盗  0/1", s.guide_panel.text())
         s.feed(lines[cut + 3000:cut + 3200])
         self.assertIn("攻略 海盗", s.guide_panel.text())  # stays picked while the game goes on
         s.action(pick)  # clicked again: none
-        self.assertIn("阵容 选一篇 ▾", s.guide_panel.text())
+        self.assertIn("已有核心", s.guide_panel.text())
         store.close()
 
     def test_review_stops_plain_mistakes_only(self):

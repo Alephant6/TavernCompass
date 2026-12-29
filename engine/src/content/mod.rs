@@ -85,6 +85,7 @@ mod quilboar;
 mod quilboar_p1;
 mod spells;
 mod spells_p2;
+pub use spells_p2::carapace;
 mod tier7;
 pub mod timewarp;
 pub mod trinket_offers;

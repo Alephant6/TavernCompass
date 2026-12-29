@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-LINE_RE = re.compile(r"^D (\d\d):(\d\d):(\d\d)\.\d+ GameState\.(\w+)\(\) - +(.*?)\s*$")
+LINE_RE = re.compile(r"D (\d\d:\d\d:\d\d)\.\d+ GameState\.(\w+)\(\) - +(.*)")
 SCREEN_RE = re.compile(r"TAG_CHANGE Entity=GameEntity tag=(TURN|STEP) value=(\w+)")
 CLOCK_RE = re.compile(r"^D (\d\d):(\d\d):(\d\d)\.\d+ ")
 REF_RE = re.compile(
@@ -67,6 +67,7 @@ class Game:
         self.sold = 0  # our minion sold last: still in play while a choice its sale opened is unanswered
         self.game_entity_id: int | None = None
         self.players: dict[int, dict] = {}  # player_id -> {entity_id, account_hi, name}
+        self.local_player_id: int | None = None  # the first with an account: the bartender and AI players have none
         self.names: dict[str, int] = {}  # player name -> player entity id
         self.was: tuple[str | None, set[str]] = (None, set())  # the game before this one: its seed, its `own_names`
         self.card_names: dict[str, str] = {}  # cardId -> localized name, learned from entity refs
@@ -77,13 +78,6 @@ class Game:
         if e is None:
             e = self.entities[eid] = Entity(eid)
         return e
-
-    @property
-    def local_player_id(self) -> int | None:
-        for pid, p in self.players.items():
-            if p.get("account_hi", 0) != 0:  # the bartender and AI players have no account
-                return pid
-        return None
 
     def dummy_entity_id(self) -> int | None:
         """The Battlegrounds combat dummy: the player entity that stands for each combat opponent
@@ -144,8 +138,8 @@ class PowerLog:
         m = LINE_RE.match(line)
         if not m:
             return
-        self.clock = f"{m.group(1)}:{m.group(2)}:{m.group(3)}"
-        method, body = m.group(4), m.group(5)
+        self.clock, method, body = m.groups()
+        body = body.rstrip()
         if self._listing is not None and not (
             method in ("DebugPrintEntityChoices", "DebugPrintEntitiesChosen") and (body.startswith("Entities[") or body.startswith("Source="))
         ):
@@ -266,13 +260,19 @@ class PowerLog:
         g = self.game
         if g is None:
             return
-        mt = TAG_RE.match(body)
-        if mt:
+        if body.startswith("tag=") and (m := TAG_RE.match(body)):
             if self._block is not None:
-                self._set(self._block, mt.group(1), mt.group(2), notify=not self._block_new)
+                self._set(self._block, m[1], m[2], notify=not self._block_new)
             return
-        self._end_block()
-        if m := GAME_ENTITY_RE.match(body):
+        if self._block is not None:
+            self._end_block()
+        if body.startswith("TAG_CHANGE "):  # half of all
+            if (m := TAG_CHANGE_RE.match(body)) and (eid := self._resolve(m[1])) is not None:
+                self._set(g.entity(eid), m[2], m[3], notify=True)
+        elif body.startswith("BLOCK_START "):
+            if (m := BLOCK_RE.match(body)) and (eid := self._resolve(m[2])) is not None:
+                self._call("on_block", m[1], g.entity(eid), self._resolve(m[3]))
+        elif m := GAME_ENTITY_RE.match(body):
             g.game_entity_id = int(m.group(1))
             self._block = g.entity(g.game_entity_id)
             self._block.name = "GameEntity"
@@ -280,6 +280,7 @@ class PowerLog:
             eid, pid = int(m.group(1)), int(m.group(2))
             p = g.players.setdefault(pid, {})
             p.update(entity_id=eid, account_hi=int(m.group(3)))
+            g.local_player_id = next((i for i, x in g.players.items() if x.get("account_hi")), None)
             if "name" in p:
                 g.names[p["name"]] = eid
             self._block = g.entity(eid)
@@ -299,18 +300,10 @@ class PowerLog:
                     e.card_id = card
                     e.name = g.card_names.get(card, "")
                 self._block, self._block_new = e, True
-        elif m := TAG_CHANGE_RE.match(body):
-            eid = self._resolve(m.group(1))
-            if eid is not None:
-                self._set(g.entity(eid), m.group(2), m.group(3), notify=True)
         elif m := HIDE_RE.match(body):
             eid = self._resolve(m.group(1))
             if eid is not None:
                 self._set(g.entity(eid), m.group(2), m.group(3), notify=True)
-        elif m := BLOCK_RE.match(body):
-            eid = self._resolve(m.group(2))
-            if eid is not None:
-                self._call("on_block", m.group(1), g.entity(eid), self._resolve(m.group(3)))
 
     def _game_info(self, body: str):
         g = self.game

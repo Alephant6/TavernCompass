@@ -14,13 +14,13 @@ use hsbg_engine::Game;
 use hsbg_engine::actions::{A_CANCEL, A_END, A_FREEZE, A_MOVE, A_REFRESH, A_UPGRADE, Action, N_ACTIONS};
 use hsbg_engine::cards::{CardId, db};
 use hsbg_engine::rng::Rng;
-use hsbg_engine::state::{Item, Pending};
+use hsbg_engine::state::{Continuation, Item, Pending};
 use hsbg_engine::types::Kw;
 use serde_json::{Value, json};
 
-use crate::grown;
-use crate::comp::{Comp, observe};
+use crate::view::observe;
 use crate::recruit::{Built, Snapshot, build};
+use crate::side::SWAP;
 
 /// What the network may choose (ai/arena `net_mask`): no moves, no backing out of a target.
 fn net_mask(g: &Game) -> Vec<bool> {
@@ -100,6 +100,11 @@ fn candidates(b: &Built, a: &Value) -> Result<Vec<usize>, &'static str> {
         "choose" => one(Action::Choose(a["i"].as_u64().ok_or("an offer the state does not show")? as usize)),
         "power" => {
             let card = a["card"].as_str().unwrap_or("");
+            if card == SWAP.1 {
+                let Some(Pending::Target { options, .. }) = pl.pending.last() else { return Err(missing) };
+                let on = a.get("target").and_then(|t| target_eid(b, t)).and_then(|e| options.iter().position(|&o| o == e));
+                return one(Action::Choose(on.ok_or("target not offered")?));
+            }
             let slot = pl.powers.iter().position(|h| db().get(h.card).id == card).ok_or("hero power not in the engine's state")?;
             one(Action::HeroPower(slot))
         }
@@ -148,10 +153,7 @@ fn finish(b: &Built, a: &Value, first: usize, seed: u64) -> Result<Done, &'stati
         if !mask[x] {
             return Err("illegal in the engine");
         }
-        let mut o = observe(&g, 0, Some(&Comp::pace()));
-        let at = o.floats.len() - grown::MORROW;
-        grown::morrow(&g, 0, &mut o.floats[at..]);
-        steps.push((o, mask, x));
+        steps.push((observe(&g, 0), mask, x));
         if g.apply_index(0, x).is_err() {
             return Err("refused by the engine");
         }
@@ -161,6 +163,8 @@ fn finish(b: &Built, a: &Value, first: usize, seed: u64) -> Result<Done, &'stati
                 Some(s) => Some(Action::Choose(s).encode()),
                 None => return Err("the engine asks for a mode"),
             },
+            // A second target is an action of its own in the log.
+            Some(Pending::Target { cont: Continuation::Followup { .. }, .. }) if steps.len() > 1 => None,
             Some(Pending::Target { options, .. }) => match aim.take() {
                 Some(e) => Some(Action::Choose(options.iter().position(|&o| o == e).ok_or("target not offered")?).encode()),
                 None => return Err("the engine asks for a target"),

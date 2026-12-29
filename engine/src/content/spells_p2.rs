@@ -29,6 +29,11 @@ fn next_combat(soc: crate::script::Fx) -> Script {
     }
 }
 
+/// +`a`/+`h` of Haunted Carapaces in one number, which adds up.
+pub fn carapace(a: i32, h: i32) -> i32 {
+    a.clamp(0, 0x7FFF) << 16 | h.clamp(0, 0xFFFF)
+}
+
 fn one_pending(s: Script) -> Script {
     Script {
         flags: s.flags | flag::ONE_PENDING,
@@ -413,6 +418,38 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG28_507",
             target_spell(ANY, |c, _, t| c.give_kw(t, Kw::DIVINE_SHIELD)),
+        ),
+        // Haunted Carapace: your minions have +3/+1 until next turn, those that come later too.
+        // `turn_data` holds both sums (`carapace`).
+        (
+            "BG33_112",
+            Script {
+                spell: Some(|c, me, _| {
+                    let (a, h) = c.spell_stats_extra(me);
+                    let (a, h) = (a.saturating_add(me.num(0)), h.saturating_add(me.num(1)));
+                    for t in c.friendly(me.side) {
+                        c.buff_temp(t, a, h);
+                    }
+                    if c.add_turn_data(me.side, me.card, carapace(a, h)) == carapace(a, h) {
+                        c.add_player_effect(me.side, me.card, 1);
+                    }
+                }),
+                persistent_event: Some(|c, me, e| {
+                    if let Event::Summoned { side, eid } = e
+                        && *side == me.side
+                    {
+                        let sums = c.turn_data(me.side, me.card);
+                        c.buff_temp(*eid, sums >> 16, sums & 0xFFFF);
+                    }
+                }),
+                persistent_listens: ev::SUMMONED,
+                start_of_turn: Some(|c, me| {
+                    if let Some(p) = c.player(me.side) {
+                        p.effects.retain(|x| x.card != me.card);
+                    }
+                }),
+                ..E
+            },
         ),
         // Sharing is Caring: Start of Combat: your left-most minion gains the stats of the
         // nearest (left-most) enemy minion.

@@ -176,6 +176,7 @@ class PanelTest(unittest.TestCase):
 
     def test_what_a_power_has_counted(self):
         """The progress of the powers that have it in tags of their own, or in no tag at all (2026-12-25)."""
+        from taverncompass.sim import side_input
         from taverncompass.logparse import Entity
         t = turn7()
         g = t.parser.game
@@ -198,6 +199,14 @@ class PanelTest(unittest.TestCase):
         buy = Entity(9001, "TB_BaconShop_DragBuy", tags={"CONTROLLER": me, "ZONE": "PLAY"})
         for e in shop[:3]:
             t.on_block(g, "PLAY", buy, e.id)
+        for n, (card, tags) in enumerate((("BG34_889", {}), ("BG34_889", {}),  # "Start of Combat: double...", waiting for the fight
+                                          ("BG33_112t", {"TAG_SCRIPT_DATA_NUM_1": "6", "TAG_SCRIPT_DATA_NUM_2": "2"}),
+                                          ("BG27_Quest_801", {"QUEST": "1", "QUEST_PROGRESS": "7", "QUEST_PROGRESS_TOTAL": "20",
+                                                              "QUEST_REWARD_DATABASE_ID": "110309"}))):
+            g.in_secret[9010 + n] = Entity(9010 + n, card, tags={"CONTROLLER": me, "ZONE": "SECRET", **tags})
+        side = side_input(t.recruit_snapshot()["me"])
+        self.assertEqual([side["player"].get(k) for k in ("BG34_889", "BG28_573", "CARAPACE_ATK", "CARAPACE_HP")], [2, None, 6, 2])
+        self.assertEqual(side["quests"], [{"card": "BG27_Quest_801", "reward": "BG28_Reward_509", "progress": 7, "goal": 20}])
         kurtrus, pot, galewing = "BG20_HERO_280p5", "BG21_HERO_020p", "BG20_HERO_283p"
         self.assertEqual(see(kurtrus, TAG_SCRIPT_DATA_NUM_1="1")["me"]["power_memory"], {kurtrus: [e.card_id for e in shop[1:3]]})
         self.assertNotIn("power_memory", see(kurtrus, TAG_SCRIPT_DATA_NUM_1="3")["me"])

@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 
 from . import cards
 from . import events as ev
-from .events import BgGame, Offer
+from .events import TRIBES, BgGame, Offer
 from .logparse import Choice, Game, PowerLog
 
 IGNORED_RACES = {"INVALID", "ALL", "BLANK", ""}
@@ -81,7 +81,14 @@ def _side_input(game: Game, hero, minions, ctrl, tier, deity_ent=None, deity_dbf
 
     pe = game.player_entity(int(ctrl)) if ctrl and ctrl.isdigit() else None
     player = _player_counters(game, pe, ctrl == str(game.local_player_id)) if pe is not None else {}
-    held = [e for e in game.in_play.values() if ctrl is not None and e.tag("CONTROLLER") == ctrl]
+    held, waiting = ([e for e in zone.values() if ctrl is not None and e.tag("CONTROLLER") == ctrl]
+                     for zone in (game.in_play, game.in_secret))
+    for e in waiting:
+        if e.card_id in NEXT_FIGHT:
+            player[e.card_id] = player.get(e.card_id, 0) + 1
+        elif e.card_id == CARAPACE:
+            for name, tag in zip(CARAPACE_STATS, SCRIPT_DATA):
+                player[name] = player.get(name, 0) + _num(e, tag)
     powers = _powers(held)
     # A minion loaded into a hero power, summoned at the start of combat (Tavish's Lock and Load:
     # the power's TAG_SCRIPT_DATA_ENT_1 is the minion, set aside; 0 once it has been fired). An
@@ -103,8 +110,11 @@ def _side_input(game: Game, hero, minions, ctrl, tier, deity_ent=None, deity_dbf
            "extra_data": {e.card_id: d for e in held if e.tag("CARDTYPE") in EXTRA_TYPES[:2]
                           and any(d := [_num(e, f"TAG_SCRIPT_DATA_NUM_{i}") for i in (1, 2, 3)])},
            # Akazamzarak's: the opponent's is put in its Secret zone as the boards are placed
-           "secrets": sorted(e.card_id for e in game.in_secret.values()
-                             if ctrl is not None and e.tag("CONTROLLER") == ctrl and e.tag("SECRET") == "1"),
+           "secrets": sorted(e.card_id for e in waiting if e.tag("SECRET") == "1"),
+           "quests": [{"card": e.card_id, "reward": cards.id_of_dbf(_dbf(e, "QUEST_REWARD_DATABASE_ID")),
+                       "progress": _num(e, "QUEST_PROGRESS"), "goal": _num(e, "QUEST_PROGRESS_TOTAL"),
+                       **({"types": [TRIBES.get(_num(e, tag), "") for tag in SCRIPT_DATA[:2]]} if e.card_id == UNLIKELY_DUO else {})}
+                      for e in waiting if e.tag("QUEST") == "1"],
            "player": player, "minions": [minion(e) for e in minions], "loaded": loaded}
     if hand:
         out["hand"] = [dict(minion(e), **gift) for e, gift in zip(hand, _gifts(game, hand))]
@@ -232,6 +242,11 @@ BRANN_POWER = "TB_BaconShop_HP_048"  # after 4 Battlecry minions bought, get a B
 # Powers that remember cards the log does not list: Kurtrus's minions bought this turn, Cookie's pot,
 # Galewing's last flightpath, which is not offered again.
 BUYS, POT, FLIGHT = "BG20_HERO_280p5", "BG21_HERO_020p", "BG20_HERO_283p"
+# What waits in the Secret zone besides Secrets and the hidden Deity: "Start of Combat: ..." Tavern spells, and
+# Haunted Carapace ("until next turn", so what the fight summons has it too; its numbers are the sum of the casts).
+NEXT_FIGHT, CARAPACE = ("BG28_573", "BG31_889", "BG34_889"), "BG33_112t"
+UNLIKELY_DUO = "BG24_Quest_151"  # "Buy 6 Elementals or Aberrations": its two numbers are the tribes
+CARAPACE_STATS = ("CARAPACE_ATK", "CARAPACE_HP")
 WISDOMBALL = "BG37_Giant_887"  # "Your Refreshes this turn will occasionally be helpful": nothing in the log says it is on
 # Those that are there or not, by the card that gave them: something each turn or at each Refresh, this turn
 # (Big Brann Play), or due
@@ -241,9 +256,11 @@ PLAYER_EFFECTS = {"BG34_Treasure_609pe": "BG34_Treasure_609", "BG34_Treasure_900
                   "BG34_Treasure_917e": "BG34_Treasure_917", "BG34_Treasure_608pe": "BG34_Treasure_608",
                   "BG28_884e": "BG28_884", "BG31_881te2": "BG31_881", "BGS_Treasures_030e": "BGS_Treasures_030",
                   "BG34_689e2": "BG34_689", "BG34_Treasure_620e": "BG34_Treasure_620", "BG34_950pe": "BG34_950"}
-# Ours alone: minions played, spells cast and Tavern spells cast this turn, extra Chronum at the next Timewarp.
+# Ours alone: minions played, spells cast, Tavern spells cast and Battlecries triggered this turn, extra Chronum at the
+# next Timewarp, our minions that died this game.
 # LAST_SPELL is the last Tavern spell cast (its dbf id), set once the spell is done, a choice it opens included.
-OWN_TAGS = ("NUM_MINIONS_PLAYED_THIS_TURN", "430", "5088", "BACON_BLACK_MARKET_EXTRA_CHRONUM")
+OWN_TAGS = ("NUM_MINIONS_PLAYED_THIS_TURN", "430", "5088", "3236", "BACON_BLACK_MARKET_EXTRA_CHRONUM",
+            "NUM_FRIENDLY_MINIONS_THAT_DIED_THIS_GAME")
 LAST_SPELL, ELEMENTALS = "3927", "2878"
 # Cards of which playing some discards the rest (Wandering Willbreaker, Faceless One) have the tag LINKED while others
 # they go with are in hand, and an enchantment (of the spells, of the minions) with how many can be played and whose
@@ -255,7 +272,7 @@ DEITY = "BG_OldGod"  # each player's hidden Deity: BACON_EVOLUTION_CARD_ID names
 # Powers aimed at a minion on the board: TAG_SCRIPT_DATA_ENT_1 is a set-aside copy of it (Teron
 # Gorefiend's, to resummon), not a loaded minion. The target carries the power's enchantment.
 AIMED_POWERS = {"BG25_HERO_103p"}
-LEFT = "3479"  # 1 on a player who left (for us: conceded from the menu; the client then leaves the game)
+LEFT = "3479"  # 1 on us when we conceded from the menu; the client then leaves the game (never on an opponent)
 TAG_TRANSFER = "Bacon_TagTransferPlayerE"  # the opponent's counters, attached to its player entity each combat
 
 
@@ -583,7 +600,8 @@ class Tracker:
         if race and race not in IGNORED_RACES and e.tag("CARDTYPE") == "MINION" and e.tag("TECH_LEVEL"):
             bg.races[race] += 1
         subsets = [k[len(SUBSET_PREFIX):] for k, v in e.tags.items() if k.startswith(SUBSET_PREFIX) and v != "0"]
-        if len(subsets) == 1:
+        # Not a sixth: "Discover a minion from your warband last game" brings cards of another lobby, to us and to opponents.
+        if len(subsets) == 1 and len(bg.confirmed_races) < 5:
             bg.confirmed_races.add(SUBSET_RACE.get(subsets[0], subsets[0]))
         if (bg.lobby_races, len(bg.confirmed_races)) != before:
             self._emit(ev.RacesChanged)
@@ -656,6 +674,8 @@ class Tracker:
             # A refreshed shop's cards are created first and placed after, one TAG_CHANGE each: the
             # row's order (where its cards are marked) changes with no card coming or going.
             self._board_changed = True
+        pe = game.player_entity(game.local_player_id)
+        ours = pe is not None and e.id == pe.id
         hero = self._local_hero(game)
         tier = _num(hero, "PLAYER_TECH_LEVEL") if hero is not None else 0
         if tier > bg.tier:  # looked at on every change: a client started again brings it with the hero
@@ -665,14 +685,13 @@ class Tracker:
             self._emit(ev.TierChanged)
         if tag in LOBBY_TAGS and e.tag("PLAYER_ID") and e.tag("CARDTYPE") == "HERO":
             self._update_opponent(game, e)
-        pe_ = game.player_entity(game.local_player_id)
-        if pe_ is not None and e.id == pe_.id and tag == "NEXT_OPPONENT_PLAYER_ID" and new.isdigit() and int(new):
+        if ours and tag == "NEXT_OPPONENT_PLAYER_ID" and new.isdigit() and int(new):
             bg.next_opponent = int(new)
             # The player entity that stands for each combat opponent gets only that opponent's non-zero
             # buffs written: the previous opponent's would leak into the next fight (HDT clears them too).
             for pid in game.players:
                 p = game.player_entity(pid)
-                if p is not None and p.id != pe_.id:
+                if p is not None and p.id != pe.id:
                     for t in STALE_OPPONENT_TAGS:
                         if t in p.tags:
                             p.tags[t] = "0"
@@ -686,14 +705,13 @@ class Tracker:
             if self._left:
                 self._conclude()
                 return
-        pe = game.player_entity(game.local_player_id)
-        if pe is not None and e.id == pe.id and tag == LEFT and new == "1" and not bg.finished:
+        if ours and tag == LEFT and new == "1" and not bg.finished:
             # No PLAYSTATE or STATE=COMPLETE follows: our place comes right after, then the next game.
             bg.conceded, self._left = True, True
             bg.final_board = list(bg.my_board) if bg.duos else self._board(game)
-        if pe is not None and e.id == pe.id and tag == "PLAYSTATE" and new == "CONCEDED":
+        if ours and tag == "PLAYSTATE" and new == "CONCEDED":
             bg.conceded = True  # the final place is still to come, with the LOST that follows
-        if pe is not None and e.id == pe.id and tag == "PLAYSTATE" and new in ("LOST", "WON") \
+        if ours and tag == "PLAYSTATE" and new in ("LOST", "WON") \
                 and self._place_at_loss is None:
             last = max(bg.turns) if bg.turns else None
             if last is not None:

@@ -87,10 +87,9 @@ WAYS = {
 GOLD, NOW = ("gae 1.0", "gae 1.0/0.6", "gae 1.0/0.0"), "gae 0.99 top"
 
 
-def picked(a, logp, share=0.25):
+def picked(a, share=0.25):
     """The advantages by which rows are chosen to learn from: the others' are 0."""
-    kept = lambda score: np.where(score >= np.quantile(score, 1 - share), a, 0.0)  # noqa: E731
-    return {"top": kept(np.abs(a)), "doubt": kept(np.abs(a) * (1 - np.exp(logp)))}
+    return np.where(np.abs(a) >= np.quantile(np.abs(a), 1 - share), a, 0.0)
 
 
 def ways(x):
@@ -100,7 +99,7 @@ def ways(x):
     for name, (inside, across) in WAYS.items():
         out[name] = discounted(d, last, turn, inside, across)
     for name in ("gae 0.99", "gae 0.95", "gae 0.9", "gae 0.95/0.4", "gae 1.0/0.4"):
-        out.update({f"{name} {k}": v for k, v in picked(out[name], x["logp"].astype(np.float64)).items()})
+        out[f"{name} top"] = picked(out[name])
     return out
 
 
@@ -143,8 +142,8 @@ def load(path, names=None):
 
 def play(args, net, L, folder):
     """Batches of decisions, a file each (`save`)."""
-    exams = Exams(args.human, args.guides)
-    rooms = arenas(exams.train, bend_of(args.human), exams.book, 0, args.games, 2, value_lam=(0.0, 0.0), seed=args.seed, threads=args.threads, players=2000, vary=0.15,
+    exams = Exams(args.human)
+    rooms = arenas(exams.train, bend_of(args.human), 0, args.games, 2, value_lam=(0.0, 0.0), seed=args.seed, threads=args.threads, players=2000, vary=0.15,
                    hard=[(args.hard, 1.0)], starts=args.starts, starts_turns=args.starts_turns)["real"]
     for a in rooms:
         a.set_utility(UTILITY.tolist())
@@ -296,7 +295,6 @@ def main():
     ap.add_argument("data", type=Path, help="the folder of its batches; played first if it is not there")
     ap.add_argument("--values", nargs="*", metavar="NET", help="only `truth`: of the values played with, and of these networks' on the same positions")
     ap.add_argument("--human", default=str(HUMAN))
-    ap.add_argument("--guides", default="../guides")
     ap.add_argument("--text", default="runs/cardtext.npy")
     ap.add_argument("--batches", type=int, default=16)
     ap.add_argument("--decisions", type=int, default=131_072, help="a batch's")

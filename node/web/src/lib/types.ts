@@ -55,13 +55,9 @@ export interface Heroes {
 
 export interface Rating {
 	tier: string | null;
-	firm: boolean;
 	games: number;
 	n_eff: number;
 	delta: number;
-	final_games: number;
-	final_avg: number | null;
-	final_top4: number | null;
 }
 
 // "active", or "retired" with a reason (taverncompass.ratings.REASONS).
@@ -173,7 +169,6 @@ export interface Check {
 	extra?: Card[];
 	heroes?: string[];
 	unknown?: string[];
-	completeness: number;
 	hints: string[];
 }
 
@@ -184,19 +179,7 @@ export interface Peer {
 }
 
 /** A node's log: what that node took in itself. */
-export interface Log {
-	key: string;
-	url: string | null;
-	own: boolean;
-	time: number; // when its node signed it last, as far as this site knows
-	vouched: boolean;
-	game: number;
-	trace: number;
-	post: number;
-}
-
 export interface Nodes {
 	totals: Totals;
 	peers: Peer[];
-	logs: Log[];
 }

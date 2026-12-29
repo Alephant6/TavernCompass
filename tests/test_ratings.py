@@ -51,8 +51,7 @@ class RatingTest(unittest.TestCase):
         self.assertEqual([ratings.tier(d) for d in (-0.7, -0.5, -0.3, 0, 0.3, 0.5)], ["T0", "T0", "T1", "T2", "T3", "T4"])
         self.assertEqual(ratings.text(None, "T1"), "T1")  # no data: the author's
         self.assertEqual(ratings.text({"tier": None, "games": 4}, "T1"), "T1")
-        self.assertEqual(ratings.text({"tier": "T2", "firm": False, "games": 22}, "T1"), "T1")  # tentative: the author's still
-        self.assertEqual(ratings.text({"tier": "T0", "firm": True, "games": 64}, ""), "T0")
+        self.assertEqual(ratings.text({"tier": "T0", "games": 64}, "T1"), "T0")
 
     def test_survivors_are_not_a_good_comp(self):
         """A comp only the last three players reach (turn 12) has completed boards that place
@@ -76,9 +75,8 @@ class RatingTest(unittest.TestCase):
         rated = ratings.rate(records, c.values())
         late, early = rated[c["晚成"].id], rated[c["早成"].id]
         self.assertEqual(late.tier, "T2")
-        self.assertLess(late.final_avg, 2.5)  # what "成型对局的平均名次" would have rated it on
         self.assertEqual(early.tier, "T0")
-        self.assertTrue(early.firm)
+        self.assertGreaterEqual(early.n_eff, ratings.MIN_GAMES)
         self.assertGreater(early.games, 80)
 
     def test_few_games_say_little(self):
@@ -219,12 +217,12 @@ class OverlayTest(unittest.TestCase):
             g = ev.BgGame()
             g.owned = [A[0][1]]
             self.assertIn("晚成  1/4  T1", block(g, book.matches([], g.owned)).text())  # the author's
-            path.write_text(json.dumps({late.id: {"tier": "T3", "firm": False, "games": 21, "delta": 0.3}}),
+            path.write_text(json.dumps({late.id: {"tier": None, "games": 21, "delta": 0.3}}),
                             encoding="utf-8")
             self.assertTrue(book.refresh())  # the ratings file changed
-            # Tentative: still the author's.
+            # Too few games: still the author's.
             self.assertIn("晚成  1/4  T1", block(g, book.matches([], g.owned)).text())
-            path.write_text(json.dumps({late.id: {"tier": "T3", "firm": True, "games": 121, "delta": 0.3}}),
+            path.write_text(json.dumps({late.id: {"tier": "T3", "games": 121, "delta": 0.3}}),
                             encoding="utf-8")
             self.assertTrue(book.refresh())
             self.assertIn("晚成  1/4  T3", block(g, book.matches([], g.owned)).text())

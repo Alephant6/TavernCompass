@@ -7,7 +7,7 @@ import sys
 import time
 from datetime import datetime
 
-from . import cards, rules, sim
+from . import cards, rules
 from . import events as ev
 from .cards import base_hero_id
 from .game import Tracker
@@ -65,7 +65,7 @@ class Session:
         self._fight_odds = None  # sim.Odds for it, once known
         self._fight_waits = False  # no answer to it yet
         self._guide_pin: str | None = None  # Comp.key of the comp the player picked this game
-        self._guide_list = False  # listing the comps that fit, to pick one (True: the closest, "all")
+        self._guide_list = False  # the guides listed though one is picked (True), or all of them ("all")
         self._game_shown: str | None = None  # seed of the past game whose final board is spelled out
         # What the windows draw: another object once it changed, the same one until then.
         self.panel = self._waiting()
@@ -241,15 +241,15 @@ class Session:
         return ingame.left_block(g, ingame.fresh(g, odds), comp=follow, advice=self._advice)
 
     def _target(self, g):
-        """What the panels, the shop marks and the advice all play toward: the guide the player picked, a
-        guides.Match; None while they have picked none, and the network chooses by itself."""
+        """The guide the player picked, a guides.Match, which the panels and the shop marks show; the advice does not look at it. None
+        while they have picked none."""
         if self._guide_pin is None:
             return None
         return next((m for m in self._matches(g) if m.comp.key == self._guide_pin), None)
 
     def _guide(self, g):
         """The right strip."""
-        return ingame.target_block(g, self._target(g), self._matches(g), self._guide_pin, self._guide_list, self.advisor is not None)
+        return ingame.target_block(g, self._target(g), self._matches(g), self._guide_list)
 
     def _set_marks(self, marks: list):
         if marks != self.marks:
@@ -302,14 +302,12 @@ class Session:
                 self._advice_key = self._advice = None
                 self.refresh()
             return
-        m = self._target(self.tracker.game)
-        comp = sim.comp_request(m.comp if m is not None else None)
         # An opponent who goes up a tier changes nothing we should do, only which of two equal moves comes first:
         # the advice changed while the player held the card it had named (2026-12-26).
-        key = json.dumps([{k: v for k, v in snap.items() if k != "opponents"}, comp], sort_keys=True)
+        key = json.dumps({k: v for k, v in snap.items() if k != "opponents"}, sort_keys=True)
         if key != self._advice_key:
             self._advice_key = key
-            self.advisor.want(key, (snap, comp))
+            self.advisor.want(key, snap)
             if self._advice is not None and self._advice[1]:
                 self._advice = (self._advice[0], False)
                 self.refresh()
@@ -463,11 +461,9 @@ class Session:
         elif name == "guide:all":
             self._guide_list = "all"
             self.refresh()
-        elif name.startswith("guide:pick:") or name == "guide:auto":
-            key = name[11:] if name.startswith("guide:pick:") else None
-            self._guide_pin = None if key == self._guide_pin else key
+        elif name.startswith("guide:pick:"):
+            self._guide_pin = None if name[11:] == self._guide_pin else name[11:]
             self._guide_list = False
-            self._request_advice()
             self.refresh()
         elif name.startswith("game:"):  # a game of the session: its final board, or fold it
             self._game_shown = None if self._game_shown == name[5:] else name[5:]

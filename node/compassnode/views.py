@@ -34,15 +34,14 @@ def by_tier(names) -> list[list]:
 
 
 def _rating(g: dict) -> dict:
-    return {k: g[k] for k in ("tier", "firm", "games", "n_eff", "delta", "final_games", "final_avg", "final_top4",
-                              "status", "reason", "gone")}
+    return {k: g[k] for k in ("tier", "games", "n_eff", "delta", "status", "reason", "gone")}
 
 
 def summary(g: dict) -> dict:
     """A guide as a list shows it."""
     return {"id": g["id"], "name": g["name"], "author": g["author"], "key": it.short_key(g["key"]), "day": g["day"],
             "season": g["season"], "tribes": [tribe(t) for t in g["tribes"]], "core": by_tier(g["core"]),
-            "likes": g["likes"], "versions": g["versions"], "author_rating": g["rating"], **_rating(g),
+            "likes": g["likes"], "versions": g["versions"], "author_rating": ratings.as_tier(g["rating"]), **_rating(g),
             "why": ratings.REASONS.get(g["reason"], ""), "places": g["places"]}
 
 
@@ -50,13 +49,6 @@ def peers(db: Db) -> list[dict]:
     """The nodes at public addresses this one copies from (an owner's own ones inside a private network stay
     off the pages)."""
     return [{k: p[k] for k in ("url", "checked", "error")} for p in db.peers() if sync.public_url(p["url"]) == p["url"]]
-
-
-def logs(db: Db) -> list[dict]:
-    """The logs this node carries, its own first: whose, how much is in it, how fresh the copy is, and whether it counts in full."""
-    vouched, names, own = db.vouched(), {p["key"]: p["url"] for p in db.peers() if sync.public_url(p["url"]) == p["url"]}, db.key
-    return [{"key": it.short_key(h["key"]), "url": names.get(h["key"]), "own": h["key"] == own,
-             "time": h["time"], "vouched": h["key"] in vouched, **{stream: h[stream][0] for stream in it.TILE}} for h in db.heads()]
 
 
 def totals(db: Db) -> dict:
@@ -126,8 +118,7 @@ def draft(db: Db, g: dict) -> dict:
 
 
 def check(text: str, author: str, license: str) -> dict:
-    """The publish form's live check: what the text parses to, what is wrong, how complete it is
-    (the completeness only guides the author; nothing requires it)."""
+    """The publish form's live check: what the text parses to, what is wrong, what it could say more."""
     full = it.with_header(text, author, license)
     error = ""
     try:
@@ -136,16 +127,16 @@ def check(text: str, author: str, license: str) -> dict:
         error = str(e)
     comps = parse(full)
     if not comps:
-        return {"error": error or t("还没有“流派：”开头的一行"), "completeness": 0, "hints": [t("先写“流派：名称”")]}
+        return {"error": error or t("还没有“流派：”开头的一行"), "hints": [t("先写“流派：名称”")]}
     c = comps[0]
     tiers = cards.tier_by_name()
-    parts = [(len(c.core) >= 3, 30, t("核心卡写 3 张以上")), (len(c.tips) >= 40, 25, t("要点写写怎么运营（40 字以上）")),
-             (all(c.shape), 15, t("成型写几本、第几回合，比如“6 本，第 9 回合前后”")), (bool(c.heroes), 15, t("写适合的英雄")),
-             (bool(c.extra), 15, t("写辅助卡或过渡卡"))]
+    more = [(len(c.core) >= 3, t("核心卡写 3 张以上")), (len(c.tips) >= 40, t("要点写写怎么运营（40 字以上）")),
+            (all(c.shape), t("成型写几本、第几回合，比如“6 本，第 9 回合前后”")), (bool(c.heroes), t("写适合的英雄")),
+            (bool(c.extra), t("写辅助卡或过渡卡"))]
     return {"error": error, "name": c.name, "tribes": [RACE_ZH.get(t, t) for t in c.tribes],
             "core": [(n, tiers.get(n, 0)) for n in c.core], "extra": [(n, tiers.get(n, 0)) for n in c.extra],
             "heroes": [cards.name_of(h) for h in c.heroes], "unknown": c.unknown,
-            "completeness": sum(w for ok, w, _ in parts if ok), "hints": review(c)[1] + [h for ok, _, h in parts if not ok]}
+            "hints": review(c)[1] + [h for ok, h in more if not ok]}
 
 
 def card_list(db: Db) -> dict:

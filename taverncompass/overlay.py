@@ -5,7 +5,7 @@ import sys
 import tkinter as tk
 from tkinter import font as tkfont
 
-from . import mac
+from . import mac, memory
 from .i18n import t
 from .mac import IS_MAC
 from .panels.base import SEP, Panel
@@ -32,7 +32,6 @@ if IS_WIN:
     from ctypes import wintypes
 
     user32 = ctypes.windll.user32
-    kernel32 = ctypes.windll.kernel32
     GWL_EXSTYLE = -20
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_NOACTIVATE = 0x80, 0x8, 0x08000000
     WS_EX_TRANSPARENT = 0x20  # the mouse goes through to what is under it
@@ -87,7 +86,7 @@ class ForegroundWatch:
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         known = self._pid_is_hs.get(pid.value)
         if known is None:
-            known = self._pid_is_hs[pid.value] = self._is_hearthstone(pid.value)
+            known = self._pid_is_hs[pid.value] = memory.is_game(pid.value)
         return hwnd if known else None
 
     def hearthstone_rect(self):
@@ -113,18 +112,6 @@ class ForegroundWatch:
         pt = wintypes.POINT()
         user32.GetCursorPos(ctypes.byref(pt))
         return pt.x, pt.y
-
-    @staticmethod
-    def _is_hearthstone(pid: int) -> bool:
-        h = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-        if not h:
-            return False
-        try:
-            buf, n = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
-            return bool(kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n))) and \
-                buf.value.lower().endswith("\\hearthstone.exe")
-        finally:
-            kernel32.CloseHandle(h)
 
 
 class Overlay:

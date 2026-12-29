@@ -798,7 +798,7 @@ class Logs:
         if len(lines) < b - a:
             return None
         passed = self._passed_on(lines) if stream == "post" else lines
-        return whole[0] if whole and passed == lines else it.pack(passed)
+        return whole[0] if whole and passed == lines else it.pack(passed, it.QUICK)
 
     def _passed_on(self, lines) -> list[bytes]:
         """Posts, with a hole for each this store does not show: hidden, blocked, taken back, or no post at all."""

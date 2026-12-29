@@ -18,7 +18,7 @@ how often the network picks the player's action there. boards.jsonl gets both bo
 {"turn", "place", "side": sim.side_input, "who": the player (a hash of lobby and hero), "held":
 its lobby held out}: the arena's evaluation against real boards, and its seats that follow real
 players. positions.jsonl gets each game's first position of every turn, whole, {"who", "turn", "place", "held", "hard": how
-strong its opponents were (`strengths`), "state": a recruit snapshot}, for games that go on from there (tcai.positions).
+strong its opponents were (`strengths`), "state": a recruit snapshot}, for games that go on from there (tcai.exam `taken`).
 """
 from __future__ import annotations
 

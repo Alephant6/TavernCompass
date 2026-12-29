@@ -43,7 +43,6 @@
 <svelte:head><title>{t('卡牌')} · {ts(data.site.name)}</title></svelte:head>
 
 <section class="head">
-	<p class="eyebrow">{t('终局阵容')}</p>
 	<h1>{t('卡牌')}</h1>
 	<p class="sub spaced num">
 		<span>{t('{n} 局终局阵容', { n: count(data.list.boards) })}</span>
@@ -136,7 +135,6 @@
 			{all.length}
 		</button>
 	{/if}
-	<p class="foot-note">{t('出现：终局阵容里有这张卡的对局数 一局只算一次')}</p>
 {:else}
 	<div class="panel">
 		<Empty title={t('还没有对局数据')} />
@@ -274,12 +272,6 @@
 	.showall {
 		display: flex;
 		margin: 0.7rem auto 0;
-	}
-	.foot-note {
-		margin: 0.6rem 0.2rem 0;
-		font-size: 12.5px;
-		color: var(--color-faint);
-		white-space: pre-wrap;
 	}
 	@media (max-width: 860px) {
 		.plot,

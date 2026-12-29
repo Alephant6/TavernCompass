@@ -59,10 +59,6 @@ impl Rng {
         (self.below(den as usize) as u32) < num
     }
 
-    pub fn coin(&mut self) -> bool {
-        self.next_u64() & 1 == 1
-    }
-
     pub fn pick<'a, T>(&mut self, items: &'a [T]) -> Option<&'a T> {
         if items.is_empty() {
             None

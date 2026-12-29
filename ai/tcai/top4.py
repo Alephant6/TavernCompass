@@ -32,7 +32,7 @@ import torch
 import tcarena
 from .exam import Exams, main_tribe
 from .export import read
-from .lobbies import HUMAN, LIVE_RULES, TACTICS, book_of
+from .lobbies import HUMAN, LIVE_RULES, TACTICS
 from .model import net_of
 from .play import finish, player
 
@@ -50,7 +50,7 @@ class Chance(torch.nn.Module):
         self.actions = actions
 
     def forward(self, floats, cards, tokens):
-        return torch.rand(len(floats), self.actions, device=floats.device), torch.full((len(floats), 9), 0.125, device=floats.device)
+        return torch.rand(len(floats), self.actions, device=floats.device), torch.full((len(floats), 8), 0.125, device=floats.device)
 
 
 def load(path, L, text):
@@ -62,10 +62,10 @@ def load(path, L, text):
     return net_of(sd, L, text).cuda().eval()
 
 
-def play(who, out, guides="../guides"):
+def play(who, out):
     """Every game of `who` ({name: path, None for chance, "bot"}) that OUT lacks."""
     L, text = tcarena.layout(), np.load("runs/cardtext.npy")
-    exams, held = Exams(str(HUMAN), guides), {}
+    exams, held = Exams(str(HUMAN)), {}
     some = next(p for p in who.values() if isinstance(p, Path))  # who plays by no network still needs one's shape to be asked by
 
     def of(name):
@@ -86,7 +86,7 @@ def play(who, out, guides="../guides"):
             t, (net, fn) = time.time(), of(name)
             bare = track == "barehand" or who[name] is None
             TACTICS.update(BARE if bare else FULL)
-            exams.book, exams.strange, exams.morrow = book_of(guides, bare), strange, net.morrow is not None
+            exams.strange = strange
             row = {"places": [], "tribes": [], "mains": []}
             for seed in SEEDS:
                 a = exams.arena(kind, GAMES, seed, THREADS)
@@ -106,11 +106,9 @@ def play(who, out, guides="../guides"):
         f = out / f"duel.{a}.{b}.json"
         if f.exists() or (out / f"duel.{b}.{a}.json").exists():
             continue
-        t, ((net, first), (other, second)) = time.time(), (of(a), of(b))
+        t, ((net, first), (_, second)) = time.time(), (of(a), of(b))
         arena = tcarena.Arena(DUELS, 777, LIVE_RULES, once=True, threads=THREADS)
-        arena.set_book(*book_of(guides), 0.0, 0.0, 0.0)
         arena.set_tactics(**TACTICS)
-        arena.set_morrow(net.morrow is not None or other.morrow is not None)
         if who[b] == "bot":
             arena.set_bots([4, 5, 6, 7])
         places = sit(arena, DUELS, net, (first, second))[0]
@@ -167,11 +165,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("nets", nargs="*", help="NAME=NET")
     ap.add_argument("--out", type=Path, default=Path("runs/top4"))
-    ap.add_argument("--guides", default="../guides")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     if args.nets:
-        play({"random": None, "scriptbot": "bot"} | {n: Path(p) for n, p in (x.split("=", 1) for x in args.nets)}, args.out, args.guides)
+        play({"random": None, "scriptbot": "bot"} | {n: Path(p) for n, p in (x.split("=", 1) for x in args.nets)}, args.out)
     for name, x in sorted(board(args.out).items(), key=lambda z: -z[1]["index"]):
         print(f"{name:20} {x['index']:5.1f}  Elo {x.get('elo', '-')} ± {x.get('elo_se', '-')}  " + " ".join(f"{t} {x['tracks'][t]['points']:.1f}" for t in TRACKS) + f"  {x['favourite']} {x['devotion']:.0%}")
 

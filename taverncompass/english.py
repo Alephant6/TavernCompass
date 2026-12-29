@@ -33,9 +33,9 @@ TEXTS = {
     "中立": "Neutral", "全种族": "All tribes", "法术": "Spells", "种族待定": "Tribes not all known yet", "{n} 本随从": "Tier {n}",
 
     # the comp guide (panels/ingame.py)
-    "选阵容": "Comps", "收起": "Close", "AI 自由选": "AI decides", "不选": "None", "攻略": "Guide", "已有核心": "Core owned",
+    "收起": "Close", "攻略": "Guide", "已有核心": "Core owned",
     "没有{tribes}": "no {tribes}", "少 {n} 张": "{n} missing",
-    "全部 {n} 篇 ▾": "All {n} ▾", "换": "change", "选一篇 ▾": "Pick one ▾", "推荐阵容": "Comp guide",
+    "全部 {n} 篇 ▾": "All {n} ▾", "换": "change", "推荐阵容": "Comp guide",
     "有": "Have", "缺": "Need", "刷新": "Refresh", "{p} 出货": "{p} to hit", "不到 1% 出货": "under 1% to hit",
     "本局没有": "Not in lobby", "可能没有": "May be out", "辅助": "Support", "成型": "Timing", "核心": "Core",
 
@@ -89,7 +89,7 @@ TEXTS = {
     "导出了 {n} 条社区数据到 {file}": "Wrote {n} community items to {file}",
     "新加 {n} 条；开着的浮窗一分钟内会用上": "{n} new. A running overlay uses them within a minute",
     "攻略 {n} 篇": "{n} guides", "{comp}：已淘汰（{why}）": "{comp}: retired ({why})", "{comp}：{tier}，{n} 局": "{comp}: {tier}, {n} games",
-    "，初步": ", preliminary", "{comp}：认不出 {names}": "{comp}: names not recognized: {names}",
+    "{comp}：认不出 {names}": "{comp}: names not recognized: {names}",
     "还没有记录到完整对局。": "No complete game recorded yet.", "共 {n} 局，平均排名 {avg}": "{n} games, average place {avg}",
     "场次": "N", "局": "N", "吃鸡": "1st", "选过的卡": "Cards picked", "终局阵容": "Final board",
     "大厅有该种族": "Tribe in lobby", "种族组合（2 局以上）": "Tribe sets (2+ games)",

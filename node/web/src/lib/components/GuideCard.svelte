@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { GuideSummary } from '../types';
 	import { pct, sum } from '../format';
-	import { authorName, guideName, nm, t, ts, words } from '#lib/i18n.ts';
+	import { authorName, guideName, nm, t, ts } from '#lib/i18n.ts';
 	import CardChip from './CardChip.svelte';
 	import PlaceBars from './PlaceBars.svelte';
 	import RatingBadge from './RatingBadge.svelte';
@@ -13,18 +13,17 @@
 <article class="gc panel" class:retired={g.status === 'retired'}>
 	<header>
 		<h3><a href="/guides/{g.id}" class="stretch">{guideName(g.id, g.name)}</a></h3>
-		<RatingBadge tier={g.tier} firm={g.firm} games={g.games} author={g.author_rating} />
+		<RatingBadge tier={g.tier} n={g.n_eff} author={g.author_rating} />
 	</header>
 	<p class="meta">
 		{#each g.tribes as r (r.key)}<span class="tribe">{nm(r.zh)}</span>{:else}<span class="tribe">
 				{t('中立')}
 			</span>{/each}
 		<span>{authorName(g.author)}</span>
-		<span class="num">{g.day.slice(5)}</span>
-		<span class="num" title={t('点赞')}>♥ {g.likes}</span>
+		{#if g.likes}<span class="num" title={t('点赞')}>♥ {g.likes}</span>{/if}
 		{#if g.versions > 1}<span class="num">{t('{n} 版', { n: g.versions })}</span>{/if}
 		{#if role}<span class="role">{role === 'core' ? t('核心') : t('辅助')}</span>{/if}
-		{#if g.status === 'retired'}<span class="gone" title={t('已淘汰，浮窗不再推荐')}>{ts(g.why)}</span>{/if}
+		{#if g.status === 'retired'}<span class="gone">{ts(g.why)}</span>{/if}
 	</p>
 	<div class="cards">
 		{#each g.core as [name, tier] (name)}<CardChip {name} {tier} />{/each}
@@ -36,12 +35,6 @@
 			<span class="num">{t('前四')} <b>{pct(sum(g.places.slice(0, 4)) / followers)}</b></span>
 		{:else}
 			<span class="faint">{t('还没人走过')}</span>
-		{/if}
-		{#if g.final_games}
-			{@const [before, after] = words(t('成型 {n} 局 均第 {x} 名', { n: g.final_games }))}
-			<span class="num final" title={t('终局凑齐六成核心卡的对局和它们的平均名次')}>
-				{before}<b>{g.final_avg?.toFixed(1)}</b>{after}
-			</span>
 		{/if}
 	</footer>
 </article>
@@ -123,9 +116,6 @@
 	footer b {
 		color: var(--color-ink);
 		font-weight: 600;
-	}
-	.final {
-		margin-left: auto;
 	}
 	.faint {
 		color: var(--color-faint);

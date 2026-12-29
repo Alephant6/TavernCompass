@@ -60,56 +60,24 @@
 <section class="intro panel">
 	<div class="pitch">
 		<h1>{t('酒馆战棋的流派攻略和真实对局统计')}</h1>
-		<ul class="dots">
-			<li>{t('攻略由玩家来写、互相改进，评级看走这个流派的人实际打到第几名')}</li>
-			<li>{t('英雄和卡牌的名次统计，来自玩家用酒馆罗盘浮窗匿名上传的对局')}</li>
-			<li>
-				{t(
-					'数据不归任何公司：每个社区站收下的都记成一本签了名的账，谁转手都改不了，每个社区站和浮窗都存着一份'
-				)}
-				<a class="link" href="/nodes">
-					{t('详细')}
-				</a>
-			</li>
-		</ul>
+		<p>{t('浮窗：出牌建议、致命提醒、战斗模拟、对手阵容、攻略提示')}</p>
 	</div>
 	<div class="cta">
 		<Download release={data.release} gold other />
 		<a class="btn" href="/guides">{t('看流派攻略')}</a>
-		<p class="faint">
-			{t('浮窗：出牌建议、致命提醒、战斗模拟、对手阵容、攻略提示')}<br />{t('Windows 和 Mac 版 免费开源')}
-		</p>
 	</div>
 </section>
 
 <section class="head">
-	<div>
-		<p class="eyebrow">{t('社区统计')}</p>
-		<h2 class="h1">{t('英雄')}</h2>
-		{#if data.heroes.builds.length > 1}
-			<p class="src spaced num">
-				<span>{t('新版本的对局还少')}</span><span>
-					{t('也算上了之前 {n} 个版本', { n: data.heroes.builds.length - 1 })}
-				</span>
-			</p>
-		{/if}
-	</div>
+	<h2 class="h1">{t('英雄')}</h2>
 	<div class="tiles panel">
 		<Stat
 			label={t('对局')}
 			value={count(data.heroes.games)}
 			sub={data.heroes.builds.length ? t('游戏版本 {builds}', { builds: list(data.heroes.builds) }) : ''}
 		/>
-		<Stat
-			label={t('英雄')}
-			value={heroes.length}
-			sub={heroes.length ? t('中位数 {n} 局', { n: median }) : ''}
-		/>
-		<Stat
-			label={t('攻略')}
-			value={data.active}
-			sub={data.site.totals.peers ? t('和 {n} 个社区站同步', { n: data.site.totals.peers }) : ''}
-		/>
+		<Stat label={t('英雄')} value={heroes.length} />
+		<Stat label={t('攻略')} value={data.active} />
 	</div>
 </section>
 
@@ -136,15 +104,12 @@
 				{#each COLS as [k, label] (k)}<option value={k}>{label}</option>{/each}
 			</select>
 		</label>
-		{#if median < THIN}<span class="honest">{t('多数英雄不到 {n} 局', { n: THIN })}</span>{/if}
 	</div>
 
 	<div class="panel tablewrap">
 		{#if phone.current}
 			<p class="key spaced">
-				<span>{t('圆点 平均名次')}</span><span>{t('横线 可能范围')}</span><span>{t('左 1 右 8')}</span><span>
-					{t('虚线 4.5')}
-				</span>
+				<span>{t('圆点 平均名次')}</span><span>{t('横线 可能范围')}</span><span>{t('左 1 右 8')}</span>
 			</p>
 			<ul class="hl">
 				{#each rows as h (h.id)}
@@ -202,7 +167,7 @@
 							</td>
 							<td class="n">{pct(h.top4)}</td>
 							<td class="n">{pct(h.first)}</td>
-							<td class="n" title={h.offered ? t('出现在选项里 {n} 次', { n: h.offered }) : ''}>
+							<td class="n" title={h.offered ? t('出现在可选项里 {n} 次', { n: h.offered }) : ''}>
 								{pct(h.pick_rate)}
 							</td>
 							<td class="n dim">{h.games}</td>
@@ -220,18 +185,9 @@
 			{all.length}
 		</button>
 	{/if}
-	<p class="foot-note">
-		{t('名次：一局 8 个英雄都算，上传的人出局时还活着的几家按剩下的名次平均')}
-		{t('选取率：英雄出现在可选项里时被选的比例，不算没解锁的 同一局不会重复计算')}
-	</p>
 {:else}
 	<div class="panel">
-		<Empty title={t('还没有对局数据')}>
-			{t('装上酒馆罗盘浮窗，开着上传（默认开），你打的对局就会算进这里')}
-			<a class="link" href="/nodes">
-				{t('怎么连上本站')}
-			</a>
-		</Empty>
+		<Empty title={t('还没有对局数据')} />
 	</div>
 {/if}
 
@@ -270,41 +226,28 @@
 		min-width: 0;
 	}
 	.intro h1 {
-		margin: 0 0 0.4rem;
+		margin: 0;
 		font-size: 22px;
 		font-weight: 700;
 		letter-spacing: 0.02em;
 		color: var(--color-gold);
 	}
-	.intro ul {
-		margin: 0;
-		display: grid;
-		gap: 0.2rem;
+	.pitch p {
+		margin: 0.3rem 0 0;
 		color: var(--color-dim);
 		font-size: 14px;
 	}
 	.cta {
-		flex: 0 1 340px;
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.5rem;
-	}
-	.cta p {
-		flex-basis: 100%;
-		margin: 0.1rem 0 0;
-		font-size: 12.5px;
+		gap: 0.5rem 0.8rem;
 	}
 	.h1 {
 		margin: 0.1rem 0 0.2rem;
 		font-size: 30px;
 		font-weight: 750;
 		letter-spacing: 0.04em;
-	}
-	.src {
-		margin: 0;
-		color: var(--color-dim);
-		font-size: 13.5px;
 	}
 	.tiles {
 		display: grid;
@@ -343,13 +286,6 @@
 	.sortsel select {
 		width: auto;
 		padding: 0.3rem 0.5rem;
-	}
-	.honest {
-		font-size: 12.5px;
-		color: var(--color-dim);
-		border-left: 2px solid var(--color-gold-soft);
-		padding-left: 0.6rem;
-		white-space: pre;
 	}
 	.tablewrap {
 		padding: 0.25rem 0.5rem;
@@ -443,11 +379,6 @@
 		display: flex;
 		margin: 0.7rem auto 0;
 	}
-	.foot-note {
-		margin: 0.6rem 0.2rem 0;
-		font-size: 12.5px;
-		color: var(--color-faint);
-	}
 	.more {
 		margin-top: 2.25rem;
 	}
@@ -517,9 +448,6 @@
 		.search {
 			max-width: none;
 			flex: 1 1 100%;
-		}
-		.honest {
-			white-space: normal;
 		}
 		.grid {
 			grid-template-columns: 1fr;

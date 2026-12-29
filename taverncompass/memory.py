@@ -20,6 +20,8 @@ import threading
 import time
 from dataclasses import dataclass
 
+from .events import TRIBES
+
 IS_WIN = sys.platform == "win32"
 
 # Unity 6000.3 x64 (UnitySpy's Unity6000_3_x64_PE_Offsets)
@@ -35,10 +37,6 @@ OFF = {
     "array_length": 24, "array_data": 32,  # MonoArray
 }
 GINST = 3  # MonoClassKind of a generic instance (List<int>): its fields are the definition's
-
-# TAG_RACE numbers (python-hearthstone's Race) of the tribes a lobby can draw
-TRIBES = {11: "UNDEAD", 14: "MURLOC", 15: "DEMON", 17: "MECHANICAL", 18: "ELEMENTAL", 20: "BEAST",
-          23: "PIRATE", 24: "DRAGON", 43: "QUILBOAR", 92: "NAGA", 126: "ABERRATION"}
 
 
 class Mono:
@@ -352,7 +350,7 @@ def hearthstone(read, root_domain_fn: int) -> Hearthstone:
 # --- Windows ---
 
 PROCESS_VM_READ = 0x10
-TH32CS_SNAPPROCESS, TH32CS_SNAPMODULE = 0x2, 0x8
+TH32CS_SNAPMODULE = 0x8
 INVALID_HANDLE = ctypes.c_void_p(-1).value
 
 if IS_WIN:
@@ -364,12 +362,10 @@ if IS_WIN:
     kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 
-    class PROCESSENTRY32W(ctypes.Structure):
-        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
-                    ("th32DefaultHeapID", ctypes.c_void_p), ("th32ModuleID", wintypes.DWORD),
-                    ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
-                    ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
-                    ("szExeFile", ctypes.c_wchar * 260)]
+    user32 = ctypes.WinDLL("user32")
+    user32.FindWindowExW.restype = wintypes.HWND
+    user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 
     class MODULEENTRY32W(ctypes.Structure):
         _fields_ = [("dwSize", wintypes.DWORD), ("th32ModuleID", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
@@ -377,39 +373,48 @@ if IS_WIN:
                     ("modBaseAddr", ctypes.c_void_p), ("modBaseSize", wintypes.DWORD),
                     ("hModule", wintypes.HMODULE), ("szModule", ctypes.c_wchar * 256),
                     ("szExePath", ctypes.c_wchar * 260)]
-    kernel32.Process32FirstW.argtypes = kernel32.Process32NextW.argtypes = [
-        wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                    ctypes.POINTER(wintypes.DWORD)]
     kernel32.Module32FirstW.argtypes = kernel32.Module32NextW.argtypes = [
         wintypes.HANDLE, ctypes.POINTER(MODULEENTRY32W)]
 
 
-def _snapshot(kind, pid, entry, first, nxt):
-    h = kernel32.CreateToolhelp32Snapshot(kind, pid)
-    if not h or h == INVALID_HANDLE:
-        return
+def is_game(pid: int) -> bool:
+    h = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION: only its path
+    if not h:
+        return False
     try:
-        e = entry()
-        e.dwSize = ctypes.sizeof(entry)
-        ok = first(h, ctypes.byref(e))
-        while ok:
-            yield e
-            ok = nxt(h, ctypes.byref(e))
+        path = ctypes.create_unicode_buffer(1024)
+        return bool(kernel32.QueryFullProcessImageNameW(h, 0, path, ctypes.byref(wintypes.DWORD(1024)))) and \
+            path.value.lower().endswith("\\hearthstone.exe")
     finally:
         kernel32.CloseHandle(h)
 
 
-def find_pid(exe: str = "Hearthstone.exe") -> int | None:
-    for e in _snapshot(TH32CS_SNAPPROCESS, 0, PROCESSENTRY32W, kernel32.Process32FirstW, kernel32.Process32NextW):
-        if e.szExeFile.lower() == exe.lower():
-            return e.th32ProcessID
+def find_pid() -> int | None:
+    """The Hearthstone on this desktop, by its window: a list of all processes takes 15 ms, this a few microseconds."""
+    hwnd, pid = None, wintypes.DWORD()
+    while hwnd := user32.FindWindowExW(None, hwnd, "UnityWndClass", None):
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if is_game(pid.value):
+            return pid.value
     return None
 
 
 def find_module(pid: int, name: str = "mono-2.0-bdwgc.dll") -> int | None:
-    for e in _snapshot(TH32CS_SNAPMODULE, pid, MODULEENTRY32W, kernel32.Module32FirstW, kernel32.Module32NextW):
-        if e.szModule.lower() == name.lower():
-            return e.modBaseAddr
-    return None
+    h = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid)
+    if not h or h == INVALID_HANDLE:
+        return None
+    try:
+        e = MODULEENTRY32W(dwSize=ctypes.sizeof(MODULEENTRY32W))
+        ok = kernel32.Module32FirstW(h, ctypes.byref(e))
+        while ok:
+            if e.szModule.lower() == name.lower():
+                return e.modBaseAddr
+            ok = kernel32.Module32NextW(h, ctypes.byref(e))
+        return None
+    finally:
+        kernel32.CloseHandle(h)
 
 
 class Process:

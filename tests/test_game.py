@@ -9,7 +9,7 @@ import unittest
 
 from taverncompass import events as ev, pool
 from taverncompass.game import DRAG_SELL, HUM, Tracker, _merged, _minion_input, _play_minions
-from taverncompass.logparse import Entity, PowerLog
+from taverncompass.logparse import Entity, Game, PowerLog
 from taverncompass.panels import between, ingame
 
 from .helpers import (AKAZAMZARAK, AKAZAMZARAK_FOLDER, CONCEDE, CONCEDE_FOLDER, HAND_SCOUT, HAND_SCOUT_FOLDER,
@@ -47,6 +47,14 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(self.g2.lobby_races, ["BEAST", "DEMON", "MECHANICAL", "PIRATE", "QUILBOAR"])
         self.assertEqual(self.g1.confirmed_races, set(self.g1.lobby_races))
         self.assertEqual(self.g2.confirmed_races, set(self.g2.lobby_races))  # a Demon+Naga card adds no Naga
+
+    def test_a_card_of_another_lobby_is_no_sixth_tribe(self):
+        t = Tracker()
+        t.game = ev.BgGame(hero_card="H", confirmed_races={"ABERRATION", "ELEMENTAL", "MECHANICAL", "MURLOC"})
+        t.parser.game = Game()
+        for n, tribe in enumerate(("UNDEAD", "PIRATE"), 1):  # a Pirate of my warband last game
+            t.on_entity(t.parser.game, Entity(n, "X", tags={"BACON_SUBSET_" + tribe: "1"}))
+        self.assertEqual(t.game.lobby_races, ["ABERRATION", "ELEMENTAL", "MECHANICAL", "MURLOC", "UNDEAD"])
 
     def test_tribes_known_during_hero_pick(self):
         # an offered Mech hero is only in the pool when Mechs are: known before any shop

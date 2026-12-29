@@ -10,8 +10,6 @@ description = "Hearthstone Battlegrounds solo-mode simulator (from HSBRSIM's for
 [features]
 # The probe (examples/probe.rs) sees which printed numbers of a card are read.
 watch = []
-# Training plays in worlds whose cards are stronger or weaker than printed (cards.rs `World`).
-worlds = []
 
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }

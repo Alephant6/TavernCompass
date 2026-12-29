@@ -13,9 +13,11 @@ Four things a unit test of one card cannot see:
   life     the hero's Health and Armor each of them cost or gave (cards paid with Health, rewinds).
 Then the fights and the cards that are furthest off. A gap is a lead, not a verdict: fights are random,
 and a trace does not hold everything (what a Timewarped Grave Robber destroyed, say).
-Every one of 18118 actions is as the engine has it (2026-12-27): one that is not is new, look at it.
+Of 24290 actions two are not as the engine has it (2026-12-30), 4f8dc71d turns 11 and 12: what a Polarizing Beatboxer took in by
+Magnetize is one number in the log, so the Health it gains at the end of the turn is not seen. Any other is new, look at it.
 Looked at and left, growth: c3ad9394 turn 7, +10/+10 that no fight gave: Incubation doubled its minion as the next turn began; the same
-of what chance gives then: 6f017114 (a Timewarped Acolyte's Wheel of Yogg-Saron), 9cf35f71 turn 13 (Puzzle Box).
+of what chance gives then: 6f017114 (a Timewarped Acolyte's Wheel of Yogg-Saron), 9cf35f71 turn 13 (Puzzle Box). daa6417a turn 12: a
+Brood of Nozdormu waited for the fight, which that trace does not say. 6ddcfb73 turn 10: a Soul Swap's Attack went.
 Needs sim/ and tools/complab built (cargo build --release).
 """
 from __future__ import annotations

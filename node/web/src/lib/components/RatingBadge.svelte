@@ -1,37 +1,27 @@
 <script lang="ts">
-	import { tierText } from '../format';
-	import { t, ts } from '#lib/i18n.ts';
+	import { NEED } from '../format';
+	import { t } from '#lib/i18n.ts';
 
-	// The learned tier of a comp line ("T1", "T1?" while tentative), or how many games it has
-	// while there are too few for one; the author's own rating only as a faint aside.
+	// The learned tier of a guide, or how far the games go towards one (SampleMeter's NEED); the author's own beside it until then.
 	let {
 		tier,
-		firm,
-		games,
+		n,
 		author = '',
 		large = false
-	}: { tier: string | null; firm: boolean; games: number; author?: string; large?: boolean } = $props();
+	}: { tier: string | null; n: number; author?: string; large?: boolean } = $props();
 </script>
 
 <span class="wrap">
 	{#if tier}
-		<span
-			class="rb"
-			class:large
-			style:--c="var(--color-{tier.toLowerCase()})"
-			title={firm
-				? t('实战评级 {tier}  {n} 局', { tier, n: games })
-				: t('初步评级 {tier}  {n} 局 对局再多些才定级', { tier, n: games })}
-		>
-			<i aria-hidden="true"></i>{tierText(tier, firm)}
+		<span class="rb" class:large style:--c="var(--color-{tier.toLowerCase()})">
+			<i aria-hidden="true"></i>{tier}
 		</span>
 	{:else}
-		<span class="rb thin" class:large title={t('有效局数不到 15，还没有实战评级')}>
-			{t('数据不足')}<span class="n">{games} {t('局', { n: games })}</span>
+		<span class="rb thin" class:large title={t('满 {n} 局给评级', { n: NEED })}>
+			{Math.floor(n)}/{NEED}
+			{t('局', { n: NEED })}
 		</span>
-		{#if author && !large}<span class="author" title={t('作者自己写的评级')}>
-				{t('作者评 {tier}', { tier: ts(author) })}
-			</span>{/if}
+		{#if author && !large}<span class="author">{t('作者评 {tier}', { tier: author })}</span>{/if}
 	{/if}
 </span>
 
@@ -77,10 +67,6 @@
 		background: transparent;
 		color: var(--color-dim);
 		font-weight: 500;
-	}
-	.n {
-		color: var(--color-faint);
-		font-variant-numeric: tabular-nums;
 	}
 	.author {
 		font-size: 12.5px;
