@@ -38,7 +38,7 @@ import torch.nn.functional as F
 import tcarena
 from taverncompass import cards
 
-from .lobbies import HUMAN, LIVE_RULES, REAL_MIN, TACTICS, bend_of, book_of, carried_on, met, on_turns, real_boards
+from .lobbies import ALONE, HUMAN, LIVE_RULES, REAL_MIN, TACTICS, bend_of, book_of, carried_on, met, on_turns, real_boards
 from .model import net_of
 from .play import finish, finite, player
 from .positions import of_games
@@ -53,10 +53,10 @@ MARKS = [6, 8, 10, 12, 14]
 class Exams:
     """The exams, from the real boards in `human` and the guides in `guides`."""
 
-    def __init__(self, human, guides, strange=0.0):
-        self.strange = strange
+    def __init__(self, human, guides, strange=0.0, own=False, morrow=False):
+        self.strange, self.morrow = strange, morrow
         self.train, self.held, everyone = real_boards(human)
-        self.book = book_of(guides)
+        self.book = book_of(guides, own)
         bend = bend_of(human)
         self.opponents = {"fair": met(everyone, seed=2, bend=bend), "unseen": met(self.held, seed=7, bend=bend, least=4),
                           "hard": met(everyone, seed=3, bend=bend, hard=HARD), "start": carried_on(self.held, everyone)}
@@ -69,6 +69,7 @@ class Exams:
         a.set_real_seats(self.opponents[kind], list(range(1, 8)), REAL_MIN)
         a.set_marks(MARKS)
         a.set_strange(self.strange)
+        a.set_morrow(self.morrow)
         a.set_book(*self.book, float(kind in LED), float(kind == "midway"), float(kind == "suited"))
         a.set_tactics(**TACTICS)
         if kind in ("start", "suited"):
@@ -172,7 +173,9 @@ def main():
     for path in args.nets:
         state, t = torch.load(path, map_location="cpu", weights_only=False), time.time()
         net = net_of(state["net"], L, text).cuda().eval()
-        TACTICS.update({**live, **state.get("args", {}).get("tactics", {}), **args.tactics})
+        learnt = state.get("args", {})  # each plays as it learnt to: with what the program tells it, and what it does for it
+        TACTICS.update({**live, **learnt.get("tactics", {}), **(ALONE if learnt.get("own") else {}), **args.tactics})
+        exams.book, exams.morrow = book_of(args.guides, learnt.get("own", False)), net.morrow is not None
         for kind in args.kinds:  # the seeds of a kind at once: more at a time only take more memory
             got = exams.sit(net, player(net), L, [kind], args.seeds, args.games, args.threads)[kind]
             out = summary(*zip(*got.values()), book=json.loads(exams.book[0]) if kind in LED else None)

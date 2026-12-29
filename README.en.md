@@ -53,7 +53,7 @@ The advice comes from a neural network, not from a table:
 - Before each piece of advice it tries the candidate moves a few steps ahead, using only what you can see.
 - Each patch has its own version of the rules. The overlay tells from the shop which one your server runs.
 
-This is the first beta with a network. Training goes on and stronger ones will follow by automatic update (about 35 MB, fetched only when there is a new one); the right-click menu turns the advice off. It is not always right: tell us in the [issues](https://github.com/lihan3238/TavernCompass/issues) when a move looks wrong. Code and notes (in Chinese) are in [`ai/`](ai/README.md).
+This is the first beta with a network. Training goes on and stronger ones will follow by automatic update (about 35 MB, fetched only when there is a new one); the right-click menu turns the advice off. It is not always right: tell us in the [issues](https://github.com/lihan3238/TavernCompass/issues) when a move looks wrong. Code and notes (in Chinese) are in [`ai/`](ai/README.md). The networks, those of the lines we left too, are on [Hugging Face](https://huggingface.co/TavernCompass).
 
 ## Community: no central server
 

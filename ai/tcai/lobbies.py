@@ -22,6 +22,7 @@ HUMAN = DATA / "human" / RULES
 # What the overlay adds to the logits besides the comp's (sim/src/tactics.rs LIVE): the seats that play
 # by the guides play with it too.
 TACTICS = {"gold": 8.0, "hand": 2.0, "target": 100.0, "save": 3.0, "guess": 30.0}
+ALONE = {"gold": 0.0, "hand": 0.0, "save": 0.0}  # of a network that is to find those out itself (tcai.ppo --own)
 
 
 def power(r):
@@ -123,13 +124,14 @@ def stronger(lines, share):
     return "\n".join(json.dumps(r) for _, rs in sorted(turns.items()) for r in sorted(rs, key=power, reverse=True)[:max(1, round(len(rs) * share))])
 
 
-def book_of(folder):
-    """(the guides a seat can pick, what the others play by) for Arena.set_book, as the overlay sends them to bgsim."""
+def book_of(folder, own=False):
+    """(the guides a seat can pick, what the others play by) for Arena.set_book, as the overlay sends them to bgsim. `own`: no pace is
+    leant on the others, who go up a tier when they think best (tcai.ppo --own)."""
     from taverncompass.guides import GuideBook
     from taverncompass.sim import comp_request
     b = GuideBook(Path("/nonexistent"), builtin=Path(folder))
     b.refresh()
-    return json.dumps([comp_request(c) for c in b.comps if len(c.core) > 1]), json.dumps(comp_request(None))
+    return json.dumps([comp_request(c) for c in b.comps if len(c.core) > 1]), json.dumps(comp_request(None) | ({"level": 0.0, "refresh": 0.0} if own else {}))
 
 
 def families_of(lines, book):

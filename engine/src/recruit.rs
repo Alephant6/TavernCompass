@@ -2613,7 +2613,7 @@ impl Game {
 
     /// Whatever waited for the choices answered by now (`Waiting`): the oldest of the innermost first, and what
     /// it leaves waiting itself before the others. Then the turn a visit to the Timewarp held up.
-    fn go_on(&mut self, p: PlayerId) {
+    pub(crate) fn go_on(&mut self, p: PlayerId) {
         let due = std::mem::take(&mut self.players[p].spend_due); // comes last
         loop {
             let pl = &mut *self.players[p];

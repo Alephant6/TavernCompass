@@ -211,11 +211,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // Patient Scout: when sold, Discover a minion of Tier 1 + turns on the board (golden: two).
         // It doesn't improve in the hand: a card only acts there when its text says "in your hand".
+        // It does so as the turn ends: in 32 real turns that opened with a choice, or a visit to the Timewarp, it had improved
+        // before, where what is set anew each turn had not; and a Drakkari Enchanter doubles it (Sr. Scout, Tier 2 to 6 in one turn).
         (
             "BG24_715",
             Script {
-                start_of_turn: Some(|c, me| {
-                    if let Some(m) = c.find_any_mut(me.eid) {
+                end_of_turn: Some(|c, me| {
+                    if let Some(m) = c.minion_mut(me.eid) {
                         m.counter = m.counter.saturating_add(1);
                     }
                 }),

@@ -40,8 +40,8 @@ import torch.nn.functional as F
 
 import tcarena
 from .exam import KINDS, LED, Exams, as_players, summary
-from .lobbies import HUMAN, LIVE_RULES, TACTICS, arenas, bend_of, families_of
-from .model import UTILITY, critic_of, expected_utility, net_of
+from .lobbies import ALONE, HUMAN, LIVE_RULES, TACTICS, arenas, bend_of, families_of
+from .model import DEED, LATER, UTILITY, critic_of, deed_of, expected_utility, net_of
 from .positions import Positions, of_games
 from .play import SPENT, Rows, Turns, compiled, finish, finite, player, tick, tokens_for
 from .run import begin, print_to
@@ -51,7 +51,7 @@ TIER_TURNS = [8, 10]  # the tavern tiers a log line reports
 SIZE_TURNS = [8, 10, 12, 14]  # and the boards, in doublings
 GROWTH_FIRST = 8  # iterations in which the value of --growth learns alone
 BUY = 8  # the first of the eight purchases among the actions (engine/src/actions.rs)
-ADDED = ("words", "heed", "goal", "worth", "copies", "gift", "more", "grown", "tally", "seen", "theirs")  # the inputs sim/src/comp.rs observe adds, and the head of --heed, what is written on the cards
+ADDED = ("words", "heed", "goal", "worth", "copies", "gift", "more", "grown", "tally", "seen", "theirs", "morrow", "dawn")  # the inputs sim/src/comp.rs observe adds, and the head of --heed, what is written on the cards
 
 
 class Batch:
@@ -59,12 +59,14 @@ class Batch:
 
     COLUMNS = {"floats": torch.float16, "cards": torch.int16, "mask": torch.bool, "action": torch.uint8, "logp": torch.float32,
                "bias": torch.float16, "adv": torch.float32, "ret": torch.float32, "heed": torch.float32,
-               "place": torch.uint8, "damage": torch.uint8, "stray": torch.bool}
+               "place": torch.uint8, "damage": torch.uint8, "stray": torch.bool, "later": torch.float32, "did": torch.float32}
 
     def __init__(self, rows, net, even=0.0):
         """`even`: every turn's advantages are divided by this power of how far they spread: of the late turns the luck is three times as large."""
         self.n, self.rows = rows.n, rows
-        self.of = {k: rows[k] for k in self.COLUMNS if k not in rows.SEEN}
+        self.of = {k: rows[k] for k in self.COLUMNS if k not in rows.SEEN and k not in ("later", "did")}
+        self.of["did"] = np.stack([rows[f"did{i}"] for i in range(DEED)], 1)
+        self.of["later"] = np.stack([*(rows[k] for k in ("size", "size2", "size4")), *(rows[k] / 10 for k in ("life1", "life2", "life4"))], 1)  # model.LATER
         self.of["stray"] = self.of["stray"].astype(bool)
         self.value = rows["value"]
         self.tokens = np.empty(self.n, np.uint8)
@@ -89,7 +91,7 @@ class Feed:
     """Sends rows of a batch to the card ahead of the learner: gathered by a few threads into pinned memory."""
 
     def __init__(self, rows, L, ahead=24):
-        shape = {"floats": (L["OBS_FLOATS"],), "cards": (L["OBS_CARDS"],), "mask": (L["N_ACTIONS"],), "bias": (L["N_ACTIONS"],)}
+        shape = {"floats": (L["OBS_FLOATS"],), "cards": (L["OBS_CARDS"],), "mask": (L["N_ACTIONS"],), "bias": (L["N_ACTIONS"],), "later": (LATER,), "did": (DEED,)}
         self.slots = [({k: torch.empty(rows, *shape.get(k, ()), dtype=t).pin_memory() for k, t in Batch.COLUMNS.items()}, torch.cuda.Event())
                       for _ in range(ahead)]
         self.pool = ThreadPoolExecutor(6)
@@ -116,7 +118,7 @@ class Feed:
             x = {k: v.to("cuda", non_blocking=True) for k, v in here.items()}
             event.record()
             yield (finite(x["floats"]), x["cards"].long(), x["mask"], x["action"].long(), x["logp"], x["bias"].float(), x["adv"], x["ret"], x["heed"],
-                   x["place"].long() - 1, x["damage"].long(), x["stray"])
+                   x["place"].long() - 1, x["damage"].long(), x["stray"], x["later"], x["did"])
 
 
 class Practice:
@@ -212,6 +214,18 @@ def main():
     ap.add_argument("--growth", type=float, default=0.0, help="what every doubling of its board's stats counts for a seat, beside a placement worth 1 to -1, by a value "
                     "of its own that first learns alone for some iterations (Arena.set_growth)")
     ap.add_argument("--growth-until", type=int, default=0, help="the iteration by which that has fallen to nothing, evenly over the half before it (0: it stays)")
+    ap.add_argument("--later", type=float, default=0.0, help="weight of foretelling, at every decision, the seat's board one, two and four turns on and the life it will have "
+                    "then: what a move is for is seen long before the placement (KataGo learnt 1.65 times as fast by foretelling who will own each point, 1902.10565)")
+    ap.add_argument("--does", type=float, default=0.0, help="weight of foretelling what each action does, to the board, the Gold and the hand, now and by the next turn: the engine's own "
+                    "answer, at every step and without luck, so that what a card is for is known before what it is worth")
+    ap.add_argument("--school", type=float, default=0.0, help="share of the network's seats that are given one to three minions on some turn, cards that go together or any at all, of every Tier "
+                    "(Arena.set_school): each card is played before the policy has learnt to pass it by")
+    ap.add_argument("--holds", type=float, default=0.0, help="share of the turns on which a seat begins to keep one of its cards for one to four turns, up to six if it gets better with time, whatever its policy would do "
+                    "(Arena.set_holds): what is always sold at once never shows what it would have become")
+    ap.add_argument("--morrow", action="store_true", help="show the network what the next turn makes of its cards if this one ended now (sim/src/grown.rs morrow): what the engine can work "
+                    "out it need not guess from the text: a Scout that will offer a higher Tier, the Gold to come, the board after its end of turn effects")
+    ap.add_argument("--own", action="store_true", help="the program does not lean on the policy for what can be learnt: no pace for going up a tier, nothing for Gold to be gained, a full hand "
+                    "or a free Refresh kept; what it works out by fighting (whom a buff goes to) and what is known of the next opponent stay")
     ap.add_argument("--text", default="runs/cardtext.npy")
     ap.add_argument("--strange", type=float, default=0.0, help="share of the cards whose number the networks do not see, others in every game: they are "
                     "to play them by what is written on them, as they must those of a new patch (Arena.set_strange)")
@@ -286,6 +300,8 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     args = begin(ap)
     TACTICS.update(args.tactics)
+    if args.own:
+        TACTICS.update(ALONE)
 
     run = Path(args.run)
     torch.backends.cuda.matmul.allow_tf32 = True
@@ -300,6 +316,22 @@ def main():
             d = sd["card.weight"].shape[1]
             sd.update({"heed.0.weight": sd["damage.0.weight"].clone(), "heed.0.bias": sd["damage.0.bias"].clone(),
                        "heed.2.weight": torch.zeros(1, d, device="cuda"), "heed.2.bias": torch.zeros(1, device="cuda")})
+    if args.later:
+        for sd in (state[k] for k in ("net", "raw") if k in state and "later.0.weight" not in state[k]):
+            d = sd["card.weight"].shape[1]
+            sd.update({"later.0.weight": sd["damage.0.weight"].clone(), "later.0.bias": sd["damage.0.bias"].clone(),
+                       "later.2.weight": torch.zeros(LATER, d, device="cuda"), "later.2.bias": torch.zeros(LATER, device="cuda")})
+    if args.morrow:
+        for sd in (state[k] for k in ("net", "raw") if k in state and "morrow.weight" not in state[k]):
+            d = sd["card.weight"].shape[1]
+            sd.update({"morrow.weight": torch.zeros(d, L["MORROW_F"], device="cuda"), "dawn.weight": torch.zeros(d, L["MORROW_P"], device="cuda")})
+    if args.does:
+        for sd in (state[k] for k in ("net", "raw") if k in state and "does.0.0.weight" not in state[k]):
+            d = sd["card.weight"].shape[1]
+            for i, n in enumerate((8 * DEED, 2 * DEED)):
+                sd.update({f"does.{i}.0.weight": sd["damage.0.weight"].clone(), f"does.{i}.0.bias": sd["damage.0.bias"].clone(),
+                           f"does.{i}.2.weight": torch.zeros(n, d, device="cuda"), f"does.{i}.2.bias": torch.zeros(n, device="cuda")})
+    deeds = deed_of().cuda()
     it = state.get("iteration", 0)
     if args.iterations and it >= args.iterations:
         raise SystemExit(f"{run} is at round {it}: nothing to do up to --iterations {args.iterations}")
@@ -321,7 +353,7 @@ def main():
             o.load_state_dict(s)
 
     UTILITY.copy_(UTILITY * (1 - args.win) + args.win * torch.tensor([1.0] + [-1.0] * 7))  # expected_utility's too
-    exams = Exams(args.human, args.guides)
+    exams = Exams(args.human, args.guides, own=args.own, morrow=args.morrow)
     kinds = arenas(exams.train, bend_of(args.human), exams.book, args.games, args.real_games, args.groups, args.gifts,
                    args.starts, args.starts_top, args.starts_turns, args.lam, args.value_lam, args.seed + 1000 * it, args.threads, args.players, args.vary, args.hard, args.guided, args.midway, args.suited,
                    args.whole, args.whole_hard)
@@ -330,6 +362,10 @@ def main():
         a.set_utility(UTILITY.tolist())
         a.set_stray(args.stray)
         a.set_strange(args.strange)
+        a.set_holds(args.holds)
+        a.set_morrow(args.morrow)
+        if args.school:
+            a.set_school(args.school, json.dumps(families_of(exams.train, exams.book)))
         if args.without:
             a.set_without(args.without[0], float(args.without[1]))
     if args.twins[0]:
@@ -375,7 +411,7 @@ def main():
         """The policy's loss (the first half of the rows), the value heads' (the rest) and their parts. With a critic
         the values are its own business, and the network's are read off without moving what the policy stands on."""
         h = len(batch[0]) // 2
-        f, c, m, action, logp0, bias, adv, ret, heed, place, dmg, stray = batch
+        f, c, m, action, logp0, bias, adv, ret, heed, place, dmg, stray, later, did = batch
         foretold = lambda name, v, d: {  # noqa: E731
             f"{name}vl": F.cross_entropy(v.float(), place[h:], label_smoothing=args.place_smoothing),
             f"{name}tl": F.mse_loss(expected_utility(v.float()), ret[h:]), f"{name}dl": F.cross_entropy(d.float(), dmg[h:])}
@@ -388,17 +424,26 @@ def main():
                 loss = loss + weigh(s, "c")
                 if not policy:
                     return loss, s
-                logits, (v, d, k) = train_fn(f[:h], c[:h], tokens)[0], heads_fn(f[h:], c[h:], tokens)
+                logits, (v, d, k), z = train_fn(f[:h], c[:h], tokens)[0], heads_fn(f[h:], c[h:], tokens), None
+                told = None
             else:
-                logits, v, d, k = train_fn(f, c, tokens)
+                logits, v, d, k, z, told = train_fn(f, c, tokens)
                 with torch.no_grad():  # how far the policy moved, over decisions like any other
                     r = F.log_softmax((logits[h:].float() + bias[h:]).masked_fill(~m[h:], -1e9), -1).gather(1, action[h:, None]).squeeze(1) - logp0[h:]
                     s["moved"] = ((r.exp() - 1 - r) * ~stray[h:]).mean()
-                logits, v, d, k = logits[:h], v[h:], d[h:], k[h:]
+                logits, v, d, k, z = logits[:h], v[h:], d[h:], k[h:], z[h:]
             if args.heed or args.growth:  # with --heed only the seats that play by a guide
                 led = heed[h:].isfinite()
                 s["heedl"] = ((k.float() - heed[h:].nan_to_num()).square() * led).sum() / led.sum().clamp(min=1)
                 loss = loss + args.value[1] * s["heedl"]
+            if args.later and z is not None:
+                there = later[h:].isfinite()  # not past the game's end
+                s["laterl"] = (F.huber_loss(z.float(), later[h:].nan_to_num(), reduction="none") * there).sum() / there.sum().clamp(min=1)
+                loss = loss + args.later * s["laterl"]
+            if args.does and told is not None:
+                says, there = told[h:].float().gather(1, deeds[action[h:].long()][:, None, None].expand(-1, 1, DEED)).squeeze(1), did[h:].isfinite()
+                s["doesl"] = (F.huber_loss(says, did[h:].nan_to_num(), reduction="none") * there).sum() / there.sum().clamp(min=1)
+                loss = loss + args.does * s["doesl"]
             with torch.no_grad():
                 lm = magnet_fn(f[:h], c[:h], tokens)[0]
         bias, m, action, logp0, adv = (x[:h] for x in (bias, m, action, logp0, adv))

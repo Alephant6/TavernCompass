@@ -18,6 +18,7 @@ use hsbg_engine::state::{Item, Pending};
 use hsbg_engine::types::Kw;
 use serde_json::{Value, json};
 
+use crate::grown;
 use crate::comp::{Comp, observe};
 use crate::recruit::{Built, Snapshot, build};
 
@@ -147,7 +148,10 @@ fn finish(b: &Built, a: &Value, first: usize, seed: u64) -> Result<Done, &'stati
         if !mask[x] {
             return Err("illegal in the engine");
         }
-        steps.push((observe(&g, 0, Some(&Comp::pace())), mask, x));
+        let mut o = observe(&g, 0, Some(&Comp::pace()));
+        let at = o.floats.len() - grown::MORROW;
+        grown::morrow(&g, 0, &mut o.floats[at..]);
+        steps.push((o, mask, x));
         if g.apply_index(0, x).is_err() {
             return Err("refused by the engine");
         }

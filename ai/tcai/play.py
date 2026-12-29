@@ -70,7 +70,7 @@ class Answer(torch.nn.Module):
 
     def forward(self, floats, cards, tokens):
         floats = finite(floats)
-        logits, v, _, heed = self.net(floats, cards.long(), tokens)
+        logits, v, _, heed, *_ = self.net(floats, cards.long(), tokens)
         if self.critic:
             v = self.critic(floats, cards.long(), tokens)[1]
         return logits.float(), torch.cat([F.softmax(v.float(), -1), heed.float()[:, None]], 1)
@@ -203,7 +203,7 @@ class Rows:
 
     SEEN = {"floats": np.float16, "cards": np.int16, "mask": bool, "bias": np.float16}
     ONE = {"turn": np.uint8, "action": np.uint8, "logp": np.float32, "value": np.float32, "adv": np.float32, "ret": np.float32, "heed": np.float32, "place": np.uint8,
-           "size": np.float32, "damage": np.uint8, "stray": np.uint8}
+           "size": np.float32, "size2": np.float32, "size4": np.float32, "life1": np.float32, "life2": np.float32, "life4": np.float32, **{f"did{i}": np.float32 for i in range(5)}, "damage": np.uint8, "stray": np.uint8}
 
     def __init__(self, room, L):
         self.n, self.kept = 0, tcarena.Kept()

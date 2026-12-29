@@ -399,11 +399,12 @@ fn counter_for(g: &mut Game, p: usize, x: &Minion, data: &[i32], set: fn(&mut Mi
 /// tells the count. The log has no tag for the Ballers' and this turn's Tavern spells (Ambitious Recruit
 /// gave +84/+84 and was read as +6/+6, 2026-12-24), and an opponent's board comes without its tags.
 type Count = fn(&mut PlayerStats) -> &mut i32;
-const COUNTED: [(&str, Count); 8] = [
+const COUNTED: [(&str, Count); 9] = [
     ("BG31_816", |s| &mut s.baller_bonus),
     ("BG31_818", |s| &mut s.baller_bonus),
     ("BG36_181", |s| &mut s.baller_bonus),
     ("BG37_864", |s| &mut s.tavern_spells_cast_turn),
+    ("BG34_Giant_205", |s| &mut s.tavern_spells_cast_turn),
     ("BG37_330", |s| &mut s.tavern_spells_cast),
     ("BG37_014", |s| &mut s.elementals_played),
     ("BG36_344", |s| &mut s.golden_played),
@@ -867,6 +868,8 @@ mod tests {
     fn a_count_the_log_has_no_tag_for_is_read_from_a_card_that_shows_it() {
         let (g, un) = with("BG37_864", &[84, 84, 0, 0]);
         assert_eq!((g.players[0].stats.tavern_spells_cast_turn, un.len()), (13, 0));
+        let (g, un) = with("BG34_Giant_205", &[18, 18, 0, 0]);
+        assert_eq!((g.players[0].stats.tavern_spells_cast_turn, un.len()), (5, 0));
         for (card, data) in [("BG31_818", [0, 4, 0, 0]), ("BG31_816_G", [8, 0, 0, 0]), ("BG36_181", [8, 8, 0, 0])] {
             let (g, un) = with(card, &data);
             assert_eq!((g.players[0].stats.baller_bonus, un.len()), (3, 0), "{card}");

@@ -1204,6 +1204,20 @@ fn fishbait_is_attacked_in_the_tavern_and_rewards_the_killer() {
 }
 
 #[test]
+fn scouts_improve_as_the_turn_ends_twice_beside_a_drakkari() {
+    // A Sr. Scout beside a Drakkari Enchanter went from Tier 2 to 6 in one turn of a real game.
+    for id in ["BG24_715", "BG24_715_G", "BG37_Giant_895", "BG34_Giant_333"] {
+        for doubled in [false, true] {
+            let mut g = game(84);
+            let board = if doubled { vec![id, "BG26_ICC_901"] } else { vec![id] };
+            set_board(&mut g, 0, &board);
+            end_all(&mut g);
+            assert_eq!(g.players[0].board[0].counter, 1 + doubled as i32, "{id} doubled {doubled}");
+        }
+    }
+}
+
+#[test]
 fn patient_scout_improves_each_turn_on_the_board_only() {
     let mut g = game(83);
     g.cfg.triple_copies = 99;

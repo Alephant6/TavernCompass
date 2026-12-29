@@ -1246,12 +1246,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // Timewarped Sr. Scout: when you sell this, Discover a Tier 2 minion with a Dark Gift
-        // (golden: 2); the tier improves each turn.
+        // (golden: 2); the tier improves as each turn ends (see Patient Scout).
         (
             "BG37_Giant_895",
             Script {
-                start_of_turn: Some(|c, me| {
-                    if let Some(m) = c.find_any_mut(me.eid) {
+                end_of_turn: Some(|c, me| {
+                    if let Some(m) = c.minion_mut(me.eid) {
                         m.counter = m.counter.saturating_add(1);
                     }
                 }),

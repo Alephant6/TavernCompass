@@ -292,8 +292,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 }),
                 // "At end of turn, give a friendly minion of each type +3/+3. (Improved by each
                 // Tavern spell you've cast this turn!)"
-                shown: Some(|_, sh| {
-                    let k = sh.g().saturating_mul(1 + sh.counter());
+                shown: Some(|c, sh| {
+                    let n = c.player_ref(sh.side).map_or(0, |p| p.stats.tavern_spells_cast_turn);
+                    let k = sh.g().saturating_mul(1 + n);
                     vec![sh.num(0) * k, sh.num(1) * k]
                 }),
                 ..E
@@ -558,8 +559,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_Giant_333",
             Script {
-                start_of_turn: Some(|c, me| {
-                    if let Some(m) = c.find_any_mut(me.eid) {
+                end_of_turn: Some(|c, me| {
+                    if let Some(m) = c.minion_mut(me.eid) {
                         m.counter = m.counter.saturating_add(me.g());
                     }
                 }),

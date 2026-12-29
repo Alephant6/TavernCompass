@@ -16,6 +16,7 @@
 | `tcai/human.py`、`calibrate.py` | 真实对局变成样本和阵容（`boards.jsonl`）；按真实遇到的强弱校准对手 |
 | `tcai/grow.py`、`cardtext.py`、`export.py` | 换网络大小（`--exact`：旧权重放进大的，打法不变）；牌面写的东西；导出给 `bgsim` |
 | `tcai/run.py`、`same.py` | 一个名字只归一次训练；证明提速没改变对局 |
+| `tcai/hub.py` | 把一次训练打成公开用的文件夹，或把公开的变回存档 |
 | `tcai/aim.py` | 不用练就能量：价值网络分不分得清同一回合里的先后两步（`--values`，很准）；每种 λ、每种挑样本的办法算出的更新方向有多准（要很多数据，还分不出高下） |
 | `tcai/truth.py` | 动作的真值表：拿不准的决策，头两个动作在同样的随机数下各打到底一百多局，看真差多少名、网络的估值认不认得出 |
 | `tcai/mine.py`、`audit.py` | 攻略用 |
@@ -48,6 +49,7 @@
 6. **试用**：`tcai.export` 导出到 `ai/runs/advisor-名字.safetensors`，`--check` 核对 `bgsim` 和 PyTorch（训练框架）的输出一致。两局之间用 `TC_NET=那个文件 tools/remote/deploy.sh --restart` 只装到维护者自己的浮窗，看 `error.log`，打几局后看 `tools/followed.py`（照建议打的真实对局名次）：**这才是网络有没有用的标准**。
 7. **发布**：放到 `ai/advisor.safetensors`（`tools/release.py` 只从这里取，试用的不放），再发版。
 8. **记录**：结论写进 EXPERIMENTS.md。
+9. **公开放下的路线**：放弃的、被换下的网络连同对照放上 [Hugging Face](https://huggingface.co/TavernCompass)（发布模型的网站）：`bg-recruit-18m` 是目前最强的和随浮窗发布的，`bg-recruit-lines` 是放下的各条。`python3 -m tcai.hub give 存档 文件夹 --run runs/名字 --set line=名字 parent=起点 round=轮数 result=结果 tried=试了什么` 打包（会去掉路径这类只属于本机的参数），上传以后在那边的 README 里加一行。玩家的对局不公开。正在练的主线放下以后才公开。社区在上面做出更强的，就学过来或者换线。
 
 ## 改动要守住的
 

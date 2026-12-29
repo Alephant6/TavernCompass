@@ -56,8 +56,8 @@ use std::sync::{Arc, Mutex};
 
 use half::f16;
 use half::slice::HalfFloatSliceExt;
-use hsbg_engine::actions::{A_ACTIVATE, A_BUY, A_CANCEL, A_CHOOSE, A_END, A_MOVE, A_PLAY, A_SELL, N_ACTIONS, N_BOARD};
-use hsbg_engine::cards::{CardId, db};
+use hsbg_engine::actions::{A_ACTIVATE, A_BUY, A_CANCEL, A_CHOOSE, A_END, A_MOVE, A_PLAY, A_SELL, N_ACTIONS, N_BOARD, N_HAND, N_POS};
+use hsbg_engine::cards::{CardId, CardKind, db};
 use comp::{NET_CARDS, NET_FLOATS, choices, observe};
 use packed::Packed;
 use hsbg_engine::setup::Zone;
@@ -158,6 +158,18 @@ struct Rec {
     forced: bool,
     /// How far the guide it plays by was foretold to be kept to (`Arena::set_heed`); none when it plays by none.
     heed: Option<f32>,
+    /// What it did, as told by the seat's next decision of the turn (`stand`); no number when there was none.
+    did: [f32; DEED],
+}
+
+/// How a seat stands, for `Rec::did`: the stats of its board, its Gold, its cards in hand, and, where it is told of them (`set_morrow`), the stats of the
+/// board that fights if the turn ends now and the next turn's Gold.
+const DEED: usize = 5;
+
+fn stand(g: &Game, p: usize, floats: &[f16]) -> [f32; DEED] {
+    let (pl, dawn) = (&g.players[p], &floats[NET_FLOATS - grown::MORROW_P..]);
+    let all = pl.board.iter().map(|m| m.atk as i64 + m.hp as i64).sum::<i64>() as f32;
+    [all, pl.gold as f32, pl.hand.len() as f32, dawn[0].to_f32(), dawn[1].to_f32()]
 }
 
 /// A game that goes on from another's position, to see what an action there comes to (`Arena::branch`).
@@ -285,6 +297,40 @@ struct Slot {
     /// While a turn of it is played twice, and of the turns that were: what came after the turn for the other one.
     half: Option<Half>,
     twinned: Vec<(u32, f32)>,
+    /// Per seat: its last decision kept (its place in `recs`), the turn, and how it stood then (`stand`).
+    stood: [Option<(usize, u32, [f32; DEED])>; SEATS],
+    /// Per seat: the turn it is given cards on, to learn what they are for, and the draw of which (`set_school`).
+    kit: [Option<(u32, u64)>; SEATS],
+    /// Per seat: the card it keeps for now, whatever its policy would do with it (`Arena::set_holds`).
+    held: [Option<Hold>; SEATS],
+}
+
+/// A card a seat neither sells nor plays before turn `until`: a minion by its entity, wherever it is, a spell by its place in hand.
+#[derive(Clone, Copy)]
+struct Hold {
+    entity: u32,
+    until: u32,
+}
+
+/// `keeps` of a card that gets better with time.
+const GROWS: u64 = 6;
+
+/// How much likelier a card is to be the one that is kept: its text says that it gets better with time, or it is a spell, which is lost by using it.
+fn keeps(item: &Item) -> u64 {
+    let text = &db().get(item.card()).text;
+    if ["every turn", "each turn", "in your hand"].iter().any(|x| text.contains(x)) { GROWS } else if matches!(item, Item::Minion(_)) { 1 } else { 3 }
+}
+
+/// A card of seat `p`, on the board or in hand, to be kept by the draw `r`: for one to four turns, one that gets better with time for up to six
+/// (a Patient Scout bought on turn 2 offers Tier 6 on turn 7; players sell it at once, or when it offers Tier 5 or 6).
+fn to_keep(g: &Game, p: usize, r: u64) -> Option<Hold> {
+    let pl = &g.players[p];
+    let board = pl.board.iter().map(|m| (m.eid, keeps(&Item::Minion(m.clone()))));
+    let hand = pl.hand.iter().map(|h| (h.item.as_minion().map_or(h.hid, |m| m.eid), keeps(&h.item)));
+    let all: Vec<(u32, u64)> = board.chain(hand).collect();
+    let mut at = (r >> 8) % all.iter().map(|x| x.1).sum::<u64>().max(1);
+    let &(entity, likely) = all.iter().find(|x| if at < x.1 { true } else { at -= x.1; false })?;
+    Some(Hold { entity, until: g.turn as u32 + 1 + (r & 0xFF) as u32 % if likely == GROWS { 6 } else { 4 } })
 }
 
 /// The game of a recruit snapshot (sim/src/recruit.rs, JSON) with nothing of it lost; none if something would be.
@@ -306,6 +352,7 @@ struct Rules<'a> {
     marks: &'a [u32],
     book: &'a [Arc<comp::Comp>],
     families: &'a [(Arc<comp::Comp>, f32)],
+    kits: &'a [(Arc<comp::Comp>, f32)],
 }
 
 /// A card as a network is told of it: its number, or, if it is a stranger in this game (`Arena::set_strange`), the number past
@@ -340,6 +387,11 @@ impl Slot {
             }
             if self.practises[p] {
                 self.family[p] = family(&self.game, p, rules.families, mix(self.episode ^ self.strange.1, 0xFA31 + p as u64));
+            }
+        }
+        for p in 0..SEATS {
+            if let Some((when, r)) = self.kit[p] && when == turn as u32 && self.follows(p).is_none() && self.game.players[p].alive {
+                school(&mut self.game, p, rules.kits, r);
             }
         }
         if turn == rules.deal_at.0 && let Some(i) = self.deal {
@@ -463,6 +515,27 @@ fn give(g: &mut Game, gifts: &[Option<(u32, u8)>; SEATS]) {
     }
 }
 
+/// Seat `p` is given one to three minions for its hand: of a family of cards that go together, or, in two draws of five, any the pool of its lobby has,
+/// each as likely as the next, whatever their Tier.
+fn school(g: &mut Game, p: usize, kits: &[(Arc<comp::Comp>, f32)], r: u64) {
+    let mut n = (N_HAND - 2).saturating_sub(g.players[p].hand.len()).min(1 + (r % 3) as usize);
+    let there = |g: &Game, c: CardId| g.pool.get(c) > 0;
+    let mut from: Vec<CardId> = match family(g, p, kits, mix(r, 2)).filter(|_| r >> 8 & 0xFF >= 102) {
+        Some(k) => kits[k].0.core.iter().chain(&kits[k].0.support).map(|&c| db().normal_of(c)).filter(|&c| there(g, c)).collect(),
+        None => vec![],
+    };
+    if from.is_empty() {
+        from = db().iter().filter(|d| d.kind == CardKind::Minion && d.normal.is_none() && there(g, d.cid)).map(|d| d.cid).collect();
+    }
+    let mut r = mix(r, 3);
+    while n > 0 && !from.is_empty() {
+        let c = from.swap_remove((r % from.len() as u64) as usize);
+        g.with_recruit(p, |x| x.give_card(0, c));
+        (n, r) = (n - 1, mix(r, 4));
+    }
+    g.flush_hand_queue(p);
+}
+
 /// Seat 0 starts over from a comp's core cards: they are all it has in hand, its board is empty, and
 /// its tavern is at this tier at least.
 fn deal(g: &mut Game, c: &comp::Comp, tier: u8) {
@@ -577,6 +650,8 @@ struct Root {
     floats: Vec<f16>,
     cards: Vec<u16>,
     mask: Vec<bool>,
+    /// Of those the ones it may take while it has to keep a card (`set_holds`).
+    may: Option<Vec<bool>>,
     /// The comp it plays by, and what `set_tactics` adds to its logits.
     comp: Option<Arc<comp::Comp>>,
     bias: Vec<f32>,
@@ -595,6 +670,8 @@ struct Done {
     heed: f32,
     /// The seat's board when the next turn began, as `Slot::size`; no number where it was not there.
     size: f32,
+    /// The same two and four turns on, and its health and armor one, two and four turns on (0 once it is out); no number past the game's end.
+    later: [f32; 5],
 }
 
 /// How far ahead a sample looks: what the surprises of the seat's later decisions count, times this for every decision between
@@ -695,6 +772,13 @@ struct Arena {
     lam: Lambda,
     value_lam: Lambda,
     stray: f32,
+    /// `set_holds`.
+    holds: f32,
+    /// `set_school`.
+    school: f32,
+    kits: Vec<(Arc<comp::Comp>, f32)>,
+    /// `set_morrow`.
+    ahead: bool,
     /// The share of the cards that show no number, on average over the games (`set_strange`).
     strange: f64,
     utility: [f32; SEATS],
@@ -791,6 +875,9 @@ impl Arena {
             trial: None,
             half: None,
             twinned: vec![],
+            held: [None; SEATS],
+            stood: [None; SEATS],
+            kit: if position.is_some() { [None; SEATS] } else { self.pick_kits(s) },
             game,
         }
     }
@@ -903,6 +990,15 @@ impl Arena {
             let r = mix(s, 0x61F7 + p as u64);
             let given = (r % 10_000) as f32 / 10_000.0 < self.gifts && !self.real_seats[p];
             given.then(|| (3 + (r >> 20) as u32 % 8, 1 + (r >> 40) as u8 % 2))
+        })
+    }
+
+    /// The turn on which each seat is given cards in the game of seed `s`, 2 to 9, and the draw of which.
+    fn pick_kits(&self, s: u64) -> [Option<(u32, u64)>; SEATS] {
+        std::array::from_fn(|p| {
+            let r = mix(s, 0x5C40 + p as u64);
+            let given = (r % 10_000) as f32 / 10_000.0 < self.school && !self.real_seats[p];
+            given.then(|| (2 + (r >> 20) as u32 % 8, mix(r, 1)))
         })
     }
 
@@ -1054,8 +1150,11 @@ fn learned(s: &mut Slot, place: [u8; SEATS], tail: Option<f32>, lam: [Lambda; 2]
         let i = hp.iter().position(|x| x.0 == rec.turn as u32);
         let before = i.map_or(last[p], |i| hp[i].1[p]);
         let after = i.and_then(|i| hp.get(i + 1)).map_or(last[p], |x| x.1[p]);
+        let on = |k: usize| i.and_then(|i| size.get(i + k)).map_or(f32::NAN, |x| x.1[p]);
+        let life = |k: usize| i.and_then(|i| hp.get(i + k)).map_or(f32::NAN, |x| x.1[p].max(0) as f32);
+        let later = [on(2), on(4), life(1), life(2), life(4)];
         let size = i.and_then(|i| size.get(i + 1)).map_or(f32::NAN, |x| x.1[p]);
-        Done { placement: place[p], damage: damage_bin(before - after), adv: if rec.forced { 0.0 } else { adv + heed * more }, ret, heed: kept, size, rec }
+        Done { later, placement: place[p], damage: damage_bin(before - after), adv: if rec.forced { 0.0 } else { adv + heed * more }, ret, heed: kept, size, rec }
     };
     recs.into_iter().zip(to).zip(heeded).map(sample).collect()
 }
@@ -1088,6 +1187,10 @@ impl Arena {
             lam,
             value_lam,
             stray: 0.0,
+            holds: 0.0,
+            school: 0.0,
+            kits: vec![],
+            ahead: false,
             strange: 0.0,
             utility: by_place(),
             without: (Races::NONE, 0.0),
@@ -1122,20 +1225,32 @@ impl Arena {
         if self.pace.is_none() {
             return Err(PyValueError::new_err("no pace: call set_book first, a network plays far worse without it"));
         }
-        let rules = Rules { tracks: &self.tracks, starts: &self.starts, deals: &self.deals, deal_at: self.deal_at, marks: &self.marks, book: &self.book, families: &self.families };
+        let rules = Rules { tracks: &self.tracks, starts: &self.starts, deals: &self.deals, deal_at: self.deal_at, marks: &self.marks, book: &self.book, families: &self.families, kits: &self.kits };
         let (book, pace, tac, seed) = (&self.book, &self.pace, &self.tactics, self.seed);
+        let (holds, ahead) = (if self.learn { self.holds } else { 0.0 }, self.ahead);
         let slots = &mut self.slots;
         self.roots = py.detach(|| {
             self.pool.install(|| {
                 slots
                     .par_iter_mut()
-                    .map(|s| {
+                    .enumerate()
+                    .map(|(gi, s)| {
                         if s.over {
                             return vec![]; // it need not have been played to its end
                         }
                         s.advance(&rules);
                         if s.game.is_over() {
                             return vec![];
+                        }
+                        for p in 0..if holds > 0.0 { SEATS } else { 0 } {
+                            if s.acts[p].0 == s.game.turn as u32 || s.follows(p).is_some() || !s.game.needs_action(p) {
+                                continue;
+                            }
+                            // Its first decision of the turn: once a turn, and nothing new while something is kept.
+                            let (turn, r) = (s.game.turn as u32, mix(mix(seed ^ 0x401D, s.episode), (s.game.turn as u64) << 8 ^ p as u64 ^ (gi as u64) << 32));
+                            if s.held[p].is_none_or(|h| h.until <= turn) && ((r >> 40) as f32 / (1u64 << 24) as f32) < holds {
+                                s.held[p] = to_keep(&s.game, p, mix(r, 1));
+                            }
                         }
                         let who: [Option<usize>; SEATS] = std::array::from_fn(|p| s.follows(p));
                         let track = who.map(|k| k.map(|k| &rules.tracks[k]));
@@ -1156,14 +1271,24 @@ impl Arena {
                                     // It keeps them as long as there is another to sell.
                                     (0..board.len()).filter(|&i| of_family(board[i].card, c)).for_each(|i| mask[A_SELL + i] = false);
                                 }
+                                let may = s.held[p].filter(|h| (g.turn as u32) < h.until).map(|h| {
+                                    let (mut may, pl) = (mask.clone(), &g.players[p]);
+                                    (0..pl.board.len()).filter(|&i| pl.board[i].eid == h.entity).for_each(|i| may[A_SELL + i] = false);
+                                    let hand = (0..pl.hand.len()).filter(|&i| pl.hand[i].item.as_minion().map_or(pl.hand[i].hid, |m| m.eid) == h.entity);
+                                    hand.for_each(|i| may[A_PLAY + i * N_POS..A_PLAY + (i + 1) * N_POS].fill(false));
+                                    may
+                                });
                                 let dealt = s.deal.filter(|_| p == 0 && g.turn >= rules.deal_at.0).map(|i| rules.deals[i].clone());
                                 let comp = dealt.or_else(|| s.guide[p].filter(|x| g.turn as u32 >= x.1).map(|x| book[x.0].clone()).or_else(|| pace.clone()));
-                                let o = observe(g, p, comp.as_deref());
+                                let mut o = observe(g, p, comp.as_deref());
+                                if ahead {
+                                    grown::morrow(g, p, &mut o.floats[NET_FLOATS - grown::MORROW..]);
+                                }
                                 let mut bias = vec![0.0; N_ACTIONS];
                                 if !tactics::aims(g, p) {
                                     tactics::lean(tac, g, p, comp.as_deref(), 0, &mut bias, &mask, Spread);
                                 }
-                                Root { seat: p, floats: sight(&o, g, p, track), cards: o.cards.iter().map(|&x| told(x, s.strange)).collect(), mask, comp, bias }
+                                Root { seat: p, floats: sight(&o, g, p, track), cards: o.cards.iter().map(|&x| told(x, s.strange)).collect(), mask, may, comp, bias }
                             })
                             .collect()
                     })
@@ -1234,7 +1359,7 @@ impl Arena {
         let (rows, logits, values, learn) = (&*rows, &*logits, &*values, learn.as_deref());
         let (seed, lam, keep, once, utility) = (self.seed, [self.lam, self.value_lam], self.learn, self.once, self.utility);
         let stray = if keep { self.stray } else { 0.0 };
-        let rules = Rules { tracks: &self.tracks, starts: &self.starts, deals: &self.deals, deal_at: self.deal_at, marks: &self.marks, book: &self.book, families: &self.families };
+        let rules = Rules { tracks: &self.tracks, starts: &self.starts, deals: &self.deals, deal_at: self.deal_at, marks: &self.marks, book: &self.book, families: &self.families, kits: &self.kits };
         let (heed, share) = ((self.heed, self.grows), self.twins.1);
         let slots = &mut self.slots;
         let finished: Vec<(Vec<Done>, Option<[u8; SEATS]>, bool)> = py.detach(|| {
@@ -1263,7 +1388,8 @@ impl Arena {
                                 c.bias(&s.game, r.seat, &mut r.bias, &r.mask);
                             }
                             let l: Vec<f32> = logits[row * N_ACTIONS..(row + 1) * N_ACTIONS].iter().zip(&r.bias).map(|(l, b)| l + b).collect();
-                            let legal = (0..N_ACTIONS).filter(|&a| r.mask[a]);
+                            let may = r.may.as_ref().unwrap_or(&r.mask);
+                            let legal = (0..N_ACTIONS).filter(|&a| may[a]);
                             let draw = keep || s.trial.is_some();
                             let mut action = best(legal.clone().map(|a| (a, l[a] + if draw { gumbel(&mut s.rng) } else { 0.0 })));
                             if let Some(t) = &mut s.trial && legal.clone().count() > 1 {
@@ -1272,7 +1398,7 @@ impl Arena {
                             }
                             let mut strayed = false;
                             if stray > 0.0 && learn.is_none_or(|x| x[first + i] != 0) && (s.rng.next_u64() >> 40) as f32 / (1u64 << 24) as f32 <= stray {
-                                if let Some(a) = other_kind(&l, &r.mask, action, &mut s.rng) {
+                                if let Some(a) = other_kind(&l, may, action, &mut s.rng) {
                                     (action, strayed) = (a, true);
                                 }
                             }
@@ -1280,11 +1406,22 @@ impl Arena {
                             if let Some(a) = s.family[r.seat].and_then(|k| takes(&s.game, r.seat, &rules.families[k].0, &r.mask)) {
                                 (action, strayed, forced) = (a, true, true);
                             }
-                            // A forced move teaches nothing.
-                            if keep && legal.count() > 1 && learn.is_none_or(|x| x[first + i] != 0) {
+                            // A forced move teaches nothing. What a seat does while it has to keep a card is learnt from as if it might have let it go: where
+                            // keeping came out better than the policy's own way, the policy learns to keep.
+                            let now = stand(&s.game, r.seat, &r.floats);
+                            if let Some((i, turn, was)) = s.stood[r.seat].take()
+                                && turn == s.game.turn as u32
+                                && let Some(x) = s.recs.get_mut(i)
+                            {
+                                let step = |d: f32| d.signum() * d.abs().ln_1p();
+                                x.did = std::array::from_fn(|k| step(now[k] - was[k]));
+                            }
+                            if keep && r.mask.iter().filter(|&&m| m).count() > 1 && learn.is_none_or(|x| x[first + i] != 0) {
                                 s.recs.push(Rec { seat: r.seat as u8, turn: s.game.turn as u16, seen: Packed::new(&r.floats, &r.cards, &halves(&r.bias), &r.mask),
                                                   action: action as u8, logp: log_prob(&l, &r.mask, action), value: values[2 * row], stray: strayed, forced,
+                                                  did: [f32::NAN; DEED],
                                                   heed: (heed.1 || s.guide[r.seat].is_some_and(|x| s.game.turn as u32 >= x.1)).then(|| values[2 * row + 1]) });
+                                s.stood[r.seat] = Some((s.recs.len() - 1, s.game.turn as u32, now));
                             }
                             plays.push((r.seat, action));
                         }
@@ -1370,7 +1507,7 @@ impl Arena {
     }
 
     /// Those decisions, into rows `at`.. of `kept`, and of arrays (as bytes): action u8, logp f32, value f32, adv f32, ret f32,
-    /// heed f32 (`set_heed`; NaN without a guide), size f32 (`Done::size`), place u8 (1 to 8), damage u8 (damage_bin), stray u8 (`set_stray`).
+    /// heed f32 (`set_heed`; NaN without a guide), size f32 (`Done::size`), size2, size4, life1, life2, life4 f32 (`Done::later`), did0 to did4 f32 (`Rec::did`), place u8 (1 to 8), damage u8 (damage_bin), stray u8 (`set_stray`).
     fn take(&mut self, kept: &Kept, into: BTreeMap<String, PyBuffer<u8>>, at: usize) -> PyResult<()> {
         let done = std::mem::take(&mut self.done);
         let n = done.len();
@@ -1392,6 +1529,16 @@ impl Arena {
         column!("ret", f32, |d| d.ret);
         column!("heed", f32, |d| d.heed);
         column!("size", f32, |d| d.size);
+        column!("size2", f32, |d| d.later[0]);
+        column!("size4", f32, |d| d.later[1]);
+        column!("life1", f32, |d| d.later[2]);
+        column!("life2", f32, |d| d.later[3]);
+        column!("life4", f32, |d| d.later[4]);
+        column!("did0", f32, |d| d.rec.did[0]);
+        column!("did1", f32, |d| d.rec.did[1]);
+        column!("did2", f32, |d| d.rec.did[2]);
+        column!("did3", f32, |d| d.rec.did[3]);
+        column!("did4", f32, |d| d.rec.did[4]);
         column!("place", u8, |d| d.placement);
         column!("damage", u8, |d| d.damage);
         column!("stray", u8, |d| d.rec.stray as u8);
@@ -1457,6 +1604,29 @@ impl Arena {
             self.restart();
         }
         Ok(unknown)
+    }
+
+    /// At this share of its turns a network's seat of an arena that learns begins to keep one of its cards for some turns (`to_keep`), those that get
+    /// better with time most often: it can neither sell nor play it. What comes of keeping is not to be seen otherwise: a card that is
+    /// always sold at once never shows what it would have become.
+    fn set_holds(&mut self, share: f32) {
+        self.holds = share;
+    }
+
+    /// This share of the network's seats, each game anew, is given one to three minions once, on a turn from 2 to 9: of `families` (a JSON list of comps, as
+    /// `set_book`'s `book`), or any at all, of every Tier. All else is its own to do, and learnt from as ever: so it plays every card, and cards that go
+    /// together, before it has learnt to pass them by, and learns what they are for. Starts the arena's games over.
+    fn set_school(&mut self, share: f32, families: &str) -> PyResult<()> {
+        let read: Vec<serde_json::Value> = serde_json::from_str(families).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        self.kits = read.iter().map(|x| (Arc::new(comp::Comp::from_json(x).0), 1.0)).collect();
+        self.school = share;
+        self.restart();
+        Ok(())
+    }
+
+    /// Whether a network is told what its cards will be when the next turn begins (grown.rs `morrow`); zeros otherwise.
+    fn set_morrow(&mut self, on: bool) {
+        self.ahead = on;
     }
 
     /// How the seats that practised placed in the games that ended: (family, place, whether it went on from a real player's side).
@@ -1762,6 +1932,8 @@ fn layout(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
         ("TALLY_F", grown::TALLY_F),
         ("N_MORE", comp::N_MORE),
         ("THEIRS_F", grown::THEIRS_F),
+        ("MORROW_F", grown::MORROW_F),
+        ("MORROW_P", grown::MORROW_P),
         ("N_ACTIONS", N_ACTIONS),
         ("GLOBAL_F", GLOBAL_F),
         ("N_QUESTS", N_QUESTS),

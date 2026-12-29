@@ -1114,10 +1114,10 @@ fn sr_scout_discovers_from_tier_two_and_two_higher_each_turn_kept() {
             (s.shown.unwrap())(c, &hsbg_engine::script::Shown { side: 0, card: m.card, golden: false, minion: Some(m), data: 0 })
         };
         assert_eq!(shows(c), [2]);
-        (s.start_of_turn.unwrap())(c, me_for(c, 0, eid));
+        (s.end_of_turn.unwrap())(c, me_for(c, 0, eid));
         assert_eq!(shows(c), [4]);
         for _ in 0..3 {
-            (s.start_of_turn.unwrap())(c, me_for(c, 0, eid));
+            (s.end_of_turn.unwrap())(c, me_for(c, 0, eid));
         }
         assert_eq!(shows(c), [6]);
     });

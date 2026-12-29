@@ -58,7 +58,7 @@ class Block(nn.Module):
 
 class Net(nn.Module):
     def __init__(self, L: dict, d: int = 256, layers: int = 6, heads: int = 8, text=None, knows: bool = False, heeds: bool = False,
-                 twice: bool = False, about=None):
+                 twice: bool = False, about=None, foretells: bool = False, morrows: bool = False, loops: int = 0, does: bool = False):
         super().__init__()
         g_in = L["GLOBAL_F"] + L["N_QUESTS"] * L["QUEST_F"] + L["PENDING_KINDS"]
         self.card = nn.Embedding(L["N_CARDS"], d, padding_idx=0)
@@ -95,6 +95,11 @@ class Net(nn.Module):
         self.seen = nn.Parameter(torch.zeros(d))
         self.theirs = nn.Linear(L["THEIRS_F"], d, bias=False)
         nn.init.zeros_(self.grown.weight), nn.init.zeros_(self.tally.weight), nn.init.zeros_(self.theirs.weight)
+        # What the next turn makes of each card on the board and in hand if this one ended now, and of the player (grown.rs
+        # `morrow`): worked out by the engine, for a network that asks for it (tcai.ppo --morrow).
+        self.morrow, self.dawn = (nn.Linear(L["MORROW_F"], d, bias=False), nn.Linear(L["MORROW_P"], d, bias=False)) if morrows else (None, None)
+        if morrows:
+            nn.init.zeros_(self.morrow.weight), nn.init.zeros_(self.dawn.weight)
         # A critic's: the boards the opponents are going to have (ai/arena privy). What the policy learns is measured
         # against a network of its own that knows them (tcai.ppo); the one that plays never sees them.
         self.knows, self.known = (L["NET_FLOATS"], nn.Linear(L["PRIVY_F"], d, bias=False)) if knows else (None, None)
@@ -114,13 +119,26 @@ class Net(nn.Module):
         # How far the guide it plays by will be kept to (tcai.ppo --heed): for learning only.
         self.heed = nn.Sequential(nn.Linear(d, d), nn.SiLU(), nn.Linear(d, 1)) if heeds else None
 
+        # Its board one, two and four turns on, and the life it will have then (tcai.ppo --later): for learning only.
+        self.later = nn.Sequential(nn.Linear(d, d), nn.SiLU(), nn.Linear(d, 2 if loops else LATER)) if foretells else None
+        # Gone through `loops` times by the same few layers, each time further ahead: the first reads the position, the ones after it are told
+        # it again and with it what the next turn brings, and each foretells the board and the life of a time of its own (one, two, four
+        # turns on). Taught by the end alone, passes after the first came to nothing (EXPERIMENTS.md); by the same answer at each, they
+        # are kept from thinking on (2612.21644).
+        self.passes, self.mix = (nn.Parameter(torch.zeros(loops, d)), nn.Parameter(torch.ones(d))) if loops else (None, None)
+        assert not loops or (morrows and foretells and 2 * loops == LATER)
+
+        # What each action will have done (tcai.ppo --does), read off the token it points at as the policy is: for learning only.
+        self.does = nn.ModuleList((nn.Sequential(nn.Linear(d, d), nn.SiLU(), nn.Linear(d, 8 * DEED)), nn.Sequential(nn.Linear(d, d), nn.SiLU(), nn.Linear(d, 2 * DEED)))) if does else None
+
         # Where each segment sits in the flat observation (obs.rs writes them in this order).
         f, c = 0, 0
         self.fs = {}
         for name, n in (("glob", g_in), ("board", 7 * L["MINION_F"]), ("hand", 10 * L["ITEM_F"]),
                         ("shop", 8 * L["ITEM_F"]), ("choice", 16 * L["ITEM_F"]), ("opp", 7 * L["OPP_F"]),
                         ("opp_board", 49 * L["MINION_F"]), ("worth", 7 + 10 + 8 + 16), ("copies", 7 + 10 + 8 + 16), ("goal", L["GOAL_G"]),
-                        ("grown", (7 + 10 + 8 + 16) * L["GROWN_F"]), ("tally", L["TALLY_F"]), ("seen", 7), ("theirs", 7 * L["THEIRS_F"])):
+                        ("grown", (7 + 10 + 8 + 16) * L["GROWN_F"]), ("tally", L["TALLY_F"]), ("seen", 7), ("theirs", 7 * L["THEIRS_F"]),
+                        ("morrow", (7 + 10) * L["MORROW_F"]), ("dawn", L["MORROW_P"])):
             self.fs[name] = (f, f + n)
             f += n
         self.cs = {}
@@ -144,7 +162,11 @@ class Net(nn.Module):
         return cat([ones, cards[:, self.cs["board"][0]:self.cs["choice"][1]] > 0, cards[:, self.cs["opp"][0]:self.cs["opp"][1]] > 0], 1)
 
     def read(self, floats, cards, tokens=N_TOKENS):
-        """The tokens once read, [B, N_TOKENS, d] (zero where nothing is). `tokens`: no row has more of them; the blocks work on that many (22 of the 50 are, on average)."""
+        """The tokens once read, [B, N_TOKENS, d] (zero where nothing is)."""
+        return self.walk(floats, cards, tokens)[0]
+
+    def walk(self, floats, cards, tokens=N_TOKENS):
+        """`read`, and what each pass foretold ([B, LATER]; none without `loops`). `tokens`: no row has more of them; the blocks work on that many (22 of the 50 are, on average)."""
         B = floats.shape[0]
         x = symlog(floats)
         seg = lambda n: x[:, self.fs[n][0]:self.fs[n][1]]  # noqa: E731
@@ -171,26 +193,36 @@ class Net(nn.Module):
         own = own + self.gift((emb(on) * (on > 0).unsqueeze(-1)).sum(2))
         on = cid("more").view(B, 7, -1)
         own = torch.cat([own[:, :7] + self.more((emb(on) * (on > 0).unsqueeze(-1)).sum(2)), own[:, 7:]], 1)
-        h = torch.cat([player[:, None], owned[:, None], own, opp], 1) + self.slot
+        h, brings = torch.cat([player[:, None], owned[:, None], own, opp], 1) + self.slot, None
+        if self.morrow is not None:
+            brings = torch.cat([self.dawn(seg("dawn"))[:, None], h.new_zeros(B, 1, h.shape[-1]), self.morrow(seg("morrow").view(B, 17, -1)), h.new_zeros(B, N_TOKENS - 19, h.shape[-1])], 1)
         keep = self.present(cards)
         if tokens < N_TOKENS:
             keep, at = keep.to(torch.uint8).topk(tokens, 1)
             keep, at = keep.bool(), at.unsqueeze(-1).expand(-1, -1, h.shape[-1])
-            h = h.gather(1, at)
-        for blk in self.blocks:
-            h = blk(h, keep)
+            h, brings = h.gather(1, at), None if brings is None else brings.gather(1, at)
+        told, foretold = h, []
+        if self.passes is None and brings is not None:
+            h = h + brings
+        for i in range(1 if self.passes is None else len(self.passes)):
+            if self.passes is not None:
+                h = h + self.passes[i] + (self.mix * told + brings if i else 0.0)
+            for blk in self.blocks:
+                h = blk(h, keep)
+            if self.passes is not None:
+                foretold.append(self.later(self.norm(h)[:, 0]))
         h = self.norm(h)
         if tokens < N_TOKENS:
             h = h.new_zeros(B, N_TOKENS, h.shape[-1]).scatter(1, at, h)
-        return h
+        return h, torch.stack(foretold, 2).flatten(1) if foretold else None  # the boards, then the lives
 
     def forward(self, floats, cards, tokens=N_TOKENS):
         """floats [B, NET_FLOATS or more], cards [B, OBS_CARDS] (long) -> policy logits [B, 245], value logits [B, 8],
         damage logits [B, DAMAGE_BINS], how far a guide will be kept to, or how much the board will yet grow
-        (tcai.ppo --heed, --growth) [B]."""
-        return self.answer(self.read(floats, cards, tokens))
+        (tcai.ppo --heed, --growth) [B], the seat's later boards and life [B, LATER], what each action will have done (`deeds`)."""
+        return self.answer(*self.walk(floats, cards, tokens))
 
-    def answer(self, h):
+    def answer(self, h, foretold=None):
         B = len(h)
         g, bd, hd, sh, ch = h[:, 0], h[:, 2:9], h[:, 9:19], h[:, 19:27], h[:, 27:43]
         ba = self.board_act(bd)
@@ -203,10 +235,33 @@ class Net(nn.Module):
             torch.einsum("bhd,bkd->bhk", self.mag_h(hd), self.mag_b(bd)).flatten(1) / hd.shape[-1] ** 0.5,
             h.new_zeros(B, 49),  # moves: never chosen
         ], 1)
-        return logits, self.value(g), self.damage(g), self.heeded(g)
+        return logits, self.value(g), self.damage(g), self.heeded(g), self.foresees(g) if foretold is None else foretold, self.deeds(h)
+
+    def deeds(self, h):
+        """[B, 8 + 2 x 41, DEED]: of the fixed actions, then of each own card's two (`deed_of`)."""
+        if self.does is None:
+            return h.new_zeros(len(h), 0, DEED)
+        return torch.cat([self.does[0](h[:, 0]).view(len(h), 8, DEED), self.does[1](h[:, 2:43]).view(len(h), 82, DEED)], 1)
+
+    def foresees(self, g):
+        return self.later(g) if self.later else g.new_zeros(len(g), LATER)
 
     def heeded(self, g):
         return self.heed(g).squeeze(-1) if self.heed else g.new_zeros(len(g))
+
+
+LATER = 6  # ln(1 + stats) of the board one, two and four turns on, and a tenth of the life left then
+
+
+DEED = 5  # what an action did: to the board's stats, the Gold, the cards in hand, the board that fights if the turn ends now, the next turn's Gold (symlog)
+
+
+def deed_of():
+    """[N_ACTIONS]: the row of `Net.deeds` that tells of an action. Board: sell, activate; hand: play, magnetize; shop: buy; choice: choose."""
+    card = lambda token, second=0: 8 + 2 * token + second  # noqa: E731
+    rows = [*range(8), *(card(17 + i) for i in range(8)), *(card(i) for i in range(7)), *(card(i, 1) for i in range(7)), *(card(25 + i) for i in range(16)),
+            *(card(7 + i // 8) for i in range(80)), *(card(7 + i // 7, 1) for i in range(70))]
+    return torch.tensor(rows + [0] * 49)
 
 
 def size_of(sd):
@@ -216,7 +271,8 @@ def size_of(sd):
 
 def net_of(sd, L, text):
     """The network of a checkpoint's weights, of whatever size."""
-    net = Net(L, **size_of(sd), text=text, knows="known.weight" in sd, heeds="heed.0.weight" in sd, twice="blocks.0.again" in sd, about=sd.get("about"))
+    net = Net(L, **size_of(sd), text=text, knows="known.weight" in sd, heeds="heed.0.weight" in sd, twice="blocks.0.again" in sd, about=sd.get("about"), foretells="later.0.weight" in sd, morrows="morrow.weight" in sd,
+              loops=len(sd["passes"]) if "passes" in sd else 0, does="does.0.0.weight" in sd)
     net.load_state_dict(sd)
     return net
 
