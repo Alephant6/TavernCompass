@@ -13,8 +13,13 @@ Four things a unit test of one card cannot see:
   life     the hero's Health and Armor each of them cost or gave (cards paid with Health, rewinds).
 Then the fights and the cards that are furthest off. A gap is a lead, not a verdict: fights are random,
 and a trace does not hold everything (what a Timewarped Grave Robber destroyed, say).
-Of 24290 actions two are not as the engine has it (2026-12-30), 4f8dc71d turns 11 and 12: what a Polarizing Beatboxer took in by
-Magnetize is one number in the log, so the Health it gains at the end of the turn is not seen. Any other is new, look at it.
+Of 57345 actions of 334 games 99 are not as the engine has it (2026-12-30), looked at and left; more than these is new:
+  29 choices   the trace is of a version that does not say what opened the choice (4a42dbe7, 71e9e8aa, dde03f2b, ...), or the clock
+               ran out and the game chose, with all it did besides (42cee85f, 893d09a5);
+  the ends     a Polarizing Beatboxer's own number holds what it took in by Magnetize (4f8dc71d); not explained: 5cf7d04f turn 10,
+               cbb45dec turn 12, d34e3702 turn 14, 9be487e7 turn 17, 9e4772da turns 5 and 7;
+  chance       a Titanic Growth with Balinda has more outcomes than are drawn;
+  one game     each, not explained: 619d93a7, bbb03555 (Undead), a4f5468c (its Sanctify), ca697a3f turn 9 (a sale).
 Looked at and left, growth: c3ad9394 turn 7, +10/+10 that no fight gave: Incubation doubled its minion as the next turn began; the same
 of what chance gives then: 6f017114 (a Timewarped Acolyte's Wheel of Yogg-Saron), 9cf35f71 turn 13 (Puzzle Box). daa6417a turn 12: a
 Brood of Nozdormu waited for the fight, which that trace does not say. 6ddcfb73 turn 10: a Soul Swap's Attack went.

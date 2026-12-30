@@ -614,7 +614,8 @@ fn opened(g: &mut Game, source: CardId, by: &By, doomed: bool, asks: usize, cast
     let spell = |c: CardId| db().get(c).kind.is_spell();
     let cast = |card, hand| {
         let cast = Cast { card, data: 0, target: target.unwrap_or(0), opt: 0, hand, aimed: hand.is_some() };
-        Rest::AfterCast { cast, on_friendly: by.target.as_ref().is_some_and(|t| t.z == "board") }
+        let gains = g.clone().with_recruit(0, |c| c.owed(0, &cast));
+        Rest::AfterCast { cast, on_friendly: by.target.as_ref().is_some_and(|t| t.z == "board"), gains }
     };
     let card = db().find(&by.card);
     let mut rest = vec![];
@@ -630,7 +631,8 @@ fn opened(g: &mut Game, source: CardId, by: &By, doomed: bool, asks: usize, cast
             }
             rest.push(Rest::AfterCard { card: c, hid: 0 });
         }
-        ("buy", Some(c)) if spell(c) => rest.push(cast(c, None)),
+        ("buy", Some(c)) if spell(c) && c == source => rest.push(cast(c, None)), // bought and cast at once
+        ("buy", Some(c)) if spell(c) => {}
         // What it had grown to is not said.
         ("sell", Some(c)) => {
             let d = db().get(c);
@@ -646,6 +648,10 @@ fn opened(g: &mut Game, source: CardId, by: &By, doomed: bool, asks: usize, cast
                     });
                 }
                 let played = g.with_recruit(0, |c| c.minion(eid).cloned().map(|m| c.play_info(0, &m)));
+                if script(source).is_some_and(|s| s.battlecry.is_some() && !s.choose_one) && card == Some(source) {
+                    let times = g.clone().with_recruit(0, |c| c.battlecry_play_multiplier(0, eid));
+                    rest.push(Rest::AfterBattlecry { eid, times });
+                }
                 rest.extend(played.map(|played| Rest::AfterPlay { eid, played }));
             }
         }

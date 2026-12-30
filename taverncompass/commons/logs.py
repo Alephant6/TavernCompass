@@ -101,6 +101,7 @@ class Logs:
         self.ready = True  # whether the own log may grow and be shown (doubt)
         self._since = 0.0  # when it stopped being so
         self._shown: list[dict] = []  # heads of the own log, seen elsewhere, that it does not cover (witness)
+        self._ahead: tuple = (None, b"")  # the lines of the open tile once full, and them packed (_pack_ahead)
         self._verified: int | None = None  # the last tile looked over (verify)
         self._agreed: tuple[str | None, dict] = (None, {})  # the own log, and how much of it others had when this file was opened
         self._open()
@@ -205,6 +206,7 @@ class Logs:
         """Take items into this node's own log: "new", "known" (some log it carries has it), "later" (it does not know yet how
         long its log is, or what day it is), "refused" (its node takes none of these), or why it is invalid."""
         today, out = day or date.today().isoformat(), []
+        self._pack_ahead(stream, lines, today)
         with self.write():
             log = self._log(self._own_key())
             for line in lines:
@@ -226,6 +228,22 @@ class Logs:
                     self._add(log, stream, today, line)
                     out.append("new")
         return out
+
+    def _pack_ahead(self, stream: str, lines, today: str) -> None:
+        """Pack the open tile before the write if this one item fills it: 64 traces take a second or two, and every other
+        write would wait for them."""
+        log = self._find(self.key)
+        if log is None or len(lines) != 1:
+            return
+        tile, pos, _ = self._place(log, stream)
+        if pos + 1 < it.TILE[stream] or not self.ready or self.keep_days(stream) == 0 or self._known(stream, lines[0]):
+            return
+        try:
+            it.check(stream, lines[0], today)
+        except it.Rejected:
+            return
+        full = [*self._tail(log, stream, tile), *lines]
+        self._ahead = full, it.pack(full)
 
     def _add(self, log: int, stream: str, day: str, line: bytes) -> None:
         """One more item at the end of the own log."""
@@ -261,11 +279,12 @@ class Logs:
 
     def _seal(self, log: int, stream: str, tile: int, day: str, tip: bytes | None) -> None:
         """The open tile of the own log is full."""
-        lines = self._tail(log, stream, tile)
+        lines, (ahead, packed) = self._tail(log, stream, tile), self._ahead
+        self._ahead = None, b""
         h = chain.tile_hash(map(it.line_id, lines))
         tip = chain.link(tip or chain.genesis(self.key, stream), day, h)
         self.db.execute("INSERT INTO tiles (log, stream, tile, day, hash, tip, data) VALUES (?,?,?,?,?,?,?)",
-                        (log, stream, tile, day, h, tip, it.pack(lines)))
+                        (log, stream, tile, day, h, tip, packed if ahead == lines else it.pack(lines)))
         self.db.execute("DELETE FROM tail WHERE log = ? AND stream = ? AND tile = ?", (log, stream, tile))
 
     def _tail(self, log: int, stream: str, tile: int) -> list[bytes]:

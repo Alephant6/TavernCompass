@@ -550,9 +550,17 @@ pub struct Ctx<'g> {
     /// The pair and the linked group of the hand card being played: what goes with it is discarded once it is on
     /// the board, before anything hears it was summoned (9 of 9 logged plays).
     pub landing: Option<(EntityId, EntityId)>,
-    /// The minions that gained Attack in what is under way (a cast, the end of the turn): Timewarped Whelp
-    /// Smuggler answers all of it once per minion, when its work is done (`gather`, `answer`).
-    gains: Option<Vec<EntityId>>,
+    /// The minions that gained Attack in what is under way (a cast, the end of the turn), and at which of its steps
+    /// (`gain_step`): Timewarped Whelp Smuggler answers once per minion and step (`gather`, `flush`, `answer`).
+    gains: Option<Vec<(EntityId, u32)>>,
+    /// The end of the turn's round now (a Drakkari Enchanter makes a second), and which of the equal enchantments of a
+    /// minion acts.
+    gain_step: u32,
+    /// What is held back is of a "whenever you cast" that gives to all at once.
+    whenever: bool,
+    /// Whose Attack the player's own bonuses ("your Undead have +N Attack this game", Hammer of Twilight) raised in the
+    /// "after you cast" effects under way: one gain, however many effects raised it (two Forsaken Weavers, 9 of 9).
+    rose: Option<Vec<EntityId>>,
     /// What the Growing Oozes still in hand say while several cards are discarded together
     /// (`recruit::discard_together`): the Oozes discarded before, as far as it is known yet.
     pub ooze_shown: Option<i32>,
@@ -649,6 +657,9 @@ impl<'g> Ctx<'g> {
             magnet_play: false,
             landing: None,
             gains: None,
+            gain_step: 0,
+            whenever: false,
+            rose: None,
             ooze_shown: None,
             raised: vec![],
             sc_forever: false,
@@ -1298,8 +1309,8 @@ impl<'g> Ctx<'g> {
         let murloc = self.boards[s][i].is(Races::MURLOC);
         if atk > 0 {
             match &mut self.gains {
-                Some(due) if due.contains(&eid) => {}
-                Some(due) => due.push(eid),
+                Some(due) if due.contains(&(eid, self.gain_step)) => {}
+                Some(due) => due.push((eid, self.gain_step)),
                 None => self.smuggle(eid),
             }
         }
@@ -1320,13 +1331,81 @@ impl<'g> Ctx<'g> {
     }
 
     /// Hold back Timewarped Whelp Smuggler's answers to what follows; `answer` gives them.
-    pub fn gather(&mut self) -> Option<Vec<EntityId>> {
+    pub fn gather(&mut self) -> Option<Vec<(EntityId, u32)>> {
         self.gains.replace(vec![])
     }
 
-    pub fn answer(&mut self, outer: Option<Vec<EntityId>>) {
-        for eid in std::mem::replace(&mut self.gains, outer).unwrap_or_default() {
+    pub fn answer(&mut self, outer: Option<Vec<(EntityId, u32)>>) {
+        self.whenever = false;
+        for (eid, _) in std::mem::replace(&mut self.gains, outer).unwrap_or_default() {
             self.smuggle(eid);
+        }
+    }
+
+    /// The answers held back come now. What gives to all at once (Timecap'n Hooktail) is held back until the next step:
+    /// another Hooktail, a repeat of the spell's text; the spell's first step shares its answer. What gives to one minion
+    /// after another (`one_by_one`) answers each as the next is given.
+    pub fn flush(&mut self) {
+        self.whenever = false;
+        if self.gains.as_ref().is_some_and(|due| !due.is_empty()) {
+            self.answer(Some(vec![]));
+        }
+    }
+
+    /// "Whenever you cast": all of `side` gain `a` Attack at once. Another one before it is answered first.
+    pub fn whenever_all(&mut self, side: Side, a: i32) {
+        if self.whenever {
+            self.flush();
+        }
+        for e in self.friendly(side) {
+            self.buff(e, a, 0);
+        }
+        self.whenever = self.gains.is_some();
+    }
+
+    /// Give to these one after the other, as the game does where it picks them one by one or gives "twice".
+    pub fn one_by_one(&mut self, to: Vec<EntityId>, mut give: impl FnMut(&mut Self, EntityId)) {
+        for (i, e) in to.into_iter().enumerate() {
+            if i > 0 {
+                self.flush();
+            }
+            give(self, e);
+        }
+    }
+
+    /// Whose Attack the last "whenever you cast" for `cast` raises: what is not answered while the spell's choice is open.
+    /// It is done for real here, so on a copy.
+    pub fn owed(&mut self, side: Side, cast: &Cast) -> Vec<EntityId> {
+        if !self.smuggles(side) {
+            return vec![];
+        }
+        let outer = self.gather();
+        let prev = std::mem::replace(&mut self.spell_phase, 1);
+        let tavern = crate::content::is_tavern_spell_instance(cast.card, cast.data);
+        self.emit(Event::SpellCast { side, card: cast.card, target: cast.target, tavern, data: cast.data, opt: cast.opt });
+        self.spell_phase = prev;
+        std::mem::replace(&mut self.gains, outer).unwrap_or_default().iter().map(|x| x.0).collect()
+    }
+
+    fn smuggles(&self, side: Side) -> bool {
+        let smuggler = crate::cardid!("BG34_Giant_064");
+        self.boards[side].iter().any(|m| m.alive() && db().normal_of(m.card) == smuggler)
+    }
+
+    /// The player's own bonuses raised the Attack of these.
+    fn bonus_gain(&mut self, of: Vec<EntityId>) {
+        for eid in of {
+            if let Some(rose) = &mut self.rose {
+                if !rose.contains(&eid) {
+                    rose.push(eid);
+                }
+                continue;
+            }
+            match &mut self.gains {
+                Some(due) if due.contains(&(eid, self.gain_step)) => {}
+                Some(due) => due.push((eid, self.gain_step)),
+                None => self.smuggle(eid),
+            }
         }
     }
 
@@ -1664,7 +1743,7 @@ impl<'g> Ctx<'g> {
     /// Announce a Bonus Keyword gained by a board minion ("whenever a friendly minion gains a
     /// Bonus Keyword"). A listener may grant another keyword: the depth cap keeps such chains
     /// bounded (`max_effect_depth` still guards the general effect depth).
-    fn announce_kw_gain(&mut self, eid: EntityId, k: Kw, temp: bool) {
+    pub fn announce_kw_gain(&mut self, eid: EntityId, k: Kw, temp: bool) {
         if !Kw::BONUS.iter().any(|b| k.has(*b)) {
             return;
         }
@@ -1797,6 +1876,7 @@ impl<'g> Ctx<'g> {
         // Makeshift Master's marked minions, as they are before the re-sync.
         let marked = crate::content::makeshift_marked(self, side);
         let combat = self.combat;
+        let smuggles = self.smuggles(side) && !self.timewarp_suspended(side);
         let Player {
             stats,
             trinkets,
@@ -1808,8 +1888,13 @@ impl<'g> Ctx<'g> {
             ..
         } = &mut *self.g.players[p];
         f(stats);
+        let mut rose = vec![];
         for m in self.boards[side].iter_mut() {
+            let had = m.pbonus_atk;
             apply_bonuses_to(stats, trinkets, powers, *health, Place::Board, m);
+            if smuggles && m.pbonus_atk > had && m.alive() {
+                rose.push(m.eid);
+            }
         }
         if combat {
             for m in board.iter_mut() {
@@ -1838,6 +1923,7 @@ impl<'g> Ctx<'g> {
         }
         self.mishmash_sync(side);
         crate::content::check_total_attack(self, side);
+        self.bonus_gain(rose);
     }
 
     // ------------------------------------------------------------------ damage & death
@@ -4216,7 +4302,9 @@ impl<'g> Ctx<'g> {
         let open = self.choices_open(side);
         // "Whenever you cast" acts before the spell's effect, "after you cast" after it
         // (Hooktail's +1 Attack is in before the spell reads stats).
-        let outer = self.gather();
+        // A cast in the midst of another, or of the turn's end, goes on with what is held back there (a "gain" of the
+        // turn's end shares the answer of the first Azerite Empowerment cast then).
+        let outer = self.gains.is_none().then(|| self.gather());
         if counts {
             let prev = std::mem::replace(&mut self.spell_phase, 1);
             self.emit(cast.clone());
@@ -4238,23 +4326,42 @@ impl<'g> Ctx<'g> {
             fx(self, me, target);
             self.src = prev_src;
         }
-        self.answer(outer);
+        // What the last "whenever" gave is answered after the choice the spell opened (8 of 8).
+        let late = if counts && outer.is_some() && self.choices_open(side) > open { std::mem::take(&mut self.gains).unwrap_or_default() } else { vec![] };
+        if let Some(outer) = outer {
+            self.answer(outer);
+        }
         if counts {
             self.bump_player_stat(side, |st| {
                 st.spells_cast += 1;
                 st.spells_cast_turn += 1;
             });
             let hand = hand.then_some((self.cast_src, self.cast_hid));
-            let then = Rest::AfterCast { cast: Cast { card, data, target, opt, hand, aimed: self.cast_aimed }, on_friendly: self.cast_on_friendly };
+            let then = Rest::AfterCast { cast: Cast { card, data, target, opt, hand, aimed: self.cast_aimed }, on_friendly: self.cast_on_friendly, gains: late.iter().map(|x| x.0).collect() };
             if !self.wait(side, open, then) {
                 self.count_tavern_spell(side, card, data);
-                let prev = std::mem::replace(&mut self.spell_phase, 2);
-                self.emit(cast);
-                self.spell_phase = prev;
+                self.after_cast(cast);
             }
         }
         (self.in_cast, self.cast_from_hand, self.cast_aimed, self.cast_on_friendly) = prev_cast;
         self.resolve_deaths();
+    }
+
+    /// An effect casts a copy of the hand card `hid`, with the extra stats it was given.
+    pub fn cast_copy_of(&mut self, side: Side, hid: EntityId, card: CardId, data: i32, target: EntityId, opt: u8) {
+        let prev = std::mem::replace(&mut self.cast_hid, hid);
+        self.cast_spell(side, card, data, target, opt);
+        self.cast_hid = prev;
+    }
+
+    /// The "after you cast" effects.
+    fn after_cast(&mut self, cast: Event) {
+        let prev = std::mem::replace(&mut self.spell_phase, 2);
+        let outer = self.rose.replace(vec![]);
+        self.emit(cast);
+        self.spell_phase = prev;
+        let rose = std::mem::replace(&mut self.rose, outer).unwrap_or_default();
+        self.bonus_gain(rose);
     }
 
     /// "Tavern spells you've cast" counts one when the choice it opened is made; "spells played" at once (the
@@ -4329,6 +4436,10 @@ impl<'g> Ctx<'g> {
         match then {
             Rest::Recast { cast, left } => self.cast_times(side, cast, left),
             Rest::AfterPlay { eid, played } => self.finish_play(side, eid, played),
+            Rest::AfterBattlecry { eid, times } => {
+                (0..times).for_each(|_| self.emit(Event::BattlecryTriggered { side, eid }));
+                self.resolve_deaths();
+            }
             Rest::TurnStart { eids } => {
                 for (i, &eid) in eids.iter().enumerate() {
                     let open = self.choices_open(side);
@@ -4349,16 +4460,19 @@ impl<'g> Ctx<'g> {
                 self.play_phase = prev;
             }
             Rest::AfterSale { card, eid, atk, hp, kw } => self.emit(Event::Sold { side, card, eid, atk, hp, kw }),
-            Rest::AfterCast { cast, on_friendly } => {
-                let prev = (self.cast_src, self.cast_from_hand, self.cast_card, self.cast_hid, self.cast_on_friendly, self.spell_phase, self.in_cast);
+            Rest::AfterCast { cast, on_friendly, gains } => {
+                for eid in gains {
+                    self.smuggle(eid);
+                }
+                let prev = (self.cast_src, self.cast_from_hand, self.cast_card, self.cast_hid, self.cast_on_friendly, self.in_cast);
                 let prev_aimed = std::mem::replace(&mut self.cast_aimed, cast.aimed);
                 let (src, hid) = cast.hand.unwrap_or_default();
                 (self.cast_src, self.cast_from_hand, self.cast_card, self.cast_hid) = (src, cast.hand.is_some(), Some(cast.card), hid);
-                (self.cast_on_friendly, self.spell_phase, self.in_cast) = (on_friendly, 2, true);
+                (self.cast_on_friendly, self.in_cast) = (on_friendly, true);
                 let tavern = crate::content::is_tavern_spell_instance(cast.card, cast.data);
                 self.count_tavern_spell(side, cast.card, cast.data);
-                self.emit(Event::SpellCast { side, card: cast.card, target: cast.target, tavern, data: cast.data, opt: cast.opt });
-                (self.cast_src, self.cast_from_hand, self.cast_card, self.cast_hid, self.cast_on_friendly, self.spell_phase, self.in_cast) = prev;
+                self.after_cast(Event::SpellCast { side, card: cast.card, target: cast.target, tavern, data: cast.data, opt: cast.opt });
+                (self.cast_src, self.cast_from_hand, self.cast_card, self.cast_hid, self.cast_on_friendly, self.in_cast) = prev;
                 self.cast_aimed = prev_aimed;
                 self.resolve_deaths();
             }
@@ -4933,7 +5047,14 @@ impl<'g> Ctx<'g> {
             .filter(|m| m.card == card)
             .map_or_else(|| db().get(card).is_golden(), |m| m.golden);
         let times = if s.choose_one { 1 } else { mult };
-        for _ in 0..times {
+        let open = self.choices_open(side);
+        let mut late = 0;
+        // What it gives and what "after you trigger a Battlecry" gives is answered once (Timewarped Whelp Smuggler).
+        let outer = self.gains.is_none().then(|| self.gather());
+        for k in 0..times {
+            if k > 0 {
+                self.flush();
+            }
             let me = Me {
                 side,
                 eid,
@@ -4953,7 +5074,17 @@ impl<'g> Ctx<'g> {
                 st.battlecries_triggered += 1;
                 st.battlecries_turn += 1;
             });
-            self.emit(Event::BattlecryTriggered { side, eid });
+            if self.choices_open(side) > open {
+                late += 1;
+            } else {
+                self.emit(Event::BattlecryTriggered { side, eid });
+            }
+        }
+        if let Some(outer) = outer {
+            self.answer(outer);
+        }
+        if late > 0 {
+            self.wait(side, open, Rest::AfterBattlecry { eid, times: late });
         }
         self.resolve_deaths();
     }
@@ -5313,13 +5444,16 @@ impl<'g> Ctx<'g> {
         times: u32,
         label: &str,
     ) {
-        for (eid, card, golden, data) in snapshot {
+        for (i, &(eid, card, golden, data)) in snapshot.iter().enumerate() {
             let Some(s) = script(card) else { continue };
             let Some(fx) = pick(s) else { continue };
-            for _ in 0..times {
+            // A triple of two that each had the same "gain" enchantment has both.
+            let same = snapshot[..i].iter().filter(|x| x.0 == eid && x.1 == card).count() as u32;
+            for k in 0..times {
                 if !self.on_board(eid) {
                     break;
                 }
+                self.gain_step = (k << 8) + same;
                 let me = Me {
                     side,
                     eid,
@@ -5335,6 +5469,7 @@ impl<'g> Ctx<'g> {
                 let prev_src = self.src.replace(me.card);
                 fx(self, me);
                 self.src = prev_src;
+                self.gain_step = 0;
             }
         }
     }
@@ -5496,7 +5631,7 @@ pub fn apply_bonuses_to(
 
 /// The player-level bonus a minion carries (Attack, Health): what `apply_bonuses_to` keeps
 /// it at.
-/// Hammer of Twilight's Attack on a player's minions in play and in hand (`bonus_of`).
+/// Hammer of Twilight's Attack on a player's minions in play (`bonus_of`).
 pub fn hammer_attack(
     st: &crate::state::PlayerStats,
     trinkets: &[CardId],
@@ -5623,14 +5758,14 @@ fn bonus_of(
             hp += i64::from(db().num(*a, 1)) * n;
         }
     }
-    // Trinket auras: Hammer of Twilight (improved by each discarded card) on your minions in play
-    // and in hand, not on those in the Tavern; Artisanal Urn (Undead +20 Attack) wherever they are.
+    // Trinket auras: Hammer of Twilight (improved by each discarded card) on your minions in play, not on those in
+    // the hand (34 of 34) or the Tavern; Artisanal Urn (Undead +20 Attack) wherever they are.
     {
         let k = 1 + (st.cards_discarded as i64);
         for t in crate::state::trinket_effects(trinkets, powers).map(|t| t.base()) {
-            if t == ids.hammer && !tavern {
+            if t == ids.hammer && place == Place::Board {
                 atk += i64::from(db().num(t, 0)) * k;
-            } else if t == ids.hammer_g && !tavern {
+            } else if t == ids.hammer_g && place == Place::Board {
                 atk += i64::from(db().num(t, 0)) * k;
                 hp += i64::from(db().num(t, 1)) * k;
             } else if t == ids.urn && m.races.intersects(Races::UNDEAD) {

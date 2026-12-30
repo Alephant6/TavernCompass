@@ -29,10 +29,10 @@ def power(r):
 
 
 def real_boards(path):
-    """boards.jsonl's lines: of the lobbies trained on, of the held-out ones, all."""
+    """boards.jsonl's lines: of the lobbies trained on, of the held-out ones."""
     rows = [json.loads(x) for x in (Path(path) / "boards.jsonl").read_text().splitlines() if x.strip()]
     text = lambda keep: "\n".join(json.dumps(r) for r in rows if keep(r))  # noqa: E731
-    return text(lambda r: not r["held"]), text(lambda r: r["held"]), text(lambda r: True)
+    return text(lambda r: not r["held"]), text(lambda r: r["held"])
 
 
 def carried_on(lines, pool, upto=18, copies=3, seed=1):
@@ -80,9 +80,9 @@ def met_boards(lines, upto=18, least=20):
     return {t: sorted(boards.get(t, []) if len(boards.get(t, [])) >= least else late, key=power) for t in range(1, upto + 1)}
 
 
-def bend_of(path):
-    """tcai.calibrate's draw of the boards met, for `met`."""
-    return {int(t): b for t, b in json.loads((Path(path) / "bend.json").read_text()).items()}
+def bend_of(path, part):
+    """tcai.calibrate's draw of the boards met, for `met`: of the lobbies trained on ("train") or of the held-out ones ("held")."""
+    return {int(t): b for t, b in json.loads((Path(path) / "bend.json").read_text())[part].items()}
 
 
 def varied(side, by, rng):
@@ -93,7 +93,7 @@ def varied(side, by, rng):
     return dict(side, minions=[dict(m, atk=of(m["atk"], 0), hp=of(m["hp"], 1)) for m in side["minions"]])
 
 
-def met(lines, n=400, step=0.25, seed=1, bend=None, least=20, vary=0.0, hard=1.0):
+def met(lines, n=400, step=0.25, seed=1, bend=None, vary=0.0, hard=1.0):
     """`n` players as strong turn by turn as the opponents real games met: each turn a board of that turn
     met in `lines`, their rank among the turn's drifting by up to `step` a turn (seen: 0.12 a turn).
     A player with enough boards to follow is nearly always the overlay's own (71 of 73), and those
@@ -101,7 +101,7 @@ def met(lines, n=400, step=0.25, seed=1, bend=None, least=20, vary=0.0, hard=1.0
     turn 5, 70 to 83 on turn 7 (2026-12-24). `bend` (tcai.calibrate): a rank u counts as u ** bend[turn],
     because the weak go out first; `hard` multiplies the powers: below 1 they are stronger than the ones met.
     `vary`: no two of them have quite the same board (`varied`)."""
-    boards, out, rng, bend = met_boards(lines, least=least), [], random.Random(seed), bend or {}
+    boards, out, rng, bend = met_boards(lines), [], random.Random(seed), bend or {}
     other = random.Random(seed + 1)  # the players are the same ones with it and without
     for i in range(n):
         u = rng.random()

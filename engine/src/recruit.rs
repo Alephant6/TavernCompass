@@ -2070,6 +2070,12 @@ impl Game {
             // from an Undead Prosthetic Hand (4 of 4 in real games).
             let eid = m.eid;
             ctx.boards[0].insert(board_idx, m);
+            ctx.bump_player_stat(0, |_| {}); // it has the bonuses of the board there
+            // "Whenever you play a card" acts now, on it too: a Timewarped Tour Group's +2/+2 goes onto the host with
+            // it (9 of 9).
+            let prev = std::mem::replace(&mut ctx.play_phase, 1);
+            ctx.emit(Event::CardPlayed { side: 0, card, eid });
+            ctx.play_phase = prev;
             // Magnetizing from hand is playing that minion: its linked partner is discarded and a
             // linked group counts it, as when it is played to the board.
             discard_paired(ctx, 0, link, group);
@@ -2105,11 +2111,13 @@ impl Game {
                 eid: host,
                 played,
             });
+            let prev = std::mem::replace(&mut ctx.play_phase, 2);
             ctx.emit(Event::CardPlayed {
                 side: 0,
                 card,
                 eid: host,
             });
+            ctx.play_phase = prev;
             ctx.magnet_play = false;
             ctx.resolve_deaths();
         });
@@ -2771,6 +2779,7 @@ pub fn magnetize_onto(ctx: &mut Ctx, side: Side, host: EntityId, m: Minion) {
     // (An attached Volumizer or Dr. Boom's Monster is a fixed enchantment the same way: its
     // stats now, which hold the bonus so far, before this Magnetization counts.)
     for _ in 0..times {
+        let had = ctx.minion(host).map_or(Kw::NONE, |m| m.kw);
         if let Some(hm) = ctx.minion_mut(host) {
             hm.add_stats(a, h);
             hm.shield_max = hm.shield_max.max(m.shield_max);
@@ -2799,6 +2808,13 @@ pub fn magnetize_onto(ctx: &mut Ctx, side: Side, host: EntityId, m: Minion) {
             let prev_src = ctx.src.replace(m.card);
             ctx.stats_changed(host, a.max(0), h.max(0));
             ctx.src = prev_src;
+        }
+        // Each Bonus Keyword the host did not have is gained by it (4 of 4 in real games: a Desert Duelist, a
+        // Voidtouched Geopriestess).
+        for k in Kw::BONUS {
+            if (kw.has(k) || temp_kw.has(k)) && !had.has(k) {
+                ctx.announce_kw_gain(host, k, !kw.has(k));
+            }
         }
         let name = m.name();
         let who = ctx.who(side);

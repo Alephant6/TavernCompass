@@ -13,8 +13,8 @@ Moves are not decisions here (the network has no move action). Conceded games ar
 their placement says when the player left, not how the game went.
 
 Each game becomes one .npz, rebuilt when its trace or bgsim changes: floats f16, cards i16, masks, action, and
-of the game place (1-8) and held. One lobby in every ten is held out (`held`): no training lobby follows its players, and tcai.exam reports
-how often the network picks the player's action there. boards.jsonl gets both boards of every combat (not ghosts),
+of the game place (1-8) and held. Three lobbies in ten are held out (`held`): training meets nothing of them, and every exam (tcai.exam) is made of
+them alone. boards.jsonl gets both boards of every combat (not ghosts),
 {"turn", "place", "side": sim.side_input, "who": the player (a hash of lobby and hero), "held":
 its lobby held out}: the arena's evaluation against real boards, and its seats that follow real
 players. positions.jsonl gets each game's first position of every turn, whole, {"who", "turn", "place", "held", "hard": how
@@ -43,7 +43,7 @@ def player(lobby: str, hero: str | None) -> str:
 
 
 def held_out(lobby: str) -> bool:
-    return int(lobby[:8], 16) % 10 == 0
+    return int(lobby[:8], 16) % 10 < 3
 
 
 def replay_game(sim: Simulator, t: dict) -> tuple[dict, Counter]:

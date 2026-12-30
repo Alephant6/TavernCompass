@@ -96,7 +96,7 @@ class Peer:
                     return None
                 raise
             except (OSError, ValueError, http.client.HTTPException) as e:
-                if line.cut:
+                if line.cut or isinstance(getattr(e, "reason", e), TimeoutError):  # ours or the socket's own: whichever is first
                     raise TimeoutError("peer took too long") from None
                 raise e if isinstance(e, (OSError, ValueError)) else OSError(f"{type(e).__name__}: {e}")
 

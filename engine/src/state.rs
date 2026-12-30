@@ -733,8 +733,11 @@ pub struct Waiting {
 pub enum Rest {
     /// Cast the spell again, `left` times.
     Recast { cast: Cast, left: u32 },
-    AfterCast { cast: Cast, on_friendly: bool },
+    /// `gains`: whose Attack a "whenever you cast" raised, not answered yet (`Ctx::flush`).
+    AfterCast { cast: Cast, on_friendly: bool, gains: Vec<EntityId> },
     AfterPlay { eid: EntityId, played: crate::event::PlayInfo },
+    /// "After you trigger a Battlecry", for one that Discovers: all its `times` after the last pick.
+    AfterBattlecry { eid: EntityId, times: u32 },
     /// "After you play a card", for a spell.
     AfterCard { card: CardId, hid: EntityId },
     /// "After you sell a minion" (2 logged Patient Scouts: the Discover first).

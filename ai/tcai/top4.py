@@ -1,20 +1,20 @@
-"""Top4Bench: how well a player of the recruit phase does, on seven tracks and in a ladder. None tells it what to build.
+"""Top4Bench: how well a player of the recruit phase does, on six tracks and in a ladder. None tells it what to build.
 
   python -m tcai.top4 NAME=NET ... [--out runs/top4]        NET: a checkpoint, or a folder from Hugging Face (tcai.hub)
 
 Every game played is kept in OUT, so that it goes on where it stopped, and a new network only plays its own; OUT/board.json is the
 table of all that are there. Two baselines play too: `random` picks any legal action, `scriptbot` is the engine's scripted bot.
 
-Tracks: seat 0 against seven seats that follow the boards of real players, 2 x 2048 lobbies, the same for everybody.
+Tracks: seat 0 against seven seats that follow the boards of real players whose games are kept out of
+training, 2 x 2048 lobbies, the same for everybody.
   standard   opponents as strong as people meet
   elite      stronger ones
-  strangers  opponents whose games were kept out of training
   takeover   goes on from a real player's board of turn 5 to 10
   newpatch   half of all cards, others in every game, show no number: only their stats and what is written on them
   barehand   nothing the program else tells it: no bonus for thrift, for whom to buff, for the pace of tiers
   offmeta    the lobbies of `standard` and `elite` that lack the tribe it plays most
 
-Points: 100 for always first, 0 for always last; the index is the mean of the seven. The ladder: every two share 512 lobbies, four
+Points: 100 for always first, 0 for always last; the index is the mean of the six. The ladder: every two share 512 lobbies, four
 seats each; Elo by who outlasts whom (Bradley-Terry), the scripted bot at 1000.
 
 The real players' games are not published: with others (tcai.human) the scores differ a little, and only those of one set compare.
@@ -36,7 +36,7 @@ from .lobbies import HUMAN, LIVE_RULES, TACTICS
 from .model import net_of
 from .play import finish, player
 
-PLAYED = {"standard": ("fair", 0.0), "elite": ("hard", 0.0), "strangers": ("unseen", 0.0), "takeover": ("start", 0.0), "newpatch": ("fair", 0.5), "barehand": ("fair", 0.0)}
+PLAYED = {"standard": ("fair", 0.0), "elite": ("hard", 0.0), "takeover": ("start", 0.0), "newpatch": ("fair", 0.5), "barehand": ("fair", 0.0)}
 TRACKS = (*PLAYED, "offmeta")
 SEEDS, GAMES, DUELS, THREADS = (540, 541), 2048, 512, 14
 FULL, BARE = dict(TACTICS), {k: 0.0 for k in TACTICS}

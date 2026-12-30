@@ -447,6 +447,20 @@ class LogTest(Stores):
             for s in (a, b, liar):
                 s.close()
 
+    def test_a_full_tile_is_packed_outside_the_write(self):
+        """64 traces take a second or two, and every other write would wait."""
+        s, pack, inside = self.store(), it.pack, []
+        traces = [it.canonical({"lobby": f"{i:016x}", "trace": {"v": it.TRACE_FROM}}) for i in range(it.TILE["trace"])]
+
+        def packing(lines, how=it.LZMA):
+            inside.append(s.db.in_transaction)
+            return pack(lines, how)
+
+        with unittest.mock.patch.object(it, "pack", packing):
+            self.assertEqual([s.append("trace", [t]) for t in traces], [["new"]] * len(traces))
+            self.assertEqual(s.append("trace", [b"junk"])[0] in ("new", "known"), False)
+        self.assertEqual((inside, list(s.lines("trace"))), ([False], traces))
+
     def test_half_a_tile_stays_until_the_rest_is_here(self):
         """A tile is known to be full before its items are here. When the line breaks between, and its node goes back to a backup,
         what others have of it is all there is."""

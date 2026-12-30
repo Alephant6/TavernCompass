@@ -358,3 +358,77 @@ fn the_last_health_is_paid_only_where_the_damage_is_undone() {
         assert_eq!((g.players[0].health, g.players[0].alive), (left.unwrap_or(3), true));
     }
 }
+
+const SMUGGLER: &str = "BG34_Giant_064"; // Whenever a friendly minion gains Attack, give it +3 Health
+const HOOKTAIL: &str = "BG27_005"; // Whenever you cast a Tavern spell, give your minions +1 Attack
+const KALECGOS: &str = "BGS_041"; // After you trigger a Battlecry, give your Dragons +3/+3
+
+#[test]
+fn a_smuggler_answers_a_spells_hooktails_one_by_one() {
+    // Strike Oil gives nothing: each Hooktail is answered. Wave of Gold: what it gives first shares the answer of the
+    // last Hooktail, what it gives Golden ones comes after.
+    let mut g = game(521);
+    set_board(&mut g, 0, &["BGS_115", SMUGGLER, HOOKTAIL, HOOKTAIL]);
+    let was = stats(&g, 0)[0];
+    give(&mut g, 0, "BG28_805");
+    play_last(&mut g, 0);
+    assert_eq!(stats(&g, 0)[0], (was.0 + 2, was.1 + 6));
+    set_board(&mut g, 0, &["BGS_115", "TB_BaconUps_156", SMUGGLER, HOOKTAIL]);
+    let was = stats(&g, 0);
+    give(&mut g, 0, "BG34_990");
+    play_last(&mut g, 0);
+    let now = stats(&g, 0);
+    assert_eq!(now[0], (was[0].0 + 1 + 3, was[0].1 + 3 + 3));
+    assert_eq!(now[1], (was[1].0 + 1 + 6, was[1].1 + 6 + 6));
+}
+
+#[test]
+fn a_smuggler_answers_a_battlecry_and_what_follows_it_once() {
+    // Electric Synthesizer: +1/+1 to the other Dragons.
+    let mut g = game(522);
+    set_board(&mut g, 0, &["BG33_924", SMUGGLER, KALECGOS]);
+    let was = stats(&g, 0)[0];
+    give(&mut g, 0, "BG26_963");
+    play_last(&mut g, 0);
+    assert_eq!(stats(&g, 0)[0], (was.0 + 4, was.1 + 4 + 3));
+}
+
+#[test]
+fn after_a_battlecry_waits_for_its_last_discover() {
+    // Reef Explorer with Brann: two Discovers, then Kalecgos twice.
+    let mut g = game(523);
+    set_board(&mut g, 0, &["BG33_924", KALECGOS, "BG_LOE_077"]);
+    let was = stats(&g, 0)[0];
+    give(&mut g, 0, "BG23_016");
+    play_last(&mut g, 0);
+    for left in [2, 1] {
+        assert_eq!((g.players[0].pending.len(), stats(&g, 0)[0]), (left, was));
+        g.apply(0, Action::Choose(0)).unwrap();
+    }
+    assert_eq!(stats(&g, 0)[0], (was.0 + 6, was.1 + 6));
+}
+
+#[test]
+fn a_scholars_copy_keeps_the_extra_of_its_card_and_is_your_spell_to_balinda() {
+    let mut g = game(524);
+    set_board(&mut g, 0, &["BG37_023", "BG35_883"]);
+    let was = stats(&g, 0)[0];
+    let hid = give(&mut g, 0, "BG28_897"); // +2/+2
+    g.with_recruit(0, |c| c.boost_hand_spell(0, hid, 3, 3));
+    g.end_turn(0).unwrap();
+    let m = &g.players[0].last_board[0];
+    assert_eq!((m.atk, m.hp), (was.0 + 10, was.1 + 10));
+}
+
+#[test]
+fn a_magnets_keywords_are_gained() {
+    // Desert Duelist: whenever a friendly minion gains a Bonus Keyword, +6/+6 to all. A Prosthetic Hand has Reborn.
+    let mut g = game(525);
+    set_board(&mut g, 0, &["BG26_146", "BG37_888"]);
+    let was = stats(&g, 0);
+    for (n, gain) in [(1, 6), (2, 6)] {
+        give(&mut g, 0, "BG_DEEP_015");
+        g.apply(0, Action::Magnetize { hand: 0, board: 0 }).unwrap();
+        assert_eq!(stats(&g, 0), vec![(was[0].0 + 3 * n + gain, was[0].1 + n + gain), (was[1].0 + gain, was[1].1 + gain)]);
+    }
+}

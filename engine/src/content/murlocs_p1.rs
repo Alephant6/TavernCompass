@@ -46,7 +46,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG32_337",
             Script {
                 spell: Some(|c, me, t| {
-                    for _ in 0..1 + distinct_bonus_keywords(c, me.side) {
+                    for k in 0..1 + distinct_bonus_keywords(c, me.side) {
+                        if k > 0 {
+                            c.flush();
+                        }
                         spell_buff(c, me, t, me.num(0), me.num(1));
                     }
                 }),

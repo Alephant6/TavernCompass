@@ -143,7 +143,7 @@ def load(path, names=None):
 def play(args, net, L, folder):
     """Batches of decisions, a file each (`save`)."""
     exams = Exams(args.human)
-    rooms = arenas(exams.train, bend_of(args.human), 0, args.games, 2, value_lam=(0.0, 0.0), seed=args.seed, threads=args.threads, players=2000, vary=0.15,
+    rooms = arenas(exams.train, bend_of(args.human, "train"), 0, args.games, 2, value_lam=(0.0, 0.0), seed=args.seed, threads=args.threads, players=2000, vary=0.15,
                    hard=[(args.hard, 1.0)], starts=args.starts, starts_turns=args.starts_turns)["real"]
     for a in rooms:
         a.set_utility(UTILITY.tolist())

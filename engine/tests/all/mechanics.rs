@@ -3737,8 +3737,7 @@ fn economy_trinkets_change_prices_and_refreshes() {
 
 #[test]
 fn hammer_of_twilight_is_not_on_tavern_minions() {
-    // "your minions" are those in play and in hand; the Tavern's minions do not have it, and a
-    // bought one gets it.
+    // "your minions" are those in play: the Tavern's do not have it, nor has a bought one in the hand.
     let at_base = |g: &Game| {
         for m in g.players[0].shop.iter().filter_map(|s| s.item.as_minion()) {
             let d = db().get(m.card);
@@ -3755,7 +3754,6 @@ fn hammer_of_twilight_is_not_on_tavern_minions() {
         hsbg_engine::recruit::discard_card(c, 0, hid);
     });
     at_base(&g);
-    let k = 2; // 1 + one discarded card
     put_shop(&mut g, 0, "BG36_345"); // made with the owner's bonuses
     g.with_recruit(0, |_| {});
     at_base(&g);
@@ -3771,7 +3769,7 @@ fn hammer_of_twilight_is_not_on_tavern_minions() {
     g.apply(0, Action::Buy(slot)).unwrap();
     let h = g.players[0].hand.last().unwrap().item.as_minion().unwrap();
     let d = db().get(card);
-    assert_eq!((h.card, h.atk, h.hp), (card, d.atk + 2 * k, d.hp + k));
+    assert_eq!((h.card, h.atk, h.hp), (card, d.atk, d.hp));
 }
 
 #[test]
@@ -13499,9 +13497,8 @@ fn surprise_portrait_also_rolls_on_selling_an_elemental() {
 
 #[test]
 fn a_magnet_leaves_hammer_attack_and_its_gems_behind() {
-    // Greater Hammer of Twilight at k = 23 (+46/+23 on own minions), a hand Annoy-o-Module 20/16
-    // (+46/+23 = 66/39) Magnetized to a Gatekeeper added 20/39; the host's Blood Gem enchantment
-    // kept its own numbers.
+    // Greater Hammer of Twilight at k = 23 (+46/+23 on minions on the board): a hand Annoy-o-Module of 20/16
+    // Magnetized to a Gatekeeper added 20/39; the host's Blood Gem enchantment kept its own numbers.
     let mut g = game(9642);
     g.cfg.triple_copies = 99;
     g.players[0].gold = 10;
@@ -13518,10 +13515,7 @@ fn a_magnet_leaves_hammer_attack_and_its_gems_behind() {
         .as_minion()
         .unwrap()
         .clone();
-    assert_eq!(
-        magnet.pbonus_atk, 46,
-        "the Hammer's +46 is on the hand card"
-    );
+    assert_eq!(magnet.pbonus_atk, 0, "a card in hand has none of the Hammer's");
     {
         let m = g.players[0]
             .hand
@@ -13538,8 +13532,8 @@ fn a_magnet_leaves_hammer_attack_and_its_gems_behind() {
     let hand = g.players[0].hand.len() - 1;
     g.apply(0, Action::Magnetize { hand, board: 0 }).unwrap();
     let host = &g.players[0].board[0];
-    assert_eq!(host.atk - host_before.atk, magnet.atk - 46);
-    assert_eq!(host.max_hp - host_before.max_hp, magnet.max_hp);
+    assert_eq!(host.atk - host_before.atk, magnet.atk);
+    assert_eq!(host.max_hp - host_before.max_hp, magnet.max_hp + 23);
     assert_eq!(
         (host.gems, host.gem_atk, host.gem_hp),
         (host_before.gems, host_before.gem_atk, host_before.gem_hp)

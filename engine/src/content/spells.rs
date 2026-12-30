@@ -268,12 +268,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "Give your minions +3/+3. Give Golden ones another +3/+3."
                 shown: Some(|c, sh| shown_spell_pairs(c, sh, &[(sh.num(0), sh.num(1)), (sh.num(2), sh.num(3))])),
                 ..sp(|c, me, _| {
-                    for e in c.friendly(me.side) {
-                        let golden = c.minion(e).is_some_and(|m| m.golden);
-                        spell_buff(c, me, e, me.num(0), me.num(1));
-                        if golden {
-                            spell_buff(c, me, e, me.num(2), me.num(3));
-                        }
+                    all_friendly(c, me, me.num(0), me.num(1), 1);
+                    c.flush();
+                    for e in c.friendly_where(me.side, |m| m.golden) {
+                        spell_buff(c, me, e, me.num(2), me.num(3));
                     }
                 })
             },
@@ -436,11 +434,16 @@ fn tsp(spec: TargetSpec, f: crate::script::FxT) -> Script {
     }
 }
 
+/// "Twice" gives to one minion after another, once to all together (the logs): so with a Hooktail and a Timewarped
+/// Whelp Smuggler the first minion has one answer less (`Ctx::flush`).
 fn all_friendly(c: &mut Ctx, me: Me, a: i32, h: i32, times: u32) {
+    if times == 1 {
+        c.friendly(me.side).into_iter().for_each(|e| spell_buff(c, me, e, a, h));
+        return;
+    }
     for _ in 0..times {
-        for e in c.friendly(me.side) {
-            spell_buff(c, me, e, a, h);
-        }
+        c.one_by_one(c.friendly(me.side), |c, e| spell_buff(c, me, e, a, h));
+        c.flush();
     }
 }
 

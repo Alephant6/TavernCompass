@@ -1,10 +1,9 @@
 """How well a network plays: its first choices, one seat among seven that hold real players' boards.
 
-  python -m tcai.exam NET... --human DIR [--kinds fair unseen hard start taken] [--games 2048] [--seeds 32 33 34 35]
+  python -m tcai.exam NET... --human DIR [--kinds fair hard start taken] [--games 2048] [--seeds 32 33 34 35]
 
+All opponents and positions are of the lobbies held out (tcai.human), which no training of ours meets.
 - fair: opponents as strong, turn by turn, as those real games met (lobbies.met, bent by tcai.calibrate);
-- unseen: as fair, the opponents made only of boards of lobbies no training met: a network that learnt its opponents
-  by heart does better in fair alone. They are weaker, for they are few: compare networks, not the two exams;
 - hard: as fair, the opponents stronger than the ones met (HARD): first place is one game in five, where fair is
   nearly won;
 - start: it takes over a held-out player's side of a turn from 5 to 10;
@@ -36,7 +35,7 @@ from .lobbies import HUMAN, LIVE_RULES, REAL_MIN, TACTICS, bend_of, carried_on, 
 from .model import net_of
 from .play import finish, finite, player
 
-KINDS = ("fair", "unseen", "hard", "start", "taken")
+KINDS = ("fair", "hard", "start", "taken")
 MAIN = 3  # so many of a tribe, and more than of any other, make it the main one
 HARD = 0.35  # lobbies.met's `hard`: 0.6 is first place in two games of five, 0.2 in one of twelve (2026-12-26)
 MARKS = [6, 8, 10, 12, 14]
@@ -47,10 +46,10 @@ class Exams:
 
     def __init__(self, human, strange=0.0):
         self.strange = strange
-        self.train, self.held, everyone = real_boards(human)
-        bend = bend_of(human)
-        self.opponents = {"fair": met(everyone, seed=2, bend=bend), "unseen": met(self.held, seed=7, bend=bend, least=4),
-                          "hard": met(everyone, seed=3, bend=bend, hard=HARD), "start": carried_on(self.held, everyone)}
+        self.train, self.held = real_boards(human)
+        bend = bend_of(human, "held")
+        self.opponents = {"fair": met(self.held, seed=2, bend=bend), "hard": met(self.held, seed=3, bend=bend, hard=HARD),
+                          "start": carried_on(self.held, self.held)}
         self.opponents["taken"] = self.opponents["fair"]
         positions = map(json.loads, (Path(human) / "positions.jsonl").read_text().splitlines())
         self.taken = [r["state"] for r in positions if r["held"]]

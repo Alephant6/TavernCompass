@@ -72,10 +72,10 @@ fn discount_tavern(c: &mut Ctx, side: Side, picks: usize, amount: i32) {
 /// Cast a copy of the left-most Tavern spell card in hand (the card is kept).
 /// A spell that needs a target takes `me.eid` if it can ("targets this if possible"), else a random legal one.
 fn cast_leftmost_tavern_spell(c: &mut Ctx, me: Me) {
-    let Some((card, data)) = c.player_ref(me.side).and_then(|p| {
+    let Some((card, data, hid)) = c.player_ref(me.side).and_then(|p| {
         p.hand.iter().find_map(|h| match &h.item {
             Item::Spell { card, data } if is_tavern_spell_instance(*card, *data) => {
-                Some((*card, *data))
+                Some((*card, *data, h.hid))
             }
             _ => None,
         })
@@ -98,9 +98,10 @@ fn cast_leftmost_tavern_spell(c: &mut Ctx, me: Me) {
     } else {
         0
     };
-    // "cast a copy": cast by this minion (not a "you cast").
-    for _ in 0..me.g() {
-        c.cast_spell(me.side, card, data, target, opt);
+    // "cast a copy": cast by this minion (not a "you cast"). Balinda has it cast twice, and it gives the extra
+    // Squirky gave the card (real games).
+    for _ in 0..me.g() as u32 * c.balinda_times(me.side, target) {
+        c.cast_copy_of(me.side, hid, card, data, target, opt);
     }
 }
 

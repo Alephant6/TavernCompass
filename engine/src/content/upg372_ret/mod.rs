@@ -331,7 +331,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 activate: Some((TargetSpec::FriendlyHas(crate::script::Hook::EndOfTurn), |c, me, t| {
                     let n = me.g() as u32 * c.end_of_turn_mult(me.side);
+                    let outer = c.gather();
                     c.run_minion_hook(me.side, t, |s| s.end_of_turn, n, "end of turn");
+                    c.answer(outer);
                 })),
                 ..E
             },
@@ -478,9 +480,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     for _ in 0..me.g() {
-                        for p in c.friendly_where(me.side, |m| m.is(Races::PIRATE)) {
-                            c.buff(p, me.num(0), me.num(1));
-                        }
+                        c.one_by_one(c.friendly_where(me.side, |m| m.is(Races::PIRATE)), |c, p| c.buff(p, me.num(0), me.num(1)));
+                        c.flush();
                     }
                 }),
                 listens: ev::SPELL_CAST,

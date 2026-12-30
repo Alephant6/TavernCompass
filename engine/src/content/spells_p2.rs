@@ -353,6 +353,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 spell: Some(|c, me, t| {
                     if me.opt_a() && t != 0 {
                         spell_buff(c, me, t, me.num(0), me.num(1));
+                        c.flush();
                         spell_buff(c, me, t, me.num(0), me.num(1));
                     }
                     if me.opt_b() {

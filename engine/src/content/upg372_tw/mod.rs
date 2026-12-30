@@ -1015,7 +1015,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 activate: Some((TargetSpec::None, |c, me, _| {
                     let n = me.g() as u32 * c.end_of_turn_mult(me.side);
-                    c.run_board_hook(me.side, |s| s.end_of_turn, n, "Engineer")
+                    let outer = c.gather();
+                    c.run_board_hook(me.side, |s| s.end_of_turn, n, "Engineer");
+                    c.answer(outer);
                 })),
                 ..E
             },

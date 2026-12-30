@@ -214,7 +214,7 @@ def main():
 
     UTILITY.copy_(UTILITY * (1 - args.win) + args.win * torch.tensor([1.0] + [-1.0] * 7))  # expected_utility's too
     exams = Exams(args.human)
-    kinds = arenas(exams.train, bend_of(args.human), args.games, args.real_games, args.groups, args.gifts,
+    kinds = arenas(exams.train, bend_of(args.human, "train"), args.games, args.real_games, args.groups, args.gifts,
                    args.starts, args.starts_top, args.starts_turns, args.lam, args.value_lam, args.seed + 1000 * it, args.threads, args.players, args.vary, args.hard)
     for a in chain(*kinds.values()):
         a.set_marks(TIER_TURNS)

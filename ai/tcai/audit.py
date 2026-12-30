@@ -37,7 +37,7 @@ def main():
     ap.add_argument("--human", default=str(HUMAN))
     args = ap.parse_args()
     boards = defaultdict(list)
-    for r in map(json.loads, real_boards(args.human)[2].splitlines()):
+    for r in (json.loads(x) for part in real_boards(args.human) for x in part.splitlines()):
         if r["turn"] >= 9:
             boards[r["who"]].append({cards.name_of(m["card"]) for m in r["side"].get("minions", [])})
     book, tally = GuideBook(Path(args.guides), builtin=ROOT / "guides"), Counter()

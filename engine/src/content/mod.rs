@@ -1814,7 +1814,10 @@ pub fn is_blood_gem(card: CardId) -> bool {
 
 /// Play `n` Blood Gems on a minion.
 pub fn gems_on(c: &mut Ctx, side: Side, target: EntityId, n: i32) {
-    for _ in 0..n {
+    for k in 0..n {
+        if k > 0 {
+            c.flush();
+        }
         c.play_gem(side, target);
     }
 }

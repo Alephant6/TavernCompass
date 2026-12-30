@@ -921,8 +921,9 @@ fn hooktail(c: &mut Ctx, me: Me, e: &Event) {
     } = e
         && *side == me.side
     {
-        for e in c.friendly(me.side) {
-            c.buff(e, me.num(0) * me.g(), 0);
+        // Golden: "+1 Attack twice".
+        for _ in 0..me.g() {
+            c.whenever_all(me.side, me.num(0));
         }
     }
 }
