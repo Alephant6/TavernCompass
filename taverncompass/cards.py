@@ -80,7 +80,7 @@ def hero_known_as(card_id: str) -> str:
     if not i18n.english():
         return name.split("·")[0]
     words = [w for w in name.split() if w.lower() not in ("the", "of")]
-    skins = [r["name"].replace(",", " ").split() for cid, r in _table()[0].items() if cid.startswith(base + "_SKIN_")]
+    skins = [r["name"].replace(",", " ").split() for cid, r in _table()[0].items() if "_SKIN_" in cid and base_hero_id(cid) == base]
     if not skins or not words:
         return re.split(" the | of ", name)[0].split(" ")[-1]
     n = {w: sum(w in s for s in skins) for w in words}
@@ -89,10 +89,16 @@ def hero_known_as(card_id: str) -> str:
     return known if len(known) <= 10 else shared[-1]
 
 
+@lru_cache(maxsize=1)
+def _hero_of() -> dict[str, str]:
+    """The heroes that ids do not tell, by the id without its skin (games are recorded with that one too)."""
+    return {cid.split("_SKIN_")[0]: row["hero"] for cid, row in _table()[0].items() if "hero" in row}
+
+
 def base_hero_id(card_id: str) -> str:
-    """Skins share stats with the base hero: TB_BaconShop_HERO_62_SKIN_A -> TB_BaconShop_HERO_62."""
-    i = card_id.find("_SKIN_")
-    return card_id[:i] if i > 0 else card_id
+    """The hero that a skin, or what a hero turned into, is: TB_BaconShop_HERO_62_SKIN_A -> TB_BaconShop_HERO_62."""
+    line = card_id.split("_SKIN_")[0]
+    return _hero_of().get(line, line)
 
 
 def is_magnetic(card_id: str) -> bool:

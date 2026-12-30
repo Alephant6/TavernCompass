@@ -165,10 +165,11 @@ class Store:
 
     def per_hero(self, game_types=SOLO):
         t = ",".join("?" * len(game_types))
+        self.db.create_function("hero", 1, cards.base_hero_id)  # skins are their hero
         return self.db.execute(
-            f"SELECT hero_card, COUNT(*), AVG(placement), AVG(placement <= 4), AVG(placement = 1)"
+            f"SELECT hero(hero_card), COUNT(*), AVG(placement), AVG(placement <= 4), AVG(placement = 1)"
             f" FROM games"
-            f" WHERE game_type IN ({t}) GROUP BY hero_card ORDER BY COUNT(*) DESC, AVG(placement)",
+            f" WHERE game_type IN ({t}) GROUP BY hero(hero_card) ORDER BY COUNT(*) DESC, AVG(placement)",
             game_types).fetchall()
 
     SESSION_GAP = 2 * 3600  # a longer break starts a new session (HDT's session recap)

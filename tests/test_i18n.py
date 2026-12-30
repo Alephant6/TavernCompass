@@ -157,6 +157,15 @@ class EnglishTest(unittest.TestCase):
                          {"The Lich King": "Lich King", "Captain Eudora": "Eudora", "Queen Azshara": "Azshara", "A. F. Kay": "A. F. Kay"})
         self.assertEqual(len(set(known.values())), len(known))
 
+    def test_every_skin_is_a_hero_we_know(self):
+        """Some skins' ids are not their hero's: Vol'jin is BG20_HERO_201, Vol'fin TB_BaconShop_HERO_201_SKIN_D."""
+        table = cards._table()[0]
+        self.assertEqual({i for i, r in table.items() if r["type"] == "HERO" and cards.base_hero_id(i) not in table}, set())
+        for i, hero in {"TB_BaconShop_HERO_201_SKIN_D": "沃金", "TB_BaconShop_HERO_201": "沃金", "TB_BaconShop_HERO_44_SKIN_B": "希尔瓦娜斯·风行者",
+                        "TB_BaconShop_HERO_59t": "阿兰娜·逐星", "TB_BaconShop_HERO_59_SKIN_Gt": "阿兰娜·逐星", "TB_BaconShop_HERO_62_SKIN_A": "玛维·影歌"}.items():
+            self.assertEqual(cards.name_of(cards.base_hero_id(i)), hero, i)
+        self.assertEqual(guides.parse("流派：狼\n核心：巨狼戈德林\n英雄：阿兰娜、艾萨拉\n")[0].heroes, ["TB_BaconShop_HERO_59", "BG22_HERO_007"])
+
     def test_names_do_not_come_from_the_clients_language(self):
         """The same game on a client in another language is the same game to us."""
         from taverncompass.game import Tracker

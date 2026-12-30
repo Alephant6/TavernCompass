@@ -213,7 +213,7 @@ def update(table: list[dict], en: dict, zh: dict, never: list) -> list[dict]:
 
 def names(en: dict, zh: dict) -> dict:
     """The overlay's table: names (`en` where it is another one), types, Tiers and what is in the shop."""
-    out = {}
+    out, by_dbf = {}, {c["dbfId"]: i for i, c in zh.items()}
     for i, c in zh.items():
         wanted = (c.get("techLevel") or c.get("battlegroundsHero") or c.get("isBattlegroundsPoolMinion")
                   or i.startswith(("BG", "TB_Bacon"))) and c.get("type") != "ENCHANTMENT"
@@ -232,6 +232,11 @@ def names(en: dict, zh: dict) -> dict:
             row["magnetic"] = 1  # merged into a Mech when played next to one: then an enchantment on it
         if c.get("isBattlegroundsDuosExclusive"):
             row["duos"] = 1  # only in Duos
+        line = i.split("_SKIN_")[0]
+        if line not in zh and (parent := by_dbf.get(c.get("battlegroundsSkinParentId"))):
+            row["hero"] = parent  # a skin whose id is not its hero's: TB_BaconShop_HERO_201_SKIN_D is BG20_HERO_201
+        elif line == i and i[-1] == "t" and row["type"] == zh.get(i[:-1], {}).get("type") == "HERO":
+            row["hero"] = i[:-1]  # what a hero turns into during the game (Aranna, Azshara)
         out[i] = row
     return out
 

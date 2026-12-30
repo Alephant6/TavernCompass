@@ -46,6 +46,9 @@ class StoreTest(unittest.TestCase):
         heroes = {name: (n, avg, first) for name, n, avg, _top4, first in self.store.per_hero()}
         self.assertEqual(heroes["TB_BaconShop_HERO_62"][:2], (1, 8.0))
         self.assertEqual(heroes["BG21_HERO_020"][1:], (1.0, 1.0))
+        self.store.db.execute("UPDATE games SET hero_card = 'TB_BaconShop_HERO_201_SKIN_D' WHERE seed = '1474019145'")
+        self.store.db.execute("UPDATE games SET hero_card = 'BG20_HERO_201' WHERE seed = '1503672337'")
+        self.assertEqual([r[:3] for r in self.store.per_hero()], [("BG20_HERO_201", 2, 4.5)])
 
     def test_a_spoilt_file_is_set_aside(self):
         """The overlay still starts, with the games that can be read, and nothing is thrown away."""

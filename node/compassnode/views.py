@@ -167,7 +167,7 @@ def card_page(db: Db, name: str) -> dict:
 def pool() -> dict:
     """Names the publish form offers: shop pool cards (with tier and tribes), heroes, trinkets."""
     table = cards._table()[0]
-    heroes = sorted({r["name"] for cid, r in table.items() if r.get("type") == "HERO" and "_SKIN_" not in cid
+    heroes = sorted({r["name"] for cid, r in table.items() if r.get("type") == "HERO" and cards.base_hero_id(cid) == cid
                      and r.get("name")})
     trinkets = sorted({r["name"] for r in table.values() if r.get("type") == "BATTLEGROUND_TRINKET" and r.get("name")})
     races = cards.races_by_name()

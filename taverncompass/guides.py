@@ -171,7 +171,7 @@ def _index():
                 pool[k] = name
             elif row.get("type") == "BATTLEGROUND_TRINKET":
                 trinkets[k] = name
-            elif row.get("type") == "HERO" and "_SKIN_" not in cid:
+            elif row.get("type") == "HERO" and cards.base_hero_id(cid) == cid:
                 heroes[k] = (*heroes.get(k, ()), cid)
             elif row.get("type") == "MINION":
                 out[k] = name
