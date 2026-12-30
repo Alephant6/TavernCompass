@@ -151,7 +151,7 @@
 
 ## 参与
 
-欢迎写攻略、开社区站、写代码，见 [CONTRIBUTING.md](CONTRIBUTING.md)。报告问题时请附上 `error.log`，不要贴原始的 `Power.log`：里面有你的 BattleTag（暴雪账号昵称）。
+欢迎写攻略、开社区站、写代码、做出牌 AI 的训练实验，见 [CONTRIBUTING.md](CONTRIBUTING.md)。报告问题时请附上 `error.log`，不要贴原始的 `Power.log`：里面有你的 BattleTag（暴雪账号昵称）。
 
 ## 许可
 

@@ -124,7 +124,7 @@ This is about Windows only. The five tribes of a lobby are not in the log, so th
 
 ## Contributing
 
-Issues and pull requests in English are fine. Attach `error.log`, but never `Power.log`: it contains your BattleTag. The developer documentation is in Chinese; start with [CONTRIBUTING.md](CONTRIBUTING.md).
+Guides, community sites, code and experiments on training the play AI are welcome; issues and pull requests in English are fine. When you report a problem, attach `error.log`, but never `Power.log`: it contains your BattleTag. The developer documentation is in Chinese; start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
