@@ -379,14 +379,15 @@ if IS_WIN:
         wintypes.HANDLE, ctypes.POINTER(MODULEENTRY32W)]
 
 
-def is_game(pid: int) -> bool:
+def game_path(pid: int) -> str | None:
+    """The program's file, if this process is Hearthstone."""
     h = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION: only its path
     if not h:
-        return False
+        return None
     try:
         path = ctypes.create_unicode_buffer(1024)
-        return bool(kernel32.QueryFullProcessImageNameW(h, 0, path, ctypes.byref(wintypes.DWORD(1024)))) and \
-            path.value.lower().endswith("\\hearthstone.exe")
+        ok = kernel32.QueryFullProcessImageNameW(h, 0, path, ctypes.byref(wintypes.DWORD(1024)))
+        return path.value if ok and path.value.lower().endswith("\\hearthstone.exe") else None
     finally:
         kernel32.CloseHandle(h)
 
@@ -396,7 +397,7 @@ def find_pid() -> int | None:
     hwnd, pid = None, wintypes.DWORD()
     while hwnd := user32.FindWindowExW(None, hwnd, "UnityWndClass", None):
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        if is_game(pid.value):
+        if game_path(pid.value):
             return pid.value
     return None
 

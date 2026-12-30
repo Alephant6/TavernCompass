@@ -7,21 +7,35 @@ import sys
 import time
 from pathlib import Path
 
+from . import follow
 from .i18n import t
 
 IS_MAC = sys.platform == "darwin"
-DEFAULT_HS_DIRS = [
-    r"C:\Program Files (x86)\Hearthstone",
-    r"C:\Program Files\Hearthstone",
-    r"D:\Hearthstone",
-] if not IS_MAC else ["/Applications/Hearthstone", str(Path.home() / "Applications/Hearthstone")]
+GAME = "Hearthstone.app" if IS_MAC else "Hearthstone.exe"  # in the game's folder
+UNINSTALL = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Hearthstone"  # written by Battle.net, among the 32-bit programs
 
 
 def find_hs_dir(configured: str | None = None) -> Path | None:
-    for d in ([configured] if configured else []) + DEFAULT_HS_DIRS:
-        if d and (Path(d) / "Logs").is_dir():
-            return Path(d)
-    return None
+    """Hearthstone's folder: the one the player wrote down, that of the game that runs now, or where Battle.net put it."""
+    return next((Path(d) for d in _hs_dirs(configured) if d and (Path(d) / GAME).exists()), None)
+
+
+def _hs_dirs(configured: str | None):
+    yield configured
+    yield follow.game_dir()
+    if IS_MAC:
+        yield from ("/Applications/Hearthstone", Path.home() / "Applications/Hearthstone")
+    elif follow.IS_WIN:
+        yield registered_dir()
+
+
+def registered_dir() -> str | None:
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, UNINSTALL, 0, winreg.KEY_READ | winreg.KEY_WOW64_32KEY) as k:
+            return winreg.QueryValueEx(k, "InstallLocation")[0]
+    except OSError:
+        return None
 
 
 def game_locale(hs_dir: Path | None) -> str | None:

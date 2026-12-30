@@ -111,6 +111,28 @@ class TailTest(unittest.TestCase):
         self.assertEqual(tailed_events(self.data, random.Random(9), folder_switch_at=cut), self.expected)
 
 
+class GameFolderTest(unittest.TestCase):
+    """Battle.net puts the game wherever the player says; nobody should have to tell the overlay."""
+
+    def test_what_the_player_wrote_then_the_running_game_then_the_registry(self):
+        from unittest import mock
+        from taverncompass import follow, logwatch
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(follow, "IS_WIN", True):
+            written, running, registered = (Path(d) / n for n in ("written", "游戏 running", "registered"))
+            for folder in (written, running, registered):
+                folder.mkdir()
+                (folder / logwatch.GAME).touch()  # no Logs yet: the game has never run
+            with mock.patch.object(follow, "game_dir", lambda: running), \
+                    mock.patch.object(logwatch, "registered_dir", lambda: str(registered)):
+                self.assertEqual(logwatch.find_hs_dir(str(written)), written)
+                self.assertEqual(logwatch.find_hs_dir(), running)
+                self.assertEqual(logwatch.find_hs_dir(str(Path(d) / "gone")), running)
+                with mock.patch.object(follow, "game_dir", lambda: None):
+                    self.assertEqual(logwatch.find_hs_dir(), registered)
+                    (registered / logwatch.GAME).unlink()  # uninstalled by hand
+                    self.assertIsNone(logwatch.find_hs_dir())
+
+
 class InterruptedGameTest(unittest.TestCase):
     """The client stops mid-game (crash, quit) and is started again."""
 

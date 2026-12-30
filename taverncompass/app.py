@@ -87,9 +87,10 @@ def main(argv=None):
 
     APP_DIR.mkdir(parents=True, exist_ok=True)
     cfg = load_config()
-    use(preferred(cfg, game_locale(find_hs_dir(args.hs_dir or cfg.get("hs_dir")))))
+    hs = find_hs_dir(args.hs_dir or cfg.get("hs_dir"))
+    use(preferred(cfg, game_locale(hs)))
     if args.fix_logs:  # the waiting launcher, before Hearthstone starts (a running game reads them at its next start)
-        fix_log_config(find_hs_dir(args.hs_dir or cfg.get("hs_dir")))
+        fix_log_config(hs)
         return 0
     store = Store(APP_DIR / "games.sqlite")
     guide_dir = Path(cfg.get("guides_dir", APP_DIR / "guides"))
@@ -149,10 +150,8 @@ def main(argv=None):
 
     lower_priority()
     sys.setswitchinterval(SWITCH)
-    hs = find_hs_dir(args.hs_dir or cfg.get("hs_dir"))
     written = fix_log_config(hs)  # as HDT and Firestone do; a running game reads them at its next start
-    problem = log_config_problem(hs) or (None if hs else t('找不到炉石的安装目录：在 {path} 里写炉石所在的文件夹，比如 "hs_dir": "D:/Hearthstone"',
-                                                         path=APP_DIR / "config.json"))
+    problem = log_config_problem(hs) or (None if hs else t("找不到炉石：开着炉石再打开一次浮窗"))
     from .sim import EXE, NET, AdviceWorker, OddsWorker, Simulator
     sim_exe = Path(__file__).resolve().parent.parent / EXE  # deploy.sh puts it beside the package
     odds = OddsWorker(Simulator(sim_exe)) if cfg.get("simulate", True) and sim_exe.is_file() else None

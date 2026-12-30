@@ -92,22 +92,23 @@ def _each(array):
 
 # --- the game ---
 
-def _is_game(pid: int) -> bool:
+def game_path(pid: int) -> str | None:
+    """The program's file, if this process is Hearthstone."""
     buf = ctypes.create_string_buffer(4096)  # PROC_PIDPATHINFO_MAXSIZE
     n = _proc.proc_pidpath(pid, buf, len(buf))
-    return n > 0 and buf.raw[:n].endswith(GAME.encode())
+    return os.fsdecode(buf.raw[:n]) if n > 0 and buf.raw[:n].endswith(GAME.encode()) else None
 
 
 def find_pid() -> int | None:
     """The running Hearthstone of this user."""
     pids = (c_int * 4096)()
     n = _proc.proc_listpids(4, os.getuid(), pids, ctypes.sizeof(pids))  # PROC_UID_ONLY
-    return next((p for p in pids[:max(0, n) // ctypes.sizeof(c_int)] if p and _is_game(p)), None)
+    return next((p for p in pids[:max(0, n) // ctypes.sizeof(c_int)] if p and game_path(p)), None)
 
 
 @lru_cache(256)
 def is_game(pid: int) -> bool:
-    return _is_game(pid)
+    return game_path(pid) is not None
 
 
 def front_pid() -> int:

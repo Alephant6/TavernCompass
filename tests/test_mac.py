@@ -19,6 +19,13 @@ from tests.test_runtime import imported  # noqa: E402
 from tests.test_update import KEY, load_launcher, manifest, release_zip  # noqa: E402
 
 
+class GameFolderTest(unittest.TestCase):
+    def test_from_the_running_program(self):
+        with mock.patch.object(follow, "IS_WIN", False), mock.patch.object(follow, "IS_MAC", True), mock.patch.object(mac, "find_pid", lambda: 7), \
+                mock.patch.object(mac, "game_path", lambda pid: "/Volumes/Games/Hearthstone/Hearthstone.app" + mac.GAME):
+            self.assertEqual(follow.game_dir(), Path("/Volumes/Games/Hearthstone"))
+
+
 class GameRectTest(unittest.TestCase):
     SCREEN = [(0.0, 0.0, 1440.0, 900.0)]
     MENU = (7, mac.MENU_BAR, (0.0, 0.0, 1440.0, 24.0))

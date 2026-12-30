@@ -77,8 +77,7 @@ TEXTS = {
         "Hearthstone's log is not fully on: [Power] in log.config needs LogLevel=1, FilePrinting=True, Verbose=True. Then restart Hearthstone",
     "炉石日志写到 10 MB 就停，浮窗会在对局中途卡住：在 {path} 里写 [Log] 和 FileSizeLimit.Int=-1，写好后重启炉石":
         "Hearthstone's log stops at 10 MB, often mid-game: write [Log] and FileSizeLimit.Int=-1 in {path}, then restart Hearthstone",
-    '找不到炉石的安装目录：在 {path} 里写炉石所在的文件夹，比如 "hs_dir": "D:/Hearthstone"':
-        'Hearthstone was not found: write its folder in {path}, like "hs_dir": "D:/Hearthstone"',
+    "找不到炉石：开着炉石再打开一次浮窗": "Hearthstone was not found: open this overlay again while the game runs",
     "config.json 无法读取，使用默认设置：{error}": "config.json cannot be read, using the defaults: {error}",
 
     # the command line (app.py, report.py)

@@ -52,6 +52,21 @@ def game_running() -> bool:
     return True
 
 
+def game_dir() -> Path | None:
+    """The folder of the Hearthstone that runs, if one does."""
+    if IS_WIN:
+        from . import memory
+        pid = memory.find_pid()
+        exe = pid and memory.game_path(pid)
+        return Path(exe).parent if exe else None
+    if IS_MAC:
+        from . import mac
+        pid = mac.find_pid()
+        exe = pid and mac.game_path(pid)
+        return Path(exe).parents[3] if exe else None  # Hearthstone/Hearthstone.app/Contents/MacOS/Hearthstone
+    return None
+
+
 def locked(path: Path) -> bool:
     """Whether another process holds the lock on this file (TavernCompass.pyw's take_mutex)."""
     import fcntl

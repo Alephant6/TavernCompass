@@ -86,7 +86,7 @@ class ForegroundWatch:
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         known = self._pid_is_hs.get(pid.value)
         if known is None:
-            known = self._pid_is_hs[pid.value] = memory.is_game(pid.value)
+            known = self._pid_is_hs[pid.value] = memory.game_path(pid.value) is not None
         return hwnd if known else None
 
     def hearthstone_rect(self):
