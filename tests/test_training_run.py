@@ -19,7 +19,7 @@ def begin(*argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("run")
     ap.add_argument("--init")
-    ap.add_argument("--ref")
+    ap.add_argument("--size", type=int, nargs=2)
     ap.add_argument("--win", type=float, default=0.0)
     ap.add_argument("--iterations", type=int, default=0)
     ap.add_argument("--tactics", type=json.loads, default={})
@@ -49,12 +49,12 @@ class TrainingRun(unittest.TestCase):
         old = self.dir / "c1"
         old.mkdir()
         (old / "net.pt").write_bytes(b"another run's")
-        self.refused("is there already", old, "--init", self.net, "--ref", self.net)
+        self.refused("is there already", old, "--init", self.net)
         self.assertEqual([(f.name, f.read_bytes()) for f in old.iterdir()], [("net.pt", b"another run's")])
 
     def test_a_run_goes_on_with_the_settings_it_began_with(self):
         a = self.dir / "a"
-        begin(a, "--init", self.net, "--ref", self.net, "--win", "0.5", "--iterations", "8", "--tactics", '{"target": 0}')
+        begin(a, "--init", self.net, "--win", "0.5", "--iterations", "8", "--tactics", '{"target": 0}')
         self.assertEqual((a / "net.pt").read_bytes(), b"start")
         self.release()
         args = begin(a, "--iterations", "16")
@@ -64,23 +64,32 @@ class TrainingRun(unittest.TestCase):
 
     def test_a_run_begins_from_another_with_its_earlier_networks(self):
         a, b = self.dir / "a", self.dir / "b"
-        begin(a, "--init", self.net, "--ref", self.net)
+        begin(a, "--init", self.net)
         (a / "pool/20.pt").write_bytes(b"20")
-        begin(b, "--init", a, "--ref", self.net)
+        begin(b, "--init", a)
         self.assertEqual(((b / "net.pt").read_bytes(), (b / "pool/20.pt").read_bytes()), (b"start", b"20"))
+
+    def test_a_run_begins_from_nothing(self):
+        a = self.dir / "a"
+        self.assertEqual(begin(a, "--size", "256", "6").size, [256, 6])
+        self.assertEqual(sorted(f.name for f in a.iterdir()), ["args.json", "lock", "pool"])  # the network is tcai.ppo's to make
+        self.release()
+        self.refused("is there already", a, "--size", "256", "6")
+        self.release()
+        self.assertEqual(begin(a, "--iterations", "8").size, [256, 6])
 
     def test_what_is_no_run_is_refused(self):
         self.refused("is no run to go on with", self.dir / "typo")
         self.assertFalse((self.dir / "typo").exists())
-        self.refused("there is no", self.dir / "a", "--init", self.dir / "missing.pt", "--ref", self.net)
-        self.refused("needs --ref", self.dir / "a", "--init", self.net)
+        self.refused("there is no", self.dir / "a", "--init", self.dir / "missing.pt")
+        self.refused("has its size", self.dir / "a", "--init", self.net, "--size", "256", "6")
         self.assertFalse((self.dir / "a").exists())
 
     def test_one_process_at_a_time(self):
         a = self.dir / "a"
-        begin(a, "--init", self.net, "--ref", self.net)
+        begin(a, "--init", self.net)
         code = ("import argparse, importlib.util as u, sys; s = u.spec_from_file_location('r', sys.argv[1]); m = u.module_from_spec(s);"
-                "s.loader.exec_module(m); p = argparse.ArgumentParser(); [p.add_argument(x) for x in ('run', '--init', '--ref')]; m.begin(p, sys.argv[2:])")
+                "s.loader.exec_module(m); p = argparse.ArgumentParser(); [p.add_argument(x) for x in ('run', '--init', '--size')]; m.begin(p, sys.argv[2:])")
         other = subprocess.run([sys.executable, "-c", code, PATH, a], capture_output=True, text=True)
         self.assertNotEqual(other.returncode, 0)
         self.assertIn("another process", other.stderr)

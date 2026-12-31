@@ -1,8 +1,11 @@
 """Trains the recruit network by policy gradients (PPO): it plays by sampling its policy, one forward pass a
 decision, and learns from the placements.
 
-  python -m tcai.ppo RUN --init CHECKPOINT_OR_RUN --ref CHECKPOINT [settings]    begins a run in a new folder
-  python -m tcai.ppo RUN [settings to change]                                    goes on with it (tcai.run)
+  python -m tcai.ppo RUN --size 256 6 [settings]               begins a run in a new folder with a network that knows nothing
+  python -m tcai.ppo RUN --init CHECKPOINT_OR_RUN [settings]   from one that is trained
+  python -m tcai.ppo RUN [settings to change]                  goes on with it (tcai.run)
+
+The defaults are the recipe: what a long training from nothing is done with, and what a trial changes one thing of.
 
 No search: the published agents of this kind of game learn from far more decisions without one: AutoTavern
 (Battlegrounds, arXiv 2610.33845: PPO, a million decisions an iteration, all seven opponents following boards
@@ -19,7 +22,7 @@ search only when it plays). Taken from them:
 Lobbies: --games of the network alone (a quarter of them with an earlier network on seats 4-7), and --real-games
 with seven seats following real players' boards (lobbies.met). Every network's seat plays with the bonuses the overlay
 plays with (lobbies.TACTICS), which are a fixed part of its policy. The exams (tcai.exam) use other draws
-of the boards and other seeds; `ref_place` is the network on seats 0-3 against --ref on 4-7 (4.5: as strong).
+of the boards and other seeds.
 """
 from __future__ import annotations
 
@@ -40,9 +43,9 @@ import torch.nn.functional as F
 
 import tcarena
 from .exam import KINDS, Exams, as_players, summary
-from .lobbies import HUMAN, LIVE_RULES, TACTICS, arenas, bend_of
-from .model import UTILITY, expected_utility, net_of
-from .play import SPENT, Rows, Turns, compiled, finish, finite, player, tick, tokens_for
+from .lobbies import HUMAN, TACTICS, arenas, bend_of
+from .model import UTILITY, Net, expected_utility, net_of
+from .play import SPENT, Rows, Turns, compiled, finite, player, tick, tokens_for
 from .run import begin, print_to
 
 EVAL_SEED = 31
@@ -142,14 +145,26 @@ def rung(x):
     return float(strength), float(share or 1)
 
 
+def step(x):
+    """--target-kl's "320:0.006": (from this round on, value); a value alone: from the first."""
+    at, _, value = x.rpartition(":")
+    return int(at or 0), float(value)
+
+
+def now(plan, it):
+    """The value of a plan of `step`s after `it` rounds."""
+    return [v for at, v in sorted(map(tuple, plan)) if at <= it][-1]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("run", help="the run's folder")
     ap.add_argument("--init", help="begin a new run from this checkpoint, or from this run, whose earlier networks come along")
-    ap.add_argument("--ref", help="the checkpoint to play head to head (ref_place)")
+    ap.add_argument("--size", type=int, nargs=2, metavar=("WIDTH", "LAYERS"), help="begin a new run with a network of this size that knows nothing")
     ap.add_argument("--human", default=str(HUMAN), help="tcai.human's output for one version of the rules")
-    ap.add_argument("--text", default="runs/cardtext.npy")
-    ap.add_argument("--strange", type=float, default=0.0, help="share of the cards whose number the networks do not see, others in every game: they are "
+    ap.add_argument("--text", default="runs/cardtext.npy", help="what is written on the cards (tcai.cardtext)")
+    ap.add_argument("--about", default="runs/cardabout.npy", help="and that made plain, with their facts (tcai.cardtext --about), for --size")
+    ap.add_argument("--strange", type=float, default=0.2, help="share of the cards whose number the networks do not see, others in every game: they are "
                     "to play them by what is written on them, as they must those of a new patch (Arena.set_strange)")
     ap.add_argument("--games", type=int, default=72, help="lobbies of the network alone")
     ap.add_argument("--real-games", type=int, default=576, help="lobbies with seven seats following real players")
@@ -174,13 +189,15 @@ def main():
     ap.add_argument("--batch", type=int, default=4096)
     ap.add_argument("--micro", type=int, default=1024, help="rows a backward pass takes at once, half for the policy (gradients add up to --batch of each)")
     ap.add_argument("--lr", type=float, default=3e-5)
-    ap.add_argument("--target-kl", type=float, default=0.003, help="KL an iteration should move the policy (0: --lr stays)")
+    ap.add_argument("--target-kl", type=step, nargs="+", default=[(0, 0.015), (320, 0.006), (1440, 0.003)], metavar="ROUND:KL",
+                    help="KL an iteration should move the policy, after so many rounds (0: --lr stays)")
     ap.add_argument("--clip", type=float, default=0.2)
     ap.add_argument("--lam", type=float, nargs=2, default=(0.9, 0.9), metavar=("INSIDE", "ACROSS"),
                     help="how far advantages look: a later decision's surprise counts this times for every decision between of the same turn, and of a next one")
     ap.add_argument("--value-lam", type=float, nargs=2, default=(0.9, 0.9), metavar=("INSIDE", "ACROSS"), help="the same for the value's targets")
     ap.add_argument("--tactics", type=json.loads, default={}, help="other weights for lobbies.TACTICS, as JSON")
-    ap.add_argument("--entropy", type=float, default=0.002)
+    ap.add_argument("--entropy", type=step, nargs="+", default=[(0, 0.01), (320, 0.005), (480, 0.003), (1440, 0.002)], metavar="ROUND:WEIGHT",
+                    help="weight of the entropy bonus, after so many rounds")
     ap.add_argument("--magnet", type=float, default=0.02, help="weight of KL(policy || average network)")
     ap.add_argument("--ema", type=float, default=0.995, help="the average network's decay per update")
     ap.add_argument("--value", type=float, nargs=2, default=(0.1, 5.0), metavar=("PLACE", "RETURN"), help="weights of the value's two losses: against the "
@@ -209,14 +226,18 @@ def main():
     load = lambda p: torch.load(p, map_location="cuda", weights_only=False)  # noqa: E731
     new = lambda sd: net_of(sd, L, text).cuda()  # noqa: E731
     ckpt = run / "net.pt"
+    if not ckpt.is_file():
+        torch.manual_seed(args.seed)
+        d, layers = args.size
+        torch.save({"net": Net(L, d=d, layers=layers, heads=d // 32, text=text, about=np.load(args.about)).state_dict()}, ckpt)
     state = load(ckpt)
     it = state.get("iteration", 0)
     if args.iterations and it >= args.iterations:
         raise SystemExit(f"{run} is at round {it}: nothing to do up to --iterations {args.iterations}")
     print_to(run)
     ema, net = new(state["net"]).eval(), new(state.get("raw", state["net"]))
-    old, ref = copy.deepcopy(ema).eval(), new(load(args.ref)["net"]).eval()
-    play_fn, ema_fn, old_fn, ref_fn = map(player, (net, ema, old, ref))
+    old = copy.deepcopy(ema).eval()
+    play_fn, ema_fn, old_fn = map(player, (net, ema, old))
     train_fn, magnet_fn = compiled(net), compiled(ema)
     if not list((run / "pool").glob("*.pt")):
         torch.save(ema.state_dict(), run / "pool" / "0.pt")
@@ -249,12 +270,7 @@ def main():
         out = {}
         for kind, x in got.items():
             out.update(summary(*([y] for y in x[EVAL_SEED]), f"{kind}_"))
-        a = tcarena.Arena(n // 2, EVAL_SEED, LIVE_RULES, once=True, threads=args.threads)
-        a.set_tactics(**TACTICS)
-        (places, *_), = finish([(a, n // 2)], ema, (ema_fn, ref_fn), L)
-        mine = places[:, :4].mean(1)
-        return {**out, "ref_place": round(float(mine.mean()), 3), "ref_se": round(float(mine.std() / len(mine) ** 0.5), 3),
-                **as_players(ema, args.human), "eval_s": round(time.perf_counter() - t)}
+        return {**out, **as_players(ema, args.human), "eval_s": round(time.perf_counter() - t)}
 
     def losses(batch, tokens):
         """The policy's loss (the first rows, half of them without --sure), the value heads' (the last half of --micro) and their parts."""
@@ -280,7 +296,7 @@ def main():
              "ent": -mean((p * lp.masked_fill(~m, 0)).sum(-1)), "mag": mean((p * (lp - lpm).masked_fill(~m, 0)).sum(-1)),
              "vl": F.cross_entropy(v, place[h:], label_smoothing=args.place_smoothing), "tl": F.mse_loss(expected_utility(v), ret[h:]),
              "dl": F.cross_entropy(d, dmg[h:]), "clipped": mean(((ratio - 1).abs() > args.clip).float())}
-        return s["pg"] - args.entropy * s["ent"] + args.magnet * s["mag"] + args.value[0] * s["vl"] + args.value[1] * s["tl"] + args.aux * s["dl"], s
+        return s["pg"] - now(args.entropy, it) * s["ent"] + args.magnet * s["mag"] + args.value[0] * s["vl"] + args.value[1] * s["tl"] + args.aux * s["dl"], s
 
     def learn(b):
         """One pass over the decisions chosen; the mean of every part of the loss at each step."""
@@ -358,8 +374,8 @@ def main():
             rec[name] = {"games": len(pl), "place": round(float(np.mean([list(p[:mine]) for p in pl])), 2) if pl else None,
                          **{f"tier{t}": round(float(np.mean(x)), 2) if x else None for t, x in zip(TIER_TURNS, tiers)},
                          "stuck": sum(a.stuck for a in of)}
-        if args.target_kl:
-            lr = float(np.clip(lr * np.clip((args.target_kl / max(kl_end, 1e-5)) ** 0.5, 0.8, 1.25), 1e-6, 3e-4))
+        if kl := now(args.target_kl, it):
+            lr = float(np.clip(lr * np.clip((kl / max(kl_end, 1e-5)) ** 0.5, 0.8, 1.25), 1e-6, 3e-4))
         if it % args.pool_every == 0:
             torch.save(ema.state_dict(), run / "pool" / f"{it}.pt")
         if it % args.eval_every == 0 or it % args.save_every == 0:  # before the evaluation: a crash there costs nothing

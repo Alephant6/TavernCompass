@@ -1,6 +1,19 @@
 # 发布、自动更新和启动
 
-改 `tools/release.py`、`tools/runtime.py`、`tools/boot.py`、`tools/macapp.py`、`tools/macboot.py`、`TavernCompass.pyw`、`update.py`、`follow.py` 之前读。
+改 `tools/ship.py`、`tools/release.py`、`tools/runtime.py`、`tools/boot.py`、`tools/macapp.py`、`tools/macboot.py`、`TavernCompass.pyw`、`update.py`、`follow.py` 之前读。
+
+## 一条命令做完
+
+往外送东西的命令都一样：先查完所有该查的，再用不可拆的一步生效，最后看一眼送到的对不对。失败了什么都没变，原样再跑一次就行。加新的也照这样写。
+
+| 命令 | 先查 | 生效的那一步 |
+| --- | --- | --- |
+| `tools/ship.py public "英文摘要"` | 都提交了；没有私密词；没有冲掉别人合并的改动；`tools/check.sh` 过了 | 一次推送，公开的 `main` 多一个提交 |
+| `tools/ship.py release "英文摘要"` | 同上；六个包能装、签名对 | 同上，再把草稿发布转成正式的：包都传完了别人才看得见 |
+| `tools/ship.py net 文件夹 仓库 版本` | 文件齐；没有私密词；这个版本号没用过 | Hugging Face（发布模型的网站）上的一次提交，再打标签 |
+| `tools/remote/deploy.sh --restart` | 没有在打对局；包完整到了旁边的文件夹 | 改名换上，中途失败就改回去 |
+
+`tools/ship.py --dry-run ...` 只查，不送。**私密词**（机器名、内网地址、代理、邮箱、家目录）从 `~/.ssh/config`、Git 设置和 `AGENTS.local.md` 现读，仓库里不存清单。
 
 ## 打包
 

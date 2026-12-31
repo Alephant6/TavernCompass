@@ -20,7 +20,7 @@
 | 训练 `ai/` | `ai/README.md`；**提新想法之前先搜 `ai/EXPERIMENTS.md`**：试过的、正在试的、想到还没试的都在那里；**开练之前**过它的“开练之前”四关 |
 | 社区条目、节点接口、上传的字段 | `docs/protocol.md`；取舍在 `docs/decentralization.md`；开站和网页在 `node/README.md` |
 | 攻略：格式；来源、检查、去留；评级 | `docs/guide-format.md`；`docs/guide-research.md`；`docs/comp-rating.md` |
-| 发布、自动更新、随炉石启动、Mac 的程序包 | `docs/release.md` |
+| 推送、发布、部署、放模型（各一条命令）；自动更新、随炉石启动、Mac 的程序包 | `docs/release.md` |
 | 在 Windows 上部署、实测、看一局打得对不对 | `tools/remote/README.md`；维护者本机的流程在不进仓库的 `AGENTS.local.md` |
 | 参考别的项目、换数据来源；加功能 | `docs/sources.md`；`docs/roadmap.md`（待做和不做的） |
 

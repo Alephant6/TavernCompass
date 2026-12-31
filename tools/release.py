@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Build a signed release of the overlay, and with --publish put it on the public repository's
-Releases page, where installed overlays fetch it (taverncompass/update.py).
+"""Build a signed release of the overlay. tools/ship.py puts it on the public repository's Releases
+page, where installed overlays fetch it (taverncompass/update.py).
 
-  tools/release.py [--out DIR] [--publish]
+  tools/release.py [--out DIR] [--no-build]
 
 A release is up to six zips and latest.json, the manifest naming them:
 - TavernCompass-<version>-update.zip, what installed overlays update to: the committed program
@@ -17,8 +17,7 @@ A release is up to six zips and latest.json, the manifest naming them:
   the Mac's, and the download is TavernCompass.app (tools/macapp.py).
 - TavernCompass-<version>-node.zip, a community node's program: nodes put it in use themselves (node/run.py).
 latest.json is signed with the release key: hex in TC_RELEASE_KEY, or the file TC_RELEASE_KEY_FILE
-(default ~/.local/share/taverncompass/release.key). --publish requires the public branch to hold
-exactly HEAD's tree (push it first), so a release is always the public source.
+(default ~/.local/share/taverncompass/release.key).
 """
 from __future__ import annotations
 
@@ -47,7 +46,6 @@ FILES = ["taverncompass", "guides", "TavernCompass.pyw", "run-console.bat", "REA
 NODE = ["taverncompass", "node/compassnode", "node/requirements.txt"]
 SIM = ROOT / "sim/target/x86_64-pc-windows-gnu/release/bgsim.exe"
 NET = ROOT / "ai/advisor.safetensors"
-REPO = "lihan3238/TavernCompass"
 
 
 def git(*args: str) -> str:
@@ -106,21 +104,12 @@ def full(prog: dict[str, bytes], rid: str, rfiles: dict[str, bytes]) -> bytes:
     return zip_of(files, update.FOLDER + "/")
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default=str(ROOT / "dist"))
-    ap.add_argument("--publish", action="store_true")
-    ap.add_argument("--no-build", action="store_true", help="use the simulator already built")
-    args = ap.parse_args()
-
+def build(out: Path = ROOT / "dist", compile_sim: bool = True) -> tuple[str, list[Path]]:
+    """The version, and the files of a release, tried as an installed overlay would take them."""
     if git("status", "--porcelain", "--", *FILES, *NODE, "engine", "sim", "tools/boot.py", "tools/runtime.py",
            "tools/macboot.py", "tools/macapp.py", "tools/macapp.icns"):
-        print("uncommitted changes in the program files: commit them first", file=sys.stderr)
-        return 1
-    if args.publish and git("rev-parse", "public^{tree}") != git("rev-parse", "HEAD^{tree}"):
-        print("the public branch does not hold this tree: sync it first (AGENTS.local.md)", file=sys.stderr)
-        return 1
-    if not args.no_build:
+        raise SystemExit("uncommitted changes in the program files: commit them first")
+    if compile_sim:
         subprocess.run(["cargo", "build", "--release", "--target", "x86_64-pc-windows-gnu"], cwd=ROOT / "sim",
                        check=True)
         macapp.build_sim()
@@ -152,8 +141,7 @@ def main() -> int:
                        **named}, separators=(",", ":"))
     secret = release_key()
     if ed25519.public_key(secret).hex() not in update.RELEASE_KEYS:
-        print("this key is not one the overlay trusts (update.RELEASE_KEYS)", file=sys.stderr)
-        return 1
+        raise SystemExit("this key is not one the overlay trusts (update.RELEASE_KEYS)")
     manifest = {"body": body, "sig": ed25519.sign(secret, body.encode()).hex()}
 
     rel = update.manifest_body(manifest)  # what an installed overlay will do with it
@@ -168,7 +156,6 @@ def main() -> int:
         with zipfile.ZipFile(io.BytesIO(everything)) as z:
             if f"{update.RUNTIMES}/{rid}/pythonw.exe" not in update.entries(z, update.FOLDER):
                 raise SystemExit("the full download lacks its runtime")
-    out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     for file, content in zips.items():
         (out / file).write_bytes(content)
@@ -180,14 +167,12 @@ def main() -> int:
     if net:
         print(f"{out / net_name}  {len(net_zip) / 1e6:.1f} MB  (the network, for who has another)")
 
-    if args.publish:
-        notes = git("log", "-1", "--format=%s", "public")
-        subprocess.run(["gh", "release", "create", "v" + version, *(str(out / file) for file in zips), str(out / "latest.json"),
-                        "-R", REPO, "--target", git("rev-parse", "public"), "--title", version, "--notes", notes],
-                       check=True)
-        print("published v" + version)
-    return 0
+    return version, [*(out / file for file in zips), out / "latest.json"]
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", type=Path, default=ROOT / "dist")
+    ap.add_argument("--no-build", action="store_true", help="use the simulator already built")
+    args = ap.parse_args()
+    build(args.out, not args.no_build)

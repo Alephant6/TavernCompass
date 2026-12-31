@@ -3,9 +3,11 @@ and how it was trained (config.json), and the log of its training (training_log.
 
   python -m tcai.hub take FOLDER OUT.pt                      a checkpoint for tcai.ppo --init, tcai.exam and tcai.export, from a folder downloaded there;
                                                              beside it cardtext.npy, which those ask for as runs/cardtext.npy
-  python -m tcai.hub give CHECKPOINT OUT [--run RUN] [--set KEY=VALUE ...]      such a folder, from a checkpoint and the folder it was trained in
+  python -m tcai.hub give CHECKPOINT OUT [--run RUN] [--set KEY=VALUE ...] [--top4 NAME]     such a folder, from a checkpoint and the folder it was
+                                                             trained in, with its scores (NAME in tcai.top4's board)
 
-`give` leaves out what says where it was trained: folders, memory, threads.
+`give` leaves out what says where it was trained: folders, memory, threads. The scores lie in config.json as "top4bench": the leaderboard
+(huggingface.co/spaces/TavernCompass/Top4Bench) reads them there, of every model on the Hub that has the tag top4bench, whoever's it is.
 """
 import argparse
 import json
@@ -18,7 +20,7 @@ import tcarena
 from .export import read, write
 from .model import net_of, size_of
 
-HERE = {"run", "init", "ref", "human", "text", "gpu_mem", "threads", "groups"}  # settings that say where, not how
+HERE = {"run", "init", "human", "text", "about", "gpu_mem", "threads", "groups"}  # settings that say where, not how
 
 
 def clean(row):
@@ -46,6 +48,14 @@ def give(path, out, run=None, about=None):
         "input": {k: L[k] for k in ("OBS_FLOATS", "OBS_CARDS", "N_ACTIONS", "N_CARDS")}, "training": {k: v for k, v in args.items() if k not in HERE}}, indent=2, ensure_ascii=False) + "\n")
 
 
+def scores(board, name):
+    """A network's row of the board (tcai.top4), rounded."""
+    row = json.loads(Path(board).read_text())[name]
+    digits = {"points": 1, "se": 1, "place": 2, "first": 3, "top4": 3, "games": 0}
+    tracks = {t: {k: round(v[k], n) if n else int(v[k]) for k, n in digits.items()} for t, v in row["tracks"].items()}
+    return {"index": round(row["index"], 1), "elo": row.get("elo"), "elo_se": row.get("elo_se"), "favourite": row["favourite"], "devotion": round(row["devotion"], 2), "tracks": tracks}
+
+
 def take(folder, out):
     about = json.loads((folder / "config.json").read_text())
     sd = read(folder / "model.safetensors")[0]
@@ -67,12 +77,15 @@ def main():
     a.add_argument("out", type=Path)
     a.add_argument("--run", type=Path)
     a.add_argument("--set", nargs="*", default=[], help="KEY=VALUE to say in config.json: name, version, line (its name in EXPERIMENTS.md), parent, round")
+    a.add_argument("--top4", help="its name in --board")
+    a.add_argument("--board", default="runs/top4/board.json")
     args = ap.parse_args()
     if args.do == "take":
         take(args.folder, args.out)
     else:
         about = dict(x.split("=", 1) for x in args.set)
-        give(args.checkpoint, args.out, args.run, about | ({"round": int(about["round"])} if "round" in about else {}))
+        give(args.checkpoint, args.out, args.run, about | ({"round": int(about["round"])} if "round" in about else {})
+             | ({"top4bench": scores(args.board, args.top4)} if args.top4 else {}))
 
 
 if __name__ == "__main__":
