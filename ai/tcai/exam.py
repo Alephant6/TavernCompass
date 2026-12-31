@@ -49,7 +49,7 @@ KINDS = ("fair", "hard", "start", "taken")
 MAIN = 3  # so many of a tribe, and more than of any other, make it the main one
 HARD = 0.35  # lobbies.met's `hard`: 0.6 is first place in two games of five, 0.2 in one of twelve (2026-12-26)
 MARKS = [6, 8, 10, 12, 14]
-RUN_SD = 0.03  # how much trainings from nothing that differ in nothing that matters lie apart after 160 rounds, fair and hard together: four of them, 2026-12-29
+RUN_SD = 0.042  # how much trainings from nothing that differ in nothing that matters lie apart after 160 rounds, fair and hard together: four of 2026-12-29 (0.03), three of 2026-12-31 (0.056)
 
 
 class Exams:
