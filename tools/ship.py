@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -112,12 +113,13 @@ def release(message: str, dry: bool) -> None:
     import release as builder
     from taverncompass import update
     there = ready()
-    version, files = builder.build()
-    if dry:
-        return
-    at = push(there, message)
-    # gh sends the files to a draft and shows it to others only once they are all there
-    subprocess.run(["gh", "release", "create", "v" + version, *map(str, files), "-R", REPO, "--target", at, "--title", version, "--notes", message], check=True)
+    with tempfile.TemporaryDirectory() as out:  # what was released is on the page
+        version, files = builder.build(Path(out))
+        if dry:
+            return
+        at = push(there, message)
+        # gh sends the files to a draft and shows it to others only once they are all there
+        subprocess.run(["gh", "release", "create", "v" + version, *map(str, files), "-R", REPO, "--target", at, "--title", version, "--notes", message], check=True)
     with urllib.request.urlopen(f"https://github.com/{REPO}/releases/download/v{version}/latest.json", timeout=60) as r:
         got = update.manifest_body(json.loads(r.read()))
     if got["version"] != version:
