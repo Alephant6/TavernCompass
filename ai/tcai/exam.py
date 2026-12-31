@@ -182,7 +182,7 @@ def as_players(net, human):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("nets", nargs="+", help="networks, or what --out kept of others")
+    ap.add_argument("nets", nargs="+", help="checkpoints, networks of a pool, or what --out kept of others")
     ap.add_argument("--out", help="keep the places, game by game, of all of them (.npz)")
     ap.add_argument("--human", default=str(HUMAN))
     ap.add_argument("--text", default="runs/cardtext.npy")
@@ -215,7 +215,7 @@ def main():
                 tell(name, kind, place=round(float(p.mean()), 3), first=round(float((p == 1).mean()), 3), top4=round(float((p <= 4).mean()), 3))
             continue
         state, t = torch.load(path, map_location="cpu", weights_only=False), time.time()
-        net = net_of(state["net"], L, text).cuda().eval()
+        net = net_of(state.get("net", state), L, text).cuda().eval()
         TACTICS.update({**live, **state.get("args", {}).get("tactics", {}), **args.tactics})  # each plays with what it learnt to play with
         for kind in args.kinds:  # the seeds of a kind at once: more at a time only take more memory
             got = exams.sit(net, player(net), L, [kind], args.seeds, args.games, args.threads)[kind]
