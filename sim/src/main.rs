@@ -263,7 +263,7 @@ fn advise(nets: &mut Nets, v: &Value) -> Result<Value, String> {
         return Ok(json!({"actions": actions, "turn": g.turn, "wrong": wrong, "unknown": built.unknown}));
     }
     let net = nets.get(v["net"].as_str().ok_or("no net")?)?;
-    let budget = advise::Budget { ms: v["ms"].as_u64().unwrap_or(150), seed, tactics: tactics::Tactics::LIVE, width: 16, fights: 16 };
+    let budget = advise::Budget { ms: v["ms"].as_u64().unwrap_or(150), seed, tactics: tactics::Tactics::LIVE, width: 16, fights: 16, worth: advise::worth(0.0), alone: false };
     Ok(advise::advise(net, &built, &budget))
 }
 

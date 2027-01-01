@@ -24,6 +24,11 @@ A trial is judged beside the same training done several times over, for one done
   python -m tcai.exam CONTROL... TRIAL... --controls 3 --kinds fair hard
 says at the end how much better each trial is than the mean of the controls, and all of them together, which are to be one change
 under different seeds; the error counts both the games and the luck of a training (RUN_SD at least).
+
+What the overlay's search is worth (sim/src/advise.rs), one network played with and without it on the same games:
+  python -m tcai.exam NET.pt --search NET.safetensors --arms none 0 0.5
+An arm is the share of a placement's worth that first place alone earns in the search: 0 is the overlay's, 0.5 what the networks learn with
+(tcai.ppo --win). NET.safetensors is the same network for the search (tcai.export). It runs on the processor, a second and more a game.
 """
 from __future__ import annotations
 
@@ -42,7 +47,7 @@ import tcarena
 from taverncompass import cards
 
 from .lobbies import LIVE_RULES, REAL_MIN, TACTICS, bend_of, carried_on, met, on_turns, real_boards, test_set
-from .model import net_of
+from .model import UTILITY, net_of
 from .play import finish, finite, player
 
 KINDS = ("fair", "hard", "start", "taken")
@@ -69,6 +74,7 @@ class Exams:
         self.opponents["taken"] = self.opponents["fair"]
         positions = map(json.loads, (Path(human) / "positions.jsonl").read_text().splitlines())
         self.taken = [r["state"] for r in positions if r["held"]]
+        self.search = None  # (the network of the search, what each placement counts for in it)
 
     def arena(self, kind, games, seed, threads=0):
         a = tcarena.Arena(games, seed, LIVE_RULES, once=True, threads=threads)
@@ -80,13 +86,17 @@ class Exams:
             a.set_starts(on_turns(self.held, 5, 10), 1.0)
         if kind == "taken":
             a.set_positions(self.taken)
+        if self.search:
+            a.set_search(*self.search)
         return a
 
     def sit(self, net, fn, L, kinds, seeds, games, threads=0):
         """{kind: {seed: (places [games], the boards of MARKS, (tribes,) of each)}}, all at once. The k-th game of a seed is the same for
         every network: the same lobby and opponents."""
         rooms = [(k, s) for k in kinds for s in seeds]
-        done = finish([(self.arena(k, games, s, threads), 0) for k, s in rooms], net, (fn, None), L)
+        arenas = [self.arena(k, games, s, threads) for k, s in rooms]
+        done = finish([(a, 0) for a in arenas], net, (fn, None), L)
+        self.searched = np.sum([a.searched() for a in arenas], 0)
         out = {k: {} for k in kinds}
         for (k, s), (places, marks, about) in zip(rooms, done):
             out[k][s] = (places[:, 0], marks, about)
@@ -148,6 +158,11 @@ class Sat:
                             **{f"{n}|{k}": x.astype(np.uint8) for n, of in self.places.items() for k, x in of.items()})
 
 
+def worth(win):
+    """What each placement counts for when first place alone earns the share `win` of it (tcai.ppo --win)."""
+    return (UTILITY * (1 - win) + win * torch.tensor([1.0] + [-1.0] * 7)).tolist()
+
+
 def beside_controls(places, controls):
     """`places`: {network: {exam: [games]}}, the first `controls` of them the same training again. What the others are better by, over all their exams."""
     names = list(places)
@@ -199,9 +214,13 @@ def main():
                     "network (Arena.set_strange): how each would fare in a new patch")
     ap.add_argument("--kin", action="store_true", help="the opponents hold boards of the lobby's own tribes only, as strong as ever (Arena.set_real_seats)")
     ap.add_argument("--controls", type=int, default=0, help="the first so many networks are one training under different seeds, the others are judged by them")
+    ap.add_argument("--search", help="the network (tcai.export) that the overlay's search runs on")
+    ap.add_argument("--arms", nargs="+", default=["none"], help="with --search: 'none', or the share of a placement's worth that first place alone earns in the search")
     ap.add_argument("--gpu-mem", type=float, default=0.4)
     ap.add_argument("--threads", type=int, default=0)
     args = ap.parse_args()
+    if (args.arms != ["none"]) != bool(args.search) or args.search and (len(args.nets) > 1 or args.nets[0].endswith(".npz")):
+        ap.error("--search and --arms go together, with one checkpoint")
     if any(not n.endswith(".npz") for n in args.nets):  # what others kept is compared anywhere, without a graphics card
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.cuda.set_per_process_memory_fraction(args.gpu_mem)
@@ -223,11 +242,17 @@ def main():
         state, t = torch.load(path, map_location="cpu", weights_only=False), time.time()
         net = net_of(state.get("net", state), L, text).cuda().eval()
         TACTICS.update({**live, **state.get("args", {}).get("tactics", {}), **args.tactics})  # each plays with what it learnt to play with
-        for kind in args.kinds:  # the seeds of a kind at once: more at a time only take more memory
+        for arm, kind in ((a, k) for a in args.arms for k in args.kinds):  # the seeds of a kind at once: more at a time only take more memory
+            name, exams.search = path, None
+            if arm != "none":
+                name, exams.search = f"{path} search {arm}", (args.search, worth(float(arm)))
             got = exams.sit(net, player(net), L, [kind], args.seeds, args.games, args.threads)[kind]
             out = summary(*zip(*got.values()))
-            sat.add(path, kind, np.concatenate([p for p, *_ in got.values()]).astype(float), json.dumps([x for _, _, about in got.values() for x in about]))
-            tell(path, kind, **out, seconds=round(time.time() - t))
+            if exams.search:
+                n, changed = exams.searched.tolist()
+                out |= {"searched": n, "changed": round(changed / max(n, 1), 4)}
+            sat.add(name, kind, np.concatenate([p for p, *_ in got.values()]).astype(float), json.dumps([x for _, _, about in got.values() for x in about]))
+            tell(name, kind, **out, seconds=round(time.time() - t))
             t = time.time()
     if args.out:
         sat.write(args.out)

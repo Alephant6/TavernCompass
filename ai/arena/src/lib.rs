@@ -42,9 +42,22 @@ mod tactics;
 #[path = "../../../sim/src/recruit.rs"]
 #[allow(dead_code)]
 mod recruit;
+
+#[path = "../../../sim/src/kernel.rs"]
+#[allow(dead_code)]
+mod kernel;
+
+#[path = "../../../sim/src/net.rs"]
+#[allow(dead_code)]
+mod net;
+
+#[path = "../../../sim/src/advise.rs"]
+#[allow(dead_code)]
+mod advise;
 mod packed;
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use half::f16;
@@ -483,6 +496,10 @@ struct Arena {
     positions: Vec<Game>,
     /// What sim/src/tactics.rs adds to the network's logits (`set_tactics`); none until it is told.
     tactics: Option<tactics::Tactics>,
+    /// The network of the overlay's search and what each placement counts for in it, if seat 0 plays by that (`set_search`).
+    search: Option<(Arc<net::Net>, [f32; SEATS])>,
+    /// Decisions searched, and those where the search took another action than the policy's first choice.
+    searched: [AtomicU64; 2],
 }
 
 /// tactics::Pieces on the arena's threads.
@@ -825,6 +842,8 @@ impl Arena {
             start_share: 0.0,
             positions: vec![],
             tactics: None,
+            search: None,
+            searched: [AtomicU64::new(0), AtomicU64::new(0)],
         };
         a.slots = (0..n_games).map(|i| a.fresh(i, 0)).collect();
         Ok(a)
@@ -935,6 +954,7 @@ impl Arena {
         let (rows, logits, values, learn) = (&*rows, &*logits, &*values, learn.as_deref());
         let (seed, lam, keep, once, utility) = (self.seed, [self.lam, self.value_lam], self.learn, self.once, self.utility);
         let rules = Rules { tracks: &self.tracks, kin: self.kin.as_ref(), starts: &self.starts, marks: &self.marks, bots: self.bots };
+        let (search, searched) = (self.search.as_ref().zip(self.tactics), &self.searched);
         let slots = &mut self.slots;
         let finished: Vec<(Vec<Done>, Option<[u8; SEATS]>, bool)> = py.detach(|| {
             self.pool.install(|| {
@@ -960,6 +980,17 @@ impl Arena {
                             if keep && r.mask.iter().filter(|&&m| m).count() > 1 && learn.is_none_or(|x| x[first + i] != 0) {
                                 s.recs.push(Rec { seat: r.seat as u8, turn: s.game.turn as u16, seen: Packed::new(&r.floats, &r.cards, &halves(&r.bias), &r.mask),
                                                   action: action as u8, logp: log_prob(&l, &r.mask, action), value: values[row] });
+                            }
+                            if let Some(((net, worth), tactics)) = search && r.seat == 0 && legal.clone().count() > 1 {
+                                let (turn, acted) = (s.game.turn as u64, s.acts[0].1 as u64);
+                                let budget = advise::Budget {
+                                    ms: u64::MAX, seed: mix(s.strange.1, turn << 16 ^ acted), // that draw is the game's own
+                                    tactics, width: 16, fights: 8, worth: *worth, alone: true,
+                                };
+                                let found = advise::first_choice(net, &s.game, &budget).filter(|&a| r.mask[a]).unwrap_or(action);
+                                searched[0].fetch_add(1, Ordering::Relaxed);
+                                searched[1].fetch_add((found != action) as u64, Ordering::Relaxed);
+                                action = found;
                             }
                             plays.push((r.seat, action));
                         }
@@ -1098,6 +1129,32 @@ impl Arena {
     #[pyo3(signature = (level=0.0, refresh=0.0, gold=0.0, hand=0.0, target=0.0, save=0.0, guess=0.0, again=0, r#raise=0.25))]
     fn set_tactics(&mut self, level: f32, refresh: f32, gold: f32, hand: f32, target: f32, save: f32, guess: f32, again: u32, r#raise: f32) {
         self.tactics = Some(tactics::Tactics { level, refresh, gold, hand, target, save, guess, again, raise: r#raise });
+    }
+
+    /// In an exam, seat 0 plays what the overlay's search (sim/src/advise.rs) makes of the network `path` (tcai.export), with all its
+    /// rounds, whatever time they take; each placement counts for `worth[place - 1]` in it. The other seats and `set_tactics` stay as they
+    /// are. Cards without a number (`set_strange`) it does not know.
+    fn set_search(&mut self, path: &str, worth: [f32; SEATS]) -> PyResult<()> {
+        if self.learn || self.strange > 0.0 {
+            return Err(PyValueError::new_err("only exams are searched, and with every card's number shown"));
+        }
+        static NETS: Mutex<BTreeMap<String, Arc<net::Net>>> = Mutex::new(BTreeMap::new());
+        let mut nets = NETS.lock().unwrap();
+        let found = match nets.get(path) {
+            Some(x) => x.clone(),
+            None => {
+                let x = Arc::new(net::Net::load(std::path::Path::new(path)).map_err(PyValueError::new_err)?);
+                nets.insert(path.to_string(), x.clone());
+                x
+            }
+        };
+        self.search = Some((found, worth));
+        Ok(())
+    }
+
+    /// Decisions searched so far, and those where the search took another action than the policy's first choice.
+    fn searched(&self) -> (u64, u64) {
+        (self.searched[0].load(Ordering::Relaxed), self.searched[1].load(Ordering::Relaxed))
     }
 
     /// Let this share of the network's seats, each game anew, go on from a real player's side (`lines`:
