@@ -28,7 +28,9 @@ under different seeds; the error counts both the games and the luck of a trainin
 What the overlay's search is worth (sim/src/advise.rs), one network played with and without it on the same games:
   python -m tcai.exam NET.pt --search NET.safetensors --arms none 0 0.5
 An arm is the share of a placement's worth that first place alone earns in the search: 0 is the overlay's, 0.5 what the networks learn with
-(tcai.ppo --win). NET.safetensors is the same network for the search (tcai.export). It runs on the processor, a second and more a game.
+(tcai.ppo --win). NET.safetensors is the same network for the search (tcai.export). On the processor a game takes a minute
+of a core; with --at-once 64 so many searches go on at a time and the graphics card runs their network (play.Desk). Its numbers are a little
+less exact: --check counts the decisions where the processor's search chooses otherwise.
 """
 from __future__ import annotations
 
@@ -48,7 +50,7 @@ from taverncompass import cards
 
 from .lobbies import LIVE_RULES, REAL_MIN, TACTICS, bend_of, carried, carried_on, met, on_turns, real_boards, test_set
 from .model import UTILITY, net_of
-from .play import finish, finite, player
+from .play import Desk, finish, finite, player
 
 KINDS = ("fair", "hard", "start", "taken")
 MAIN = 3  # so many of a tribe, and more than of any other, make it the main one
@@ -75,8 +77,9 @@ class Exams:
         positions = map(json.loads, (Path(human) / "positions.jsonl").read_text().splitlines())
         self.taken = [r["state"] for r in positions if r["held"]]
         self.search = None  # (the network of the search, what each placement counts for in it)
+        self.at_once, self.check = 0, False  # the searches at a time, when the graphics card runs their network; whether the processor does too
 
-    def arena(self, kind, games, seed, threads=0):
+    def arena(self, kind, games, seed, threads=0, desk=None):
         a = tcarena.Arena(games, seed, LIVE_RULES, once=True, threads=threads)
         a.set_real_seats(self.opponents[kind], list(range(1, 8)), REAL_MIN, self.kin, self.carry and kind != "start")
         a.set_marks(MARKS)
@@ -87,15 +90,17 @@ class Exams:
         if kind == "taken":
             a.set_positions(self.taken)
         if self.search:
-            a.set_search(*self.search)
+            a.set_search(*self.search, desk and desk.desk, self.check)
         return a
 
     def sit(self, net, fn, L, kinds, seeds, games, threads=0):
         """{kind: {seed: (places [games], the boards of MARKS, (tribes,) of each)}}, all at once. The k-th game of a seed is the same for
         every network: the same lobby and opponents."""
         rooms = [(k, s) for k in kinds for s in seeds]
-        arenas = [self.arena(k, games, s, threads) for k, s in rooms]
-        done = finish([(a, 0) for a in arenas], net, (fn, None), L)
+        desk = Desk(net, fn, L) if self.search and self.at_once else None
+        arenas = [self.arena(k, games, s, self.at_once if desk else threads, desk) for k, s in rooms]
+        done = finish([(a, 0) for a in arenas], net, (fn, None), L, desk)
+        self.asked = desk and (desk.rounds, desk.rows)
         self.searched = np.sum([a.searched() for a in arenas], 0)
         out = {k: {} for k in kinds}
         for (k, s), (places, marks, about) in zip(rooms, done):
@@ -217,6 +222,8 @@ def main():
     ap.add_argument("--controls", type=int, default=0, help="the first so many networks are one training under different seeds, the others are judged by them")
     ap.add_argument("--search", help="the network (tcai.export) that the overlay's search runs on")
     ap.add_argument("--arms", nargs="+", default=["none"], help="with --search: 'none', or the share of a placement's worth that first place alone earns in the search")
+    ap.add_argument("--at-once", type=int, default=0, help="with --search: so many searches at a time, their network on the graphics card")
+    ap.add_argument("--check", action="store_true", help="with --at-once: search on the processor too and count where it chooses otherwise")
     ap.add_argument("--gpu-mem", type=float, default=0.4)
     ap.add_argument("--threads", type=int, default=0)
     args = ap.parse_args()
@@ -226,6 +233,7 @@ def main():
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.cuda.set_per_process_memory_fraction(args.gpu_mem)
         L, exams, text = tcarena.layout(), Exams(args.human, args.strange, args.kin, args.carry), np.load(args.text)
+        exams.at_once, exams.check = args.at_once, args.check
     sat, first, live = Sat(args.human, args), {}, dict(TACTICS)
 
     def tell(name, kind, **more):
@@ -250,8 +258,10 @@ def main():
             got = exams.sit(net, player(net), L, [kind], args.seeds, args.games, args.threads)[kind]
             out = summary(*zip(*got.values()))
             if exams.search:
-                n, changed = exams.searched.tolist()
-                out |= {"searched": n, "changed": round(changed / max(n, 1), 4)}
+                n, changed, other = exams.searched.tolist()
+                out |= {"searched": n, "changed": round(changed / max(n, 1), 4), **({"processor_otherwise": round(other / max(n, 1), 4)} if args.check else {})}
+                if exams.asked:
+                    out |= {"rows": exams.asked[1], "rows_a_round": round(exams.asked[1] / max(exams.asked[0], 1), 1)}
             sat.add(name, kind, np.concatenate([p for p, *_ in got.values()]).astype(float), json.dumps([x for _, _, about in got.values() for x in about]))
             tell(name, kind, **out, seconds=round(time.time() - t))
             t = time.time()

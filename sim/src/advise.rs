@@ -36,7 +36,13 @@ const C_Q: f32 = 8.0;
 const SURE: f32 = 2.0 * C_Q;
 const AHEAD: f32 = 2.0;
 
-pub struct Budget {
+/// Whoever runs the network in the search's place (ai/arena: the graphics card, for many searches at once).
+pub trait Answers: Sync {
+    /// What the network says of `xs`, or none when nobody answers any more.
+    fn answer(&self, xs: &[Input]) -> Option<Vec<Output>>;
+}
+
+pub struct Budget<'a> {
     pub ms: u64,
     pub seed: u64,
     /// What tactics.rs adds to the logits.
@@ -49,10 +55,15 @@ pub struct Budget {
     pub worth: [f32; 8],
     /// Whether the network runs on the caller's thread alone (ai/arena, whose games have a thread each).
     pub alone: bool,
+    /// Who answers instead of the processor, if anybody.
+    pub afar: Option<&'a dyn Answers>,
 }
 
-impl Budget {
+impl Budget<'_> {
     fn eval(&self, net: &Net, xs: &[Input], policy: bool) -> Vec<Output> {
+        if let Some(out) = self.afar.and_then(|a| a.answer(xs)) {
+            return out;
+        }
         if self.alone { net.here(xs, policy) } else { net.forward(xs, policy) }
     }
 

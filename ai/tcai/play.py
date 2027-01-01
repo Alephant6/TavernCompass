@@ -59,6 +59,18 @@ def passes(count):
     return out
 
 
+def lay(count, mine, rows, end):
+    """Lays the rows `mine` (of `count` tokens each) out for the passes they take, from row `end` on: `rows[i]` becomes the place of the i-th.
+    Returns [(first row, rows, tokens)] of the passes and the row after the last."""
+    out, mine = [], mine[np.argsort(count[mine], kind="stable")]
+    for i, b, tokens in passes(count[mine]):
+        idx = mine[max(i, 0):i + b]
+        rows[idx] = np.arange(end, end + len(idx))
+        out.append((end, b, tokens))
+        end += b
+    return out, end
+
+
 class Answer(torch.nn.Module):
     """A network's answer to a pass of decisions, as the arena sends them: the logits, and how likely each place is. All in one
     graph once compiled: every operation outside one costs the graphics card's driver some 15 us under WSL, whatever its size."""
@@ -105,13 +117,8 @@ class Group:
         second, count = np.concatenate(second), np.concatenate(num("count", np.uint8)) + 2
         self.n, rows, self.passes, end = len(count), np.empty(len(count), np.int64), [], 0
         for k in (0, 1):
-            mine = np.flatnonzero(second == k)
-            mine = mine[np.argsort(count[mine], kind="stable")]
-            for i, b, tokens in passes(count[mine]):
-                idx = mine[max(i, 0):i + b]
-                rows[idx] = np.arange(end, end + len(idx))
-                self.passes.append((k, end, b, tokens))
-                end += b
+            some, end = lay(count, np.flatnonzero(second == k), rows, end)
+            self.passes += [(k, *x) for x in some]
         if end > self.room or not self.room:  # none to answer at all: every game ended before a decision
             self.make_room(end + end // 4 or 1)
         self.end, self.rows = end, np.split(rows, np.cumsum([r["n"] for r in asked])[:-1])
@@ -147,12 +154,53 @@ class Group:
         return self.play(into).ask()
 
 
+def present_in(net):
+    """Where a row's cards say how many tokens it has."""
+    return [(net.cs["board"][0], net.cs["choice"][1]), net.cs["opp"]]
+
+
+class Desk:
+    """The network of the overlay's search on the graphics card (Arena.set_search, `desk`): many searches wait at once, and every round answers
+    all that do. `fn`: `net`, compiled to play. To be served on the thread that runs the networks."""
+
+    ROOM = 1024
+
+    def __init__(self, net, fn, L, dev="cuda"):
+        self.desk, self.fn, self.present, self.dev, self.event = tcarena.Desk(), fn, present_in(net), dev, torch.cuda.Event()
+        pinned = lambda t, n: torch.zeros(self.ROOM + ROWS[0], n, dtype=t, pin_memory=True)  # noqa: E731
+        self.floats, self.cards = pinned(torch.float16, L["OBS_FLOATS"]), pinned(torch.int16, L["OBS_CARDS"])
+        self.logits, self.places = pinned(torch.float32, L["N_ACTIONS"]), pinned(torch.float32, 8)
+        self.rounds = self.rows = 0
+
+    @torch.inference_mode()
+    def serve(self, wait=2):
+        """Answers what waits; nothing for `wait` milliseconds: returns."""
+        count = np.frombuffer(self.desk.take(self.ROOM, wait, self.present), np.uint8).astype(np.int64) + 2
+        if not len(count):
+            return
+        rows = np.empty(len(count), np.int64)
+        todo, end = lay(count, np.arange(len(count)), rows, 0)
+        raw = lambda t: t.numpy().view(np.uint8)  # noqa: E731
+        self.desk.fill(rows.view(np.uint8), raw(self.floats), raw(self.cards))
+        f, c = (x[:end].to(self.dev, non_blocking=True) for x in (self.floats, self.cards))
+        with torch.autocast("cuda", torch.bfloat16):
+            for i, b, tokens in todo:
+                torch.compiler.cudagraph_mark_step_begin()
+                logits, places = self.fn(f[i:i + b], c[i:i + b], tokens)
+                self.logits[i:i + b].copy_(logits, non_blocking=True)
+                self.places[i:i + b].copy_(places, non_blocking=True)
+        self.event.record()
+        self.event.synchronize()
+        self.desk.give(rows.view(np.uint8), raw(self.logits), raw(self.places))
+        self.rounds, self.rows = self.rounds + 1, self.rows + len(count)
+
+
 class Turns:
     """Groups that take turns (each as Group's `arenas`), the networks run on the caller's thread (CUDA graphs
-    belong to one)."""
+    belong to one), which serves the `desk` of the arenas' searches too while it waits."""
 
-    def __init__(self, groups, net, L):
-        present = [(net.cs["board"][0], net.cs["choice"][1]), net.cs["opp"]]
+    def __init__(self, groups, net, L, desk=None):
+        self.desk, present = desk, present_in(net)
         self.pool = ThreadPoolExecutor(len(groups))
         self.queue = deque((g, self.pool.submit(g.ask)) for g in (Group(x, L, present) for x in groups))
 
@@ -161,7 +209,7 @@ class Turns:
         before go to `rows` (Rows). `done(group)`, asked while its arenas are at rest: it plays no more."""
         t = time.perf_counter()
         g, asked = self.queue.popleft()
-        asked.result()
+        self.wait(asked)
         t = tick("wait", t)
         if done and done(g):
             return
@@ -173,16 +221,21 @@ class Turns:
         self.queue.append((g, self.pool.submit(g.go_on, into)))
         tick("net", t)
 
+    def wait(self, x):
+        while self.desk and not x.done():
+            self.desk.serve()
+        x.result()
+
     def settle(self):
         """Waits until no arena is at work, for whoever wants to ask one something."""
         for _, x in self.queue:
-            x.result()
+            self.wait(x)
 
 
-def finish(arenas, net, fns, L):
-    """Arenas made with `once` play their games to the end, answered by `fns` (Group.answer): [(placements [lobbies, 8],
+def finish(arenas, net, fns, L, desk=None):
+    """Arenas made with `once` play their games to the end, answered by `fns` (Group.answer), their searches at `desk`: [(placements [lobbies, 8],
     the boards of each lobby's marks, (its tribes,))] in the order of `arenas` (as Group's), lobby by lobby."""
-    turns = Turns([[x] for x in arenas], net, L)
+    turns = Turns([[x] for x in arenas], net, L, desk)
     out = {id(a): {} for a, _ in arenas}
 
     def done(g):
@@ -190,8 +243,12 @@ def finish(arenas, net, fns, L):
         out[id(a)].update((i, (bytes(p), m, about)) for i, p, m, *about in a.take_games())
         return len(out[id(a)]) == a.lobbies
 
-    while turns.queue:
-        turns.step(fns, done=done)
+    try:
+        while turns.queue:
+            turns.step(fns, done=done)
+    finally:
+        if desk:
+            desk.desk = None  # should a search still wait, it goes on by itself, or the program could not end
     return [(np.frombuffer(b"".join(x[i][0] for i in sorted(x)), np.uint8).reshape(-1, 8), *([x[i][k] for i in sorted(x)] for k in (1, 2))) for x in out.values()]
 
 

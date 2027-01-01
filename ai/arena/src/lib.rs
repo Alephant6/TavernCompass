@@ -58,7 +58,8 @@ mod packed;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 
 use half::f16;
 use half::slice::HalfFloatSliceExt;
@@ -501,10 +502,125 @@ struct Arena {
     positions: Vec<Game>,
     /// What sim/src/tactics.rs adds to the network's logits (`set_tactics`); none until it is told.
     tactics: Option<tactics::Tactics>,
-    /// The network of the overlay's search and what each placement counts for in it, if seat 0 plays by that (`set_search`).
-    search: Option<(Arc<net::Net>, [f32; SEATS])>,
-    /// Decisions searched, and those where the search took another action than the policy's first choice.
-    searched: [AtomicU64; 2],
+    /// The overlay's search, if seat 0 plays by that (`set_search`).
+    search: Option<Search>,
+    /// `searched`.
+    searched: [AtomicU64; 3],
+}
+
+/// What a search asks at one time, and where it waits for the answer.
+struct Question {
+    floats: Vec<f16>,
+    cards: Vec<u16>,
+    back: mpsc::SyncSender<Vec<net::Output>>,
+}
+
+impl Question {
+    fn rows(&self) -> usize {
+        self.cards.len() / NET_CARDS
+    }
+}
+
+/// The way to a `Desk`.
+struct Afar(mpsc::Sender<Question>);
+
+impl advise::Answers for Afar {
+    fn answer(&self, xs: &[net::Input]) -> Option<Vec<net::Output>> {
+        let (back, answer) = mpsc::sync_channel(1);
+        let floats = xs.iter().flat_map(|x| halves(x.floats)).collect();
+        let cards = xs.iter().flat_map(|x| x.cards.iter().map(|&c| c as u16)).collect();
+        self.0.send(Question { floats, cards, back }).ok()?;
+        answer.recv().ok()
+    }
+}
+
+/// Where searches ask for the network (`Arena.set_search`): one Python thread answers all that wait, over and over, `take`, `fill`, `give`
+/// (tcai.play). A search waits on its thread, so the arenas need as many threads as searches are to wait at once.
+#[pyclass(frozen)]
+struct Desk {
+    way: mpsc::Sender<Question>,
+    /// What comes, and what was taken and has no answer yet.
+    asked: Mutex<(mpsc::Receiver<Question>, Vec<Question>)>,
+}
+
+/// Rows one question has at most (sim/src/advise.rs: 16 candidates).
+const QUESTION: usize = 16;
+
+#[pymethods]
+impl Desk {
+    #[new]
+    fn new() -> Self {
+        let (way, come) = mpsc::channel();
+        Desk { way, asked: Mutex::new((come, vec![])) }
+    }
+
+    /// Step 1: takes the questions that wait, `room` rows at most; when there is none, waits up to `wait` milliseconds for one. Returns u8 [n],
+    /// the cards in the ranges `present` of each row, as `Arena.ask` counts them.
+    fn take<'py>(&self, py: Python<'py>, room: usize, wait: u64, present: Vec<(usize, usize)>) -> Bound<'py, PyBytes> {
+        let count: Vec<u8> = py.detach(|| {
+            let mut asked = self.asked.lock().unwrap();
+            let (come, held) = &mut *asked;
+            held.clear();
+            let mut rows = 0;
+            while rows + QUESTION <= room {
+                let next = if rows == 0 { come.recv_timeout(Duration::from_millis(wait)).ok() } else { come.try_recv().ok() };
+                let Some(q) = next else { break };
+                rows += q.rows();
+                held.push(q);
+            }
+            let there = |c: &[u16]| present.iter().map(|&(a, b)| c[a..b].iter().filter(|&&c| c > 0).count()).sum::<usize>() as u8;
+            held.iter().flat_map(|q| q.cards.chunks_exact(NET_CARDS)).map(there).collect()
+        });
+        PyBytes::new(py, &count)
+    }
+
+    /// Step 2: what they ask about, the i-th row into row `rows[i]` (i64) of `floats` (f16) and `cards` (i16).
+    fn fill(&self, rows: PyBuffer<u8>, floats: PyBuffer<u8>, cards: PyBuffer<u8>) -> PyResult<()> {
+        let (rows, floats, cards) = (numbers::<i64>(&rows)?, numbers::<f16>(&floats)?, numbers::<u16>(&cards)?);
+        let asked = self.asked.lock().unwrap();
+        let room = (floats.len() / NET_FLOATS).min(cards.len() / NET_CARDS);
+        if rows.len() != asked.1.iter().map(Question::rows).sum::<usize>() || rows.iter().any(|&r| r as usize >= room) {
+            return Err(PyValueError::new_err("the rows do not match what was taken"));
+        }
+        let from = asked.1.iter().flat_map(|q| q.floats.chunks_exact(NET_FLOATS).zip(q.cards.chunks_exact(NET_CARDS)));
+        for (&r, (f, c)) in rows.iter().zip(from) {
+            let r = r as usize;
+            floats[r * NET_FLOATS..(r + 1) * NET_FLOATS].copy_from_slice(f);
+            cards[r * NET_CARDS..(r + 1) * NET_CARDS].copy_from_slice(c);
+        }
+        Ok(())
+    }
+
+    /// Step 3: the answers, the i-th row's in row `rows[i]` of `logits` and `places` (f32, [N_ACTIONS] and [8]): the searches go on.
+    fn give(&self, rows: PyBuffer<u8>, logits: PyBuffer<u8>, places: PyBuffer<u8>) -> PyResult<()> {
+        let (rows, logits, places) = (numbers::<i64>(&rows)?, numbers::<f32>(&logits)?, numbers::<f32>(&places)?);
+        let held = std::mem::take(&mut self.asked.lock().unwrap().1);
+        let room = (logits.len() / N_ACTIONS).min(places.len() / SEATS);
+        if rows.len() != held.iter().map(Question::rows).sum::<usize>() || rows.iter().any(|&r| r as usize >= room) {
+            return Err(PyValueError::new_err("the answers do not match what was taken"));
+        }
+        let mut rows = rows.iter().map(|&r| r as usize);
+        for q in held {
+            let out = rows.by_ref().take(q.rows()).map(|r| {
+                let places: [f32; SEATS] = std::array::from_fn(|k| places[r * SEATS + k]);
+                let value = places.iter().zip(advise::worth(0.0)).map(|(p, w)| p * w).sum();
+                net::Output { logits: logits[r * N_ACTIONS..(r + 1) * N_ACTIONS].to_vec(), value, places }
+            });
+            let _ = q.back.send(out.collect()); // nobody waits any more: its arena is gone
+        }
+        Ok(())
+    }
+}
+
+/// How seat 0 plays by the overlay's search (`set_search`).
+struct Search {
+    net: Arc<net::Net>,
+    /// What each placement counts for in it.
+    worth: [f32; SEATS],
+    /// Who runs the network, if not the thread that searches.
+    afar: Option<Afar>,
+    /// Every decision is searched on the processor too, to count where that chooses otherwise.
+    check: bool,
 }
 
 /// tactics::Pieces on the arena's threads.
@@ -914,7 +1030,7 @@ impl Arena {
             positions: vec![],
             tactics: None,
             search: None,
-            searched: [AtomicU64::new(0), AtomicU64::new(0)],
+            searched: [const { AtomicU64::new(0) }; 3],
         };
         a.slots = (0..n_games).map(|i| a.fresh(i, 0)).collect();
         Ok(a)
@@ -1052,13 +1168,19 @@ impl Arena {
                                 s.recs.push(Rec { seat: r.seat as u8, turn: s.game.turn as u16, seen: Packed::new(&r.floats, &r.cards, &halves(&r.bias), &r.mask),
                                                   action: action as u8, logp: log_prob(&l, &r.mask, action), value: values[row] });
                             }
-                            if let Some(((net, worth), tactics)) = search && r.seat == 0 && legal.clone().count() > 1 {
+                            if let Some((by, tactics)) = search && r.seat == 0 && legal.clone().count() > 1 {
                                 let (turn, acted) = (s.game.turn as u64, s.acts[0].1 as u64);
-                                let budget = advise::Budget {
+                                let mut budget = advise::Budget {
                                     ms: u64::MAX, seed: mix(s.strange.1, turn << 16 ^ acted), // that draw is the game's own
-                                    tactics, width: 16, fights: 8, worth: *worth, alone: true,
+                                    tactics, width: 16, fights: 8, worth: by.worth, alone: true,
+                                    afar: by.afar.as_ref().map(|a| a as &dyn advise::Answers),
                                 };
-                                let found = advise::first_choice(net, &s.game, &budget).filter(|&a| r.mask[a]).unwrap_or(action);
+                                let choice = |b: &advise::Budget| advise::first_choice(&by.net, &s.game, b).filter(|&a| r.mask[a]).unwrap_or(action);
+                                let found = choice(&budget);
+                                if by.check {
+                                    budget.afar = None;
+                                    searched[2].fetch_add((choice(&budget) != found) as u64, Ordering::Relaxed);
+                                }
                                 searched[0].fetch_add(1, Ordering::Relaxed);
                                 searched[1].fetch_add((found != action) as u64, Ordering::Relaxed);
                                 action = found;
@@ -1207,8 +1329,10 @@ impl Arena {
 
     /// In an exam, seat 0 plays what the overlay's search (sim/src/advise.rs) makes of the network `path` (tcai.export), with all its
     /// rounds, whatever time they take; each placement counts for `worth[place - 1]` in it. The other seats and `set_tactics` stay as they
-    /// are. Cards without a number (`set_strange`) it does not know.
-    fn set_search(&mut self, path: &str, worth: [f32; SEATS]) -> PyResult<()> {
+    /// are. Cards without a number (`set_strange`) it does not know. With `desk` the network is run by whoever serves that, and has to be the
+    /// same one; `check`: on the processor too (`searched`).
+    #[pyo3(signature = (path, worth, desk=None, check=false))]
+    fn set_search(&mut self, path: &str, worth: [f32; SEATS], desk: Option<PyRef<'_, Desk>>, check: bool) -> PyResult<()> {
         if self.learn || self.strange > 0.0 {
             return Err(PyValueError::new_err("only exams are searched, and with every card's number shown"));
         }
@@ -1222,13 +1346,14 @@ impl Arena {
                 x
             }
         };
-        self.search = Some((found, worth));
+        self.search = Some(Search { net: found, worth, afar: desk.map(|d| Afar(d.way.clone())), check });
         Ok(())
     }
 
-    /// Decisions searched so far, and those where the search took another action than the policy's first choice.
-    fn searched(&self) -> (u64, u64) {
-        (self.searched[0].load(Ordering::Relaxed), self.searched[1].load(Ordering::Relaxed))
+    /// Decisions searched so far, those where the search took another action than the policy's first choice, and, with `check`, those where the
+    /// processor's search takes another than the one played.
+    fn searched(&self) -> [u64; 3] {
+        std::array::from_fn(|k| self.searched[k].load(Ordering::Relaxed))
     }
 
     /// Let this share of the network's seats, each game anew, go on from a real player's side (`lines`:
@@ -1441,6 +1566,7 @@ fn cards() -> Vec<(String, String, String)> {
 fn tcarena(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Arena>()?;
     m.add_class::<Kept>()?;
+    m.add_class::<Desk>()?;
     m.add_function(wrap_pyfunction!(layout, m)?)?;
     m.add_function(wrap_pyfunction!(cards, m)?)?;
     Ok(())
