@@ -145,6 +145,12 @@ def rung(x):
     return float(strength), float(share or 1)
 
 
+def many(x):
+    """--tribes' "2:0.25": (tribes, share); without a share, all of them."""
+    n, _, share = x.partition(":")
+    return int(n), float(share or 1)
+
+
 def step(x):
     """--target-kl's "320:0.006": (from this round on, value); a value alone: from the first."""
     at, _, value = x.rpartition(":")
@@ -173,6 +179,9 @@ def main():
     ap.add_argument("--vary", type=float, default=0.15, help="and how much the stats of their boards vary, as a share")
     ap.add_argument("--hard", type=rung, nargs="+", default=[(1.0, 1.0)], metavar="STRENGTH:SHARE",
                     help="how strong the real players of a lobby are and the share of such lobbies: 1 as the ones real games meet, below it stronger (lobbies.met)")
+    ap.add_argument("--tribes", type=many, nargs="+", default=[(5, 1.0)], metavar="TRIBES:SHARE",
+                    help="how many tribes a lobby has and the share of such lobbies: with fewer than the live game's 5 the pool is denser, and sets of cards come together sooner")
+    ap.add_argument("--kin", action="store_true", help="the real seats hold boards of the lobby's own tribes only, as strong as ever (Arena.set_real_seats)")
     ap.add_argument("--league", type=float, default=0.25, help="share of --games with an earlier network on seats 4-7")
     ap.add_argument("--gifts", type=float, default=0.2, help="share of the network's seats given 1 or 2 tavern tiers for free "
                                                              "on a turn from 3 to 10, to learn the higher tiers (Arena.set_gifts)")
@@ -249,13 +258,13 @@ def main():
     UTILITY.copy_(UTILITY * (1 - args.win) + args.win * torch.tensor([1.0] + [-1.0] * 7))  # expected_utility's too
     exams = Exams(args.human)
     kinds = arenas(exams.train, bend_of(args.human, "train"), args.games, args.real_games, args.groups, args.gifts,
-                   args.starts, args.starts_top, args.starts_turns, args.lam, args.value_lam, args.seed + 1000 * it, args.threads, args.players, args.vary, args.hard)
+                   args.starts, args.starts_top, args.starts_turns, args.lam, args.value_lam, args.seed + 1000 * it, args.threads, args.players, args.vary, args.hard,
+                   args.tribes, args.kin)
     for a in chain(*kinds.values()):
         a.set_marks(TIER_TURNS)
         a.set_utility(UTILITY.tolist())
         a.set_strange(args.strange)
-    league = int(args.games // args.groups * args.league)
-    groups = [[(a, league if name == "self" else 0) for name in kinds for a in kinds[name][j:j + 1]] for j in range(args.groups)]
+    groups = [[(a, int(a.lobbies * args.league) if name.startswith("self") else 0) for name in kinds for a in kinds[name][j:j + 1]] for j in range(args.groups)]
     turns, rows, feed = Turns(groups, net, L), Rows(args.decisions + args.decisions // 16, L), Feed(args.micro, L)
     log = open(run / "log.jsonl", "a")
 
@@ -368,7 +377,7 @@ def main():
         at = [rows["size"][rows["turn"] == t - 1] for t in SIZE_TURNS]
         rec["size"] = {t: round(float(np.nanmean(x) / math.log(2)), 2) for t, x in zip(SIZE_TURNS, at) if np.isfinite(x).any()}
         for name, of in kinds.items():
-            mine = 4 if name == "self" else 1
+            mine = 4 if name.startswith("self") else 1
             pl, marks = zip(*[x[1:3] for a in of for x in a.take_games()] or [((), ())])
             tiers = [[t for g in marks if len(g) > j for t, *_ in g[j][:mine]] for j in range(len(TIER_TURNS))]
             rec[name] = {"games": len(pl), "place": round(float(np.mean([list(p[:mine]) for p in pl])), 2) if pl else None,

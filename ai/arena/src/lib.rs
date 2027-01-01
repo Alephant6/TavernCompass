@@ -219,6 +219,7 @@ fn position(x: &str, seed: u64) -> PyResult<Option<Game>> {
 /// What a game needs of its arena while it runs.
 struct Rules<'a> {
     tracks: &'a [Track],
+    kin: Option<&'a Kin>,
     starts: &'a BTreeMap<u32, Vec<side::SideIn>>,
     marks: &'a [u32],
     bots: [bool; SEATS],
@@ -269,7 +270,8 @@ impl Slot {
             let mut progressed = false;
             for p in 0..self.game.players.len() {
                 if let Some(k) = self.follows(p) && !self.game.is_over() && self.game.needs_action(p) {
-                    progressed |= real_turn(&mut self.game, p, &rules.tracks[k]);
+                    let board = board_of(rules.tracks, rules.kin, k, self.game.turn, self.game.lobby_races);
+                    progressed |= real_turn(&mut self.game, p, board);
                     self.new_turn(rules);
                 } else if rules.bots[p] && !self.game.is_over() && self.game.needs_action(p) {
                     progressed |= bot::play_turn(&mut self.game, p);
@@ -471,6 +473,7 @@ struct Arena {
     /// Seats that follow real players, and the players (`set_real_seats`).
     real_seats: [bool; SEATS],
     tracks: Vec<Track>,
+    kin: Option<Kin>,
     /// The share of the other seats given tavern tiers for free (`set_gifts`).
     gifts: f32,
     /// Real players' sides by turn, and the share of the other seats that take one over (`set_starts`).
@@ -573,6 +576,108 @@ impl Arena {
     }
 }
 
+/// The boards of all tracks by turn, weakest first, for a seat that needs one its lobby's tribes allow (`set_real_seats`, `kin`).
+struct Kin {
+    /// Of each turn: (the track, the board's place in it).
+    order: BTreeMap<u32, Vec<(usize, usize)>>,
+    of: Vec<Vec<KinBoard>>,
+}
+
+struct KinBoard {
+    /// Where `order` has it.
+    at: usize,
+    /// The types of its minions, those with none left out.
+    races: Vec<Races>,
+    /// How likely it is to be taken where it fits, beside the others.
+    weight: f64,
+}
+
+/// A lobby's tribes are drawn from the first so many types, all alike (`Game::new`; Naga are in none now).
+const TRIBES: usize = Races::COUNT - 1;
+
+impl KinBoard {
+    fn strangers(&self, lobby: Races) -> usize {
+        self.races.iter().filter(|r| !r.intersects(lobby)).count()
+    }
+}
+
+impl Kin {
+    /// For lobbies with `many` tribes.
+    fn new(tracks: &[Track], many: usize) -> Self {
+        let power = |s: &side::SideIn| s.minions.iter().map(|m| m.atk as i64 + m.hp as i64).sum::<i64>();
+        let races = |s: &side::SideIn| {
+            let of = |m: &side::MinionIn| db().find(&m.card).map(|c| db().get(c).races).filter(|r| *r != Races::NONE);
+            s.minions.iter().filter_map(of).collect::<Vec<_>>()
+        };
+        let mut order: BTreeMap<u32, Vec<(usize, usize)>> = BTreeMap::new();
+        let mut of: Vec<Vec<_>> = tracks.iter().map(|t| t.iter().map(|b| KinBoard { at: 0, races: races(&b.1), weight: 0.0 }).collect()).collect();
+        for (k, t) in tracks.iter().enumerate() {
+            t.iter().enumerate().for_each(|(i, b)| order.entry(b.0).or_default().push((k, i)));
+        }
+        let lobbies: Vec<Races> = (0..1u16 << TRIBES).filter(|l| l.count_ones() as usize == many.min(TRIBES)).map(Races).collect();
+        for boards in order.values_mut() {
+            boards.sort_by_key(|&(k, i)| (power(&tracks[k][i].1), k));
+            let fits: Vec<Vec<bool>> = lobbies.iter().map(|l| boards.iter().map(|&(k, i)| of[k][i].strangers(*l) == 0).collect()).collect();
+            for (at, (&(k, i), weight)) in boards.iter().zip(Self::weights(&fits, boards.len())).enumerate() {
+                (of[k][i].at, of[k][i].weight) = (at, weight);
+            }
+        }
+        Self { order, of }
+    }
+
+    /// The boards of `n` near the one at `at`, and how likely each is by its distance alone.
+    fn near(n: usize, at: usize) -> impl Iterator<Item = (usize, f64)> + Clone {
+        let reach = n / 8;
+        (at.saturating_sub(reach)..(at + reach + 1).min(n)).map(move |j| (j, (reach + 1 - j.abs_diff(at)) as f64))
+    }
+
+    /// A board of many tribes fits few lobbies, so where it does it has to be taken more often, or the seats would hold boards of one tribe
+    /// more often than players do. The weights with which over all lobbies every board is taken about as often as every other: each round
+    /// those taken too seldom gain, up to a thousand times what the others have. `fits`: of each lobby, which of the `n` boards do.
+    fn weights(fits: &[Vec<bool>], n: usize) -> Vec<f64> {
+        let mut weight = vec![1.0; n];
+        for _ in 0..40 {
+            let taken = fits.par_iter().map(|fit| {
+                let mut taken = vec![0.0; n];
+                for at in 0..n {
+                    let all: f64 = Self::near(n, at).filter(|x| fit[x.0]).map(|(j, w)| w * weight[j]).sum();
+                    Self::near(n, at).filter(|x| fit[x.0]).for_each(|(j, w)| taken[j] += w * weight[j] / all);
+                }
+                taken
+            });
+            let taken = taken.reduce(|| vec![0.0; n], |a, b| a.iter().zip(&b).map(|(x, y)| x + y).collect());
+            let even = taken.iter().sum::<f64>() / n as f64;
+            weight.iter_mut().zip(&taken).filter(|x| *x.1 > 0.0).for_each(|(w, t)| *w = (*w * even / t).clamp(1e-3, 1e3));
+        }
+        weight
+    }
+
+    /// Instead of board `i` of track `k`: one of its turn about as strong (an eighth of them to either side, the nearer the likelier) whose
+    /// minions all have a type of `lobby`, one or many, or the one with the fewest that have none. The same each time it is asked.
+    fn instead(&self, turn: u32, k: usize, i: usize, lobby: Races) -> (usize, usize) {
+        let (boards, at) = (&self.order[&turn], self.of[k][i].at);
+        let of = |j: usize| &self.of[boards[j].0][boards[j].1];
+        let near = Self::near(boards.len(), at);
+        let fit = near.clone().filter(|x| of(x.0).strangers(lobby) == 0).map(|(j, w)| (j, w * of(j).weight));
+        let draw = (mix(mix(k as u64, turn as u64), lobby.0 as u64) >> 11) as f64 / (1u64 << 53) as f64;
+        let mut left = draw * fit.clone().map(|x| x.1).sum::<f64>();
+        let taken = fit.clone().find(|x| {
+            left -= x.1;
+            left < 0.0
+        });
+        let fewest = || near.map(|x| x.0).min_by_key(|&j| (of(j).strangers(lobby), j.abs_diff(at)));
+        boards[taken.map(|x| x.0).or_else(fewest).unwrap_or(at)]
+    }
+}
+
+/// The board a seat that follows track `k` has on `turn`, and whether the player's own game went on so long.
+fn board_of<'a>(tracks: &'a [Track], kin: Option<&Kin>, k: usize, turn: u32, lobby: Races) -> Option<(&'a side::SideIn, bool)> {
+    let (t, theirs) = (&tracks[k], tracks[k].last().is_some_and(|b| b.0 >= turn));
+    let i = t.iter().rposition(|b| b.0 <= turn)?;
+    let (k, i) = kin.filter(|_| t[i].1.health.is_none()).map_or((k, i), |x| x.instead(t[i].0, k, i, lobby));
+    Some((&tracks[k][i].1, theirs))
+}
+
 /// A seat that follows a real player buys nothing: when it ends its turn, its side becomes the
 /// player's latest board up to this turn. That is
 /// after its end of turn effects (real boards are taken at combat), unless its turn ending starts
@@ -582,7 +687,7 @@ impl Arena {
 /// their boards were strong: they placed 5.5 beside 4 network seats' 3.2 (2026-12-22). After the
 /// player's last combat the seat keeps the arena's, and the network seats must outlast it,
 /// a winner's last board included. The choices it is offered (its hero, a Discover) are the bot's.
-fn real_turn(g: &mut Game, p: usize, track: &Track) -> bool {
+fn real_turn(g: &mut Game, p: usize, board: Option<(&side::SideIn, bool)>) -> bool {
     if g.phase != Phase::Recruit {
         return bot::play_turn(g, p);
     }
@@ -598,16 +703,14 @@ fn real_turn(g: &mut Game, p: usize, track: &Track) -> bool {
     if !g.needs_action(p) {
         return guard > 0;
     }
-    let side = track.iter().rev().find(|b| b.0 <= g.turn).map(|b| &b.1);
-    let theirs = track.last().is_some_and(|b| b.0 >= g.turn);
     let last = g.players.iter().enumerate().all(|(q, pl)| q == p || !pl.alive || pl.ended_turn);
-    if let (Some(s), true) = (side, last) {
+    if let (Some((s, theirs)), true) = (board, last) {
         put_real(g, p, s, theirs);
     }
     if g.apply(p, Action::EndTurn).is_err() {
         return false;
     }
-    if let (Some(s), false) = (side, last) {
+    if let (Some((s, theirs)), false) = (board, last) {
         put_real(g, p, s, theirs);
     }
     true
@@ -716,6 +819,7 @@ impl Arena {
             stuck: 0,
             real_seats: [false; SEATS],
             tracks: vec![],
+            kin: None,
             gifts: 0.0,
             starts: BTreeMap::new(),
             start_share: 0.0,
@@ -730,7 +834,7 @@ impl Arena {
     /// in the columns `present` (first, end) of each one's observation}.
     fn ask<'py>(&mut self, py: Python<'py>, present: Vec<(usize, usize)>) -> PyResult<Bound<'py, PyDict>> {
         let tac = &self.tactics.ok_or_else(|| PyValueError::new_err("call set_tactics first: a network plays far worse without what it learnt with"))?;
-        let rules = Rules { tracks: &self.tracks, starts: &self.starts, marks: &self.marks, bots: self.bots };
+        let rules = Rules { tracks: &self.tracks, kin: self.kin.as_ref(), starts: &self.starts, marks: &self.marks, bots: self.bots };
         let seed = self.seed;
         let slots = &mut self.slots;
         self.roots = py.detach(|| {
@@ -830,7 +934,7 @@ impl Arena {
         }
         let (rows, logits, values, learn) = (&*rows, &*logits, &*values, learn.as_deref());
         let (seed, lam, keep, once, utility) = (self.seed, [self.lam, self.value_lam], self.learn, self.once, self.utility);
-        let rules = Rules { tracks: &self.tracks, starts: &self.starts, marks: &self.marks, bots: self.bots };
+        let rules = Rules { tracks: &self.tracks, kin: self.kin.as_ref(), starts: &self.starts, marks: &self.marks, bots: self.bots };
         let slots = &mut self.slots;
         let finished: Vec<(Vec<Done>, Option<[u8; SEATS]>, bool)> = py.detach(|| {
             self.pool.install(|| {
@@ -943,8 +1047,10 @@ impl Arena {
 
     /// Seats that follow real players from now on (each new game one player a seat, see
     /// `real_turn`): JSON lines {"who", "turn", "side"}, a player's boards those with one "who";
-    /// players with fewer than `min_boards` are left out. Starts the arena's games over.
-    fn set_real_seats(&mut self, lines: &str, seats: Vec<usize>, min_boards: usize) -> PyResult<usize> {
+    /// players with fewer than `min_boards` are left out. `kin`: a board without a health of its own is not taken as it is, but
+    /// one about as strong whose minions' tribes, one or many, are all in the lobby: real opponents hold, and take out of the pool, nothing else. Starts the arena's games over.
+    #[pyo3(signature = (lines, seats, min_boards, kin=false))]
+    fn set_real_seats(&mut self, lines: &str, seats: Vec<usize>, min_boards: usize, kin: bool) -> PyResult<usize> {
         let mut by: BTreeMap<String, Track> = BTreeMap::new();
         for l in lines.lines().filter(|l| !l.trim().is_empty()) {
             let v: serde_json::Value = serde_json::from_str(l).map_err(|e| PyValueError::new_err(e.to_string()))?;
@@ -958,6 +1064,7 @@ impl Arena {
         for t in &mut self.tracks {
             t.sort_by_key(|x| x.0);
         }
+        self.kin = kin.then(|| Kin::new(&self.tracks, self.cfg.lobby_races));
         for p in seats {
             if p >= SEATS {
                 return Err(PyValueError::new_err(format!("no seat {p}")));
@@ -1060,12 +1167,12 @@ impl Arena {
                     s.track = from.pick_tracks(mix(seed, 0x0A4E), &s.start);
                     for p in 0..SEATS {
                         let now = s.game.turn;
-                        if let Some(t) = s.follows(p).map(|k| &from.tracks[k])
+                        if let Some(k) = s.follows(p)
                             && s.game.players[p].alive
                             && s.game.players[p].ended_turn
-                            && let Some(b) = t.iter().rev().find(|b| b.0 <= now)
+                            && let Some((b, theirs)) = board_of(&from.tracks, from.kin.as_ref(), k, now, s.game.lobby_races)
                         {
-                            put_real(&mut s.game, p, &b.1, t.last().is_some_and(|b| b.0 >= now));
+                            put_real(&mut s.game, p, b, theirs);
                         }
                     }
                 }
