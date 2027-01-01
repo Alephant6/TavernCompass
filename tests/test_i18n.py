@@ -25,7 +25,7 @@ DATA = {
         "推荐英雄", "成型", "时机", "要点", "思路", "运营", "评级", "强度", "基于", "龙族", "野猪", "畸变", "纳迦", "机甲",
         r"([1-7])\s*本|\btier\s*([1-7])", r"(\d{1,2})\s*回合|\bturn\s*(\d{1,2})"},
     "taverncompass/i18n.py": {"、"},
-    "taverncompass/panels/base.py": {"第（「『(", "第 {place} 名"},
+    "taverncompass/panels/base.py": {"第（「『([", "第 {place} 名"},
     "taverncompass/window.py": {"中文"},
     "taverncompass/commons/store.py": {" 含旧版本", "社区统计 {n} 局{more}"},
     "node/compassnode/app.py": {"酒馆罗盘社区", "网页还没有构建：在 node/web 里运行 pnpm build"},

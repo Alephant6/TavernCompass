@@ -5,7 +5,7 @@ import sys
 import tkinter as tk
 from tkinter import font as tkfont
 
-from . import mac, memory
+from . import layout, mac, memory
 from .i18n import t
 from .mac import IS_MAC
 from .panels.base import SEP, Panel
@@ -46,6 +46,44 @@ if IS_WIN:
     user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
                                     ctypes.c_int, ctypes.c_uint]
     user32.SetWindowPos.restype = wintypes.BOOL
+    user32.MonitorFromPoint.argtypes, user32.MonitorFromPoint.restype = [wintypes.POINT, wintypes.DWORD], wintypes.HMONITOR
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+    user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFO)]
+
+
+def screen_at(x: float, y: float, whole: bool = False) -> tuple[int, int, int, int] | None:
+    """(left, top, right, bottom) of the screen nearest to this point, without the taskbar unless `whole`; None where
+    nobody tells (neither Windows nor a Mac)."""
+    if IS_WIN:
+        mi = MONITORINFO(cbSize=ctypes.sizeof(MONITORINFO))
+        mon = user32.MonitorFromPoint(wintypes.POINT(int(x), int(y)), 2)  # MONITOR_DEFAULTTONEAREST
+        if mon and user32.GetMonitorInfoW(mon, ctypes.byref(mi)):
+            r = mi.rcMonitor if whole else mi.rcWork
+            return r.left, r.top, r.right, r.bottom
+    if IS_MAC:  # the whole of it: a game in full screen has neither menu bar nor Dock
+        away = lambda s: max(s[0] - x, x - s[0] - s[2], 0) + max(s[1] - y, y - s[1] - s[3], 0)
+        screens = mac.displays()
+        if screens:
+            left, top, w, h = min(screens, key=away)
+            return int(left), int(top), int(left + w), int(top + h)
+    return None
+
+
+def dpi_at(x: float, y: float) -> float:
+    """Pixels an inch the screen nearest to this point is set to: 96 is 100%. Tk knows only what the main screen was
+    set to as the program started."""
+    if IS_WIN:
+        dpi = wintypes.UINT()
+        mon = user32.MonitorFromPoint(wintypes.POINT(int(x), int(y)), 2)
+        try:
+            if ctypes.windll.shcore.GetDpiForMonitor(wintypes.HMONITOR(mon), 0, ctypes.byref(dpi), ctypes.byref(wintypes.UINT())) == 0:
+                return dpi.value
+        except (AttributeError, OSError):
+            pass
+    return 96
 
 
 def enable_dpi_awareness():
@@ -69,13 +107,13 @@ class ForegroundWatch:
 
     def hearthstone_in_front(self, *own_hwnds) -> bool:
         if IS_MAC:  # never one of our windows: this program cannot be the active one
-            return mac.is_game(mac.front_pid())
+            return self.hearthstone_rect() is not None
         if not IS_WIN:
             return True
         hwnd = user32.GetForegroundWindow()
         if hwnd and hwnd in own_hwnds:  # one of our windows, e.g. while dragging it
             return True
-        return self._hearthstone_hwnd() is not None
+        return self.hearthstone_rect() is not None
 
     def _hearthstone_hwnd(self):
         """The foreground window if it belongs to Hearthstone, else None."""
@@ -92,6 +130,19 @@ class ForegroundWatch:
     def hearthstone_rect(self):
         """(left, top, width, height) of Hearthstone's client area on screen while it is the
         foreground window, else None."""
+        rect = self._client_rect()
+        return rect if rect and rect[2] >= 400 and rect[3] >= 300 else None  # else a message of its, or it is being minimized
+
+    @staticmethod
+    def area(rect) -> tuple[int, int, int, int]:
+        """What we may use of the screen the game is on (layout's `area`): all of it under a game in full screen."""
+        left, top, w, h = rect
+        whole = screen_at(left + w / 2, top + h / 2, whole=True) or (left, top, left + w, top + h)
+        if w >= whole[2] - whole[0] and h >= whole[3] - whole[1]:
+            return whole
+        return screen_at(left + w / 2, top + h / 2) or whole
+
+    def _client_rect(self):
         if IS_MAC:
             pid = mac.front_pid()
             return mac.game_rect(pid) if mac.is_game(pid) else None
@@ -114,16 +165,23 @@ class ForegroundWatch:
         return pt.x, pt.y
 
 
+def set_pixels(sizes, factor: float):
+    """Give each (font, its size in points) that size at `factor` pixels to a point: whole points were up to 7% off."""
+    for font, points in sizes:
+        font.configure(size=-max(1, round(points * factor)))
+
+
 class Overlay:
     """One panel window: the root Tk window, or a tk.Toplevel for further panels.
 
-    Its position is kept in config under `key` ("" for the main window: x, y, bottom).
-    A window in the lower half of its screen keeps its bottom edge as the panel grows.
+    `key` tells it apart ("" for the main window). `area`: the part of the screen it must stay on, while window.place
+    chooses its place; None for one the player put somewhere: the screen it is on then.
     """
 
     def __init__(self, win, config: dict, key: str = "", on_move=None, menu=None, default_pos=None, on_action=None,
-                 buttons=None, popup=None):
+                 buttons=None, popup=None, through: bool = False):
         self.root = win
+        self.through = through  # the mouse goes through to the game
         self.popup = popup  # the PopupMenu a right click opens
         self.on_action = on_action  # called with Cell.action when a clickable cell is clicked
         self.key = key
@@ -152,11 +210,9 @@ class Overlay:
         win.attributes("-topmost", True)
         win.attributes("-alpha", self.alpha)
         win.configure(bg=BG, highlightthickness=1, highlightbackground=BORDER, highlightcolor=BORDER)
-        # Where the player dragged it; else here until window.place puts it beside the game (layout.spot)
-        sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
-        dx, dy = default_pos or (int(sw * 0.004), int(sh * 0.755))
-        x, y = config.get(key + "x", dx), config.get(key + "y", dy)
-        self.bottom = config.get(key + "bottom")  # anchored bottom edge, or None
+        x, y = default_pos or (8, int(win.winfo_screenheight() * 0.755))  # until window.place puts it beside the game
+        self.area = None
+        self.bottom = None  # anchored bottom edge, or None
         self.pos = (x, y)  # where we put it: winfo_x() is 0 until the window is mapped
         win.geometry(f"+{x}+{y}")
         family = config.get("font", FONT)
@@ -166,22 +222,24 @@ class Overlay:
         self.small = tkfont.Font(family=family, size=max(size - 2, 7))
         self.small_bold = tkfont.Font(family=family, size=max(size - 2, 7), weight="bold")
         self._sizes = [(f, f.cget("size")) for f in (self.font, self.bold, self.small, self.small_bold)]
-        self._scale = 1.0
+        self._scale, self._room = None, layout.STRIP * layout.DESIGN_HEIGHT  # see scale
         # Title strip: the title (a click folds the window, a drag moves it) and, on the right,
         # buttons that open and close the other windows (buttons() -> [(text, on, action)]).
         self.buttons = buttons
         self.titlebar = tk.Frame(win, bg=HEADER_BG)
         self.titlebar.pack(fill="x")
         self.header = tk.Label(self.titlebar, text=t("酒馆罗盘"), bg=HEADER_BG, fg=COLORS["gold"], font=self.bold,
-                               anchor="w", padx=10, pady=4)
+                               anchor="w")
         self.header.pack(side="left", fill="x", expand=True)
-        self.buttonbar = tk.Frame(self.titlebar, bg=HEADER_BG, padx=6)
+        self.buttonbar = tk.Frame(self.titlebar, bg=HEADER_BG)
         self.buttonbar.pack(side="right")
+        self._under = False  # the buttons are under the title
         self._bind(self.titlebar)
         self._bind(self.header, FOLD)
         self.draw_buttons()
-        self.tabbar = tk.Frame(win, bg=BG, padx=10, pady=4)  # packed only for a panel with tabs
-        self.body = tk.Frame(win, bg=BG, padx=10, pady=6)
+        self.tabbar = tk.Frame(win, bg=BG)  # packed only for a panel with tabs
+        self.body = tk.Frame(win, bg=BG)
+        self._margins()
         self.max_height: int | None = None  # see set_max_height
         self.target: tuple | None = None  # the spot window.place last put it at (before keeping it on screen)
         self._panel: Panel | None = None
@@ -195,36 +253,22 @@ class Overlay:
             self._bind(w)
         win.after(50, self._apply_win_styles)
 
-    def position(self) -> dict:
-        """What to save in config after a move."""
+    def dropped(self) -> tuple[int, int, int | None]:
+        """Where the player let go of it: x, y, and its bottom edge when it is in the lower half of the screen, which it
+        then keeps as the panel grows."""
         x, y = self.pos
-        out = {self.key + "x": x, self.key + "y": y}
-        left, top, right, bottom = self._work_area()
-        if y + self.root.winfo_height() / 2 > (top + bottom) / 2:
-            self.bottom = y + self.root.winfo_height()
-        else:
-            self.bottom = None
-        out[self.key + "bottom"] = self.bottom
-        return out
+        self.area = None
+        _, top, _, bottom = self._work_area()
+        h = self.root.winfo_height()
+        self.bottom = y + h if y + h / 2 > (top + bottom) / 2 else None
+        return x, y, self.bottom
 
     def _work_area(self):
-        """(left, top, right, bottom) of the monitor the window is on, without the taskbar."""
-        if IS_WIN and self.hwnd:
-            class MONITORINFO(ctypes.Structure):
-                _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
-                            ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
-            mon = user32.MonitorFromWindow(wintypes.HWND(self.hwnd), 2)  # MONITOR_DEFAULTTONEAREST
-            mi = MONITORINFO()
-            mi.cbSize = ctypes.sizeof(MONITORINFO)
-            if mon and user32.GetMonitorInfoW(mon, ctypes.byref(mi)):
-                r = mi.rcWork
-                return r.left, r.top, r.right, r.bottom
-        if IS_MAC:  # the whole screen: a game in full screen has neither menu bar nor Dock
-            x, y = getattr(self, "pos", None) or mac.cursor()
-            for left, top, w, h in mac.displays():
-                if left <= x < left + w and top <= y < top + h:
-                    return int(left), int(top), int(left + w), int(top + h)
-        return 0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        """(left, top, right, bottom) it must stay in (see `area`)."""
+        if self.area is not None:
+            return self.area
+        x, y = self.pos[0] + self.root.winfo_reqwidth() / 2, self.pos[1] + 10
+        return screen_at(x, y) or (0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight())
 
     def move_to(self, x: int, y: int):
         """Put the top-left corner here (kept on screen)."""
@@ -238,19 +282,25 @@ class Overlay:
         self.root.geometry(f"+{x}+{y}")
         self._fit()
 
-    def scale(self, factor: float):
-        """Text `factor` times its configured size (layout.text_scale: the game's height and the
-        screen's scaling). Tk re-lays out every label that uses these fonts."""
-        if factor == self._scale:
+    def scale(self, factor: float, room: float):
+        """Text at `factor` pixels to a point, the title strip at most `room` pixels wide (layout.scales). Tk re-lays out
+        every label that uses these fonts."""
+        if (factor, room) == (self._scale, self._room):
             return
-        self._scale = factor
-        for f, size in self._sizes:
-            f.configure(size=max(1, round(size * factor)))
-        self._fit()
+        self._scale, self._room = factor, room
+        set_pixels(self._sizes, factor)
+        self._margins()
+        self.draw_buttons()
+        self._tab_sig = None
+        if self._panel is not None:  # other pages, another title strip
+            self.render(self._panel)
+        else:
+            self._fit()
 
     def _fit(self):
         """After the content changed: keep the anchored edge, and the whole window on screen."""
         self.root.update_idletasks()
+        self._fold_title()
         w, h = self.root.winfo_reqwidth(), self.root.winfo_reqheight()
         x, y = self.pos
         if self.bottom is not None:
@@ -263,6 +313,37 @@ class Overlay:
             self.root.update_idletasks()  # before a restack can lose the move (Marker.show)
 
     # --- window behaviour -------------------------------------------------------------
+    def _px(self, n: int) -> int:
+        """Pixels of a margin that is n at the design's text size."""
+        return max(1, round(n * (self._scale or self.root.winfo_fpixels("1p")) * 72 / layout.DESIGN_PPI))
+
+    def _margins(self):
+        self.header.configure(padx=self._px(10), pady=self._px(4))
+        self.buttonbar.configure(padx=self._px(6))
+        self.tabbar.configure(padx=self._px(10), pady=self._px(4))
+        self.body.configure(padx=self._px(10), pady=self._px(6))
+
+    def _title(self, text: str) -> str:
+        """A hero's long name, cut to what the strip holds."""
+        room = self._room - 2 * int(self.header.cget("padx"))
+        if self.bold.measure(text) <= room:
+            return text
+        while text and self.bold.measure(text + "…") > room:
+            text = text[:-1]
+        return text.rstrip() + "…"
+
+    def _fold_title(self):
+        """The buttons beside the title, or under it where the two are wider than the strip beside the game."""
+        under = self.header.winfo_reqwidth() + self.buttonbar.winfo_reqwidth() > self._room
+        if under == self._under:
+            return
+        self._under = under
+        self.header.pack_forget()
+        self.buttonbar.pack_forget()
+        self.buttonbar.pack(side="bottom" if under else "right", anchor="w")
+        self.header.pack(side="left", fill="x", expand=True)
+        self.root.update_idletasks()
+
     def _bind(self, w, action: str = ""):
         w.tc_action = action  # read on release: a reused label changes it without binding again
         w.bind("<ButtonPress-1>", self._start_drag)
@@ -277,13 +358,16 @@ class Overlay:
             self.root.title(f"TavernCompass {self.root}")  # what tells our windows apart for mac.window
             self.root.update_idletasks()
             self.hwnd = mac.window(self.root.title())
+        if IS_MAC and self.through:
+            mac.click_through(self.hwnd)
         if not IS_WIN:
             return
         self.root.update_idletasks()
         hwnd = user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
         self.hwnd = hwnd
         style = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
-        user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST)
+        user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST
+                                 | (WS_EX_TRANSPARENT if self.through else 0))
 
     def _start_drag(self, e):
         self._drag = (e.x_root - self.pos[0], e.y_root - self.pos[1])
@@ -319,15 +403,15 @@ class Overlay:
                 self.on_action(action)
             return
         if self.on_move and moved:
-            self.on_move(self.position())
+            self.on_move(self)
 
     def draw_buttons(self):
         for w in self.buttonbar.winfo_children():
             w.destroy()
         for text, on, action in (self.buttons() if self.buttons else []):
             lab = tk.Label(self.buttonbar, text=text, bg=CHIP_BG["gold" if on else "dim"],
-                           fg=COLORS["gold" if on else "dim"], font=self.small, padx=5, pady=0, cursor="hand2")
-            lab.pack(side="left", padx=(4, 0), pady=3)
+                           fg=COLORS["gold" if on else "dim"], font=self.small, padx=self._px(5), pady=0, cursor="hand2")
+            lab.pack(side="left", padx=(self._px(4), 0), pady=self._px(3))
             self._bind(lab, action)
 
     def _menu(self, e):
@@ -417,7 +501,7 @@ class Overlay:
         self._slots[key] = [shows, w, grid]
 
     def _cell(self, text, style, row, col, font, columnspan=1, action="", parts=()):
-        pad = (0, 0 if col + columnspan >= self._columns else 10)  # a gap between columns, none after the last
+        pad = (0, 0 if col + columnspan >= self._columns else self._px(10))  # a gap between columns, none after the last
         if parts:  # one line in pieces styled apart (a card in the shop lit up among the others)
             for p in parts:
                 if p.style in CHIP:
@@ -453,8 +537,9 @@ class Overlay:
 
     def _gap(self, row, width):
         """An empty strip between two sections."""
-        self._place((row, "gap"), ("gap",), dict(row=row, column=0, columnspan=width),
-                    lambda: tk.Frame(self.body, bg=BG, height=6))
+        high = self._px(6)
+        self._place((row, "gap"), ("gap", high), dict(row=row, column=0, columnspan=width),
+                    lambda: tk.Frame(self.body, bg=BG, height=high))
 
     def _label(self, parent, text, style, font, action) -> tk.Label:
         lab = tk.Label(parent, anchor="w")
@@ -499,8 +584,8 @@ class Overlay:
             if same_shape:
                 lab = labels[i]
             else:
-                lab = tk.Label(self.tabbar, padx=6, pady=1)
-                lab.grid(row=0, column=i, sticky="we", padx=(0, 4), pady=(0, 4))
+                lab = tk.Label(self.tabbar, padx=self._px(6), pady=1)
+                lab.grid(row=0, column=i, sticky="we", padx=(0, self._px(4)), pady=(0, self._px(4)))
                 self._bind(lab, cell.action)
             lab.configure(text=cell.text, bg=CHIP_BG.get(cell.style, CHIP_BG[""]), fg=COLORS.get(cell.style, COLORS[""]),
                           font=(self.small_bold if cell.style == "gold" else self.small) if compact
@@ -582,7 +667,7 @@ class Overlay:
             self._page = 0  # another table: from its first page
         self._panel = panel
         self._now_seen = set()  # chips drawn this time; the ones not drawn last time blink
-        self.header.configure(text=panel.title)
+        self.header.configure(text=self._title(panel.title))
         self._tabs(panel.tabs, panel.compact)
         self._used = set()
         width = self._columns = max([len(panel.header)] + [len(r) for r in panel.rows] + [1])
@@ -622,6 +707,8 @@ class Marker:
     """A small label put on a part of the game (a shop card, a hero offered): no title, not
     draggable, never takes focus. Made at start and shown or hidden as needed."""
 
+    through = False
+
     def __init__(self, win, config: dict):
         self.root = win
         self.hwnd = None
@@ -634,16 +721,16 @@ class Marker:
         win.attributes("-alpha", self.alpha)
         family = config.get("font", FONT)
         self.font = tkfont.Font(family=family, size=max(config.get("font_size", 10) - 2, 7), weight="bold")
-        self._size, self._scale = self.font.cget("size"), 1.0
+        self._sizes, self._scale = [(self.font, self.font.cget("size"))], None
         self.label = tk.Label(win, text="", font=self.font, padx=5, pady=1)
         self.label.pack()
         self.set_style("hot")
         win.after(50, lambda: Overlay._apply_win_styles(self))
 
-    def scale(self, factor: float):
+    def scale(self, factor: float, room: float):
         if factor != self._scale:
             self._scale = factor
-            self.font.configure(size=max(1, round(self._size * factor)))
+            set_pixels(self._sizes, factor)
 
     def set_style(self, style: str):
         chip = CHIP.get(style, CHIP["hot"])
@@ -686,6 +773,7 @@ class CardPopup:
 
     KEY = "#010203"  # the see-through colour around the card's rounded edges (Windows; macOS: mac.cut_out)
     KEEP = 40  # pictures kept loaded
+    through = True
 
     def __init__(self, win):
         self.root = win
@@ -706,15 +794,7 @@ class CardPopup:
         win.configure(bg=bg)
         self.label = tk.Label(win, bg=bg, bd=0, highlightthickness=0)
         self.label.pack()
-        win.after(50, self._apply_win_styles)
-
-    def _apply_win_styles(self):
-        Overlay._apply_win_styles(self)
-        if IS_WIN and self.hwnd:
-            style = user32.GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE)
-            user32.SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, style | WS_EX_TRANSPARENT)
-        elif IS_MAC:
-            mac.click_through(self.hwnd)
+        win.after(50, lambda: Overlay._apply_win_styles(self))
 
     def show(self, key: tuple, path, beside: tuple, y: int, area: tuple) -> bool:
         """The picture in file `path` beside the window at `beside` (left, right: screen x),
@@ -729,7 +809,7 @@ class CardPopup:
             self.shows = key
             self.label.configure(image=img)
             if IS_MAC:
-                self._apply_win_styles()
+                Overlay._apply_win_styles(self)
                 mac.cut_out(self.hwnd, str(path), w, h)
         left, top, right, bottom = area
         x = beside[1] + 6 if beside[0] + beside[1] < left + right else beside[0] - w - 6
@@ -761,6 +841,7 @@ class PopupMenu:
 
     LEAVE = 500
     POLL = 100
+    through = False
 
     def __init__(self, win, config: dict):
         self.root = win
@@ -779,18 +860,17 @@ class PopupMenu:
         self.font = tkfont.Font(family=family, size=size)
         self.small = tkfont.Font(family=family, size=max(size - 2, 7), weight="bold")
         self._sizes = [(f, f.cget("size")) for f in (self.font, self.small)]
-        self._scale = 1.0
+        self._scale = None
         self.body = tk.Frame(win, bg=BG)
         self.body.pack(pady=3)
         win.bind("<Button-3>", lambda e: self.close())
         win.update_idletasks()  # mapped once, as the other windows are: Windows makes its frame, whose styles are set next
         win.after(50, lambda: Overlay._apply_win_styles(self))
 
-    def scale(self, factor: float):
+    def scale(self, factor: float, room: float):
         if factor != self._scale:
             self._scale = factor
-            for f, size in self._sizes:
-                f.configure(size=max(1, round(size * factor)))
+            set_pixels(self._sizes, factor)
 
     def open(self, x: int, y: int, rows):
         """Show the menu with its corner just up and left of the pointer at (x, y), on screen."""
@@ -798,7 +878,7 @@ class PopupMenu:
         self._draw()
         self.root.update_idletasks()
         w, h = self.root.winfo_reqwidth(), self.root.winfo_reqheight()
-        left, top, right, bottom = Overlay._work_area(self)
+        left, top, right, bottom = screen_at(x, y) or (0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight())
         self.root.geometry(f"+{max(left, min(x - 6, right - w))}+{max(top, min(y - 6, bottom - h))}")
         self.set_visible(True)
         if IS_WIN and self.hwnd:  # above every other window of ours

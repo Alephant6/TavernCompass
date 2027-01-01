@@ -238,25 +238,44 @@ class ViewTest(unittest.TestCase):
         from taverncompass import layout
         hd = (0, 0, 1920, 1080)
         self.assertEqual(layout.play_area(hd), (240.0, 1680.0))  # HDT's 4:3 play area
-        self.assertEqual(layout.spot("main", hd, (220, 400)), (2, 162))  # left strip, from the leaderboard's top
-        self.assertEqual(layout.spot("lobby", hd, (220, 300), below=(2, 162, 220, 400)), (2, 568))  # under it
-        self.assertEqual(layout.spot("guide", hd, (220, 300)), (1686, 64))  # right strip
-        self.assertEqual(layout.spot("tiers", hd, (220, 300)), (1686, 64))  # the guide not shown: its place
-        self.assertEqual(layout.spot("banner", hd, (300, 120)), (810, 5))  # top centre
+        screen = (0, 0, 1920, 1080)
+        self.assertEqual(layout.spot("main", hd, screen, (220, 400)), (2, 162))  # left strip, from the leaderboard's top
+        self.assertEqual(layout.spot("lobby", hd, screen, (220, 300), below=(2, 162, 220, 400)), (2, 568))  # under it
+        self.assertEqual(layout.spot("guide", hd, screen, (220, 300)), (1686, 64))  # right strip
+        self.assertEqual(layout.spot("tiers", hd, screen, (220, 300)), (1686, 64))  # the guide not shown: its place
+        self.assertEqual(layout.spot("banner", hd, screen, (300, 120)), (810, 5))  # top centre
         self.assertEqual([round(layout.shop_slot(hd, k, 7)[0]) for k in (0, 6)], [546, 1374])  # HDT's slots
         self.assertEqual(layout.shop_slot(hd, 0, 3), (822.0, 300.0))  # left edges 753 / 891 / 1029, 138 wide
         self.assertEqual([round(layout.hero_option(hd, i)[0]) for i in range(4)], [442, 780, 1118, 1457])
-        self.assertEqual(layout.left_pillar((0, 0, 1440, 1080)), (0, 0.0))  # a 4:3 window has no strips
+        self.assertEqual(layout.beside_portrait(hd, screen, 255, (200, 250)), (34, 255))  # the game's own card opens on the portrait's right
+        self.assertEqual(layout.beside_portrait(hd, screen, 814, (200, 250)), (34, 750))  # the last portrait's ends with the strip
+        wide, tall, square = (0, 0, 2560, 1080), (0, 0, 1920, 1200), (0, 0, 1440, 1080)
+        self.assertEqual(layout.spot("main", wide, wide, (220, 400))[0], 322)  # 21:9: by the leaderboard, not at the far edge
+        self.assertEqual(layout.spot("main", tall, tall, (170, 400))[0], 0)  # 16:10: as far from it as the screen goes
+        self.assertEqual(layout.spot("main", square, square, (130, 400))[0], 107)  # 4:3: between the leaderboard and the board
+        self.assertEqual(layout.spot("guide", square, square, (160, 400))[0], 1280)
+        window, desktop = (320, 180, 1280, 720), (0, 0, 1920, 1040)  # a game in a window: out of it where its strip is too narrow
+        self.assertEqual(layout.spot("main", window, desktop, (200, 300))[0], 480 - 6 - 200)
+        self.assertEqual(layout.spot("guide", window, desktop, (200, 300))[0], 1446)
         x0, x1 = layout.play_area((100, 50, 2560, 1080))  # ultrawide, not at the origin
         self.assertEqual((x0, x1), (100 + 560.0, 100 + 2000.0))
 
     def test_text_keeps_its_size_beside_the_game(self):
         from taverncompass import layout
-        self.assertEqual(layout.text_scale((0, 0, 1920, 1080), 120), 1.0)  # the design: 1080p at 125%
-        self.assertEqual(layout.text_scale((0, 0, 1920, 1080), 115), 1.0)  # near it: left alone
-        self.assertEqual(layout.text_scale((0, 0, 3840, 2160), 144), 1.67)  # 4K at 150%: 10 pt -> 17 pt
-        self.assertEqual(layout.text_scale((0, 0, 2560, 1440), 96), 1.67)  # 1440p at 100%
-        self.assertEqual(layout.text_scale(None, 144), 1.0)  # no game window: as configured
+        hd = screen = (0, 0, 1920, 1080)
+        wide, tall, square, window, desktop = (0, 0, 2560, 1080), (0, 0, 1920, 1200), (0, 0, 1440, 1080), (320, 180, 1280, 720), (0, 0, 1920, 1040)
+
+        def text(rect, area, ppi):  # pixels of the small text (8 points) in the left strip, the right one and the banner
+            by = layout.scales(rect, area, ppi)
+            return [round(8 * by[key][0]) for key in ("main", "guide", "banner")]
+        self.assertEqual(text(hd, screen, 120), [13, 13, 13])  # the design
+        self.assertEqual(text(hd, screen, 96), [13, 13, 13])  # as the game: whatever the desktop is set to
+        self.assertEqual(text((0, 0, 3840, 2160), (0, 0, 3840, 2160), 144), [27, 27, 27])
+        self.assertEqual(text(tall, tall, 120), [11, 11, 15])  # 16:10: less beside the game, where there is less room
+        self.assertEqual(text(window, desktop, 120), [11, 11, 11])  # a small window: still legible
+        for rect in (hd, wide, tall, square, window):  # a dragged window stays at the same part of the picture
+            self.assertEqual(layout.unpin(rect, layout.pin(rect, rect[0] + 300, rect[1] + 200)), (rect[0] + 300, rect[1] + 200))
+        self.assertEqual(layout.unpin(window, layout.pin(hd, 240, 162)), (480, 288))
 
     def test_counters_only_when_they_matter(self):
         g = ev.BgGame(hero_card="H", hero_name="我", turn=8)
@@ -307,7 +326,7 @@ class ViewTest(unittest.TestCase):
         self.assertIsNone(lobby.seat_at(g, 8))
         card = lobby.seat_card(g, seat)
         self.assertEqual(card.title, o.hero_name)
-        self.assertIn(f"{o.tier} 本", card.text())
+        self.assertNotIn(f"{o.tier} 本", card.text())  # the game's own card has it
         self.assertEqual(sorted(o.tier_turns), list(range(2, o.tier + 1)))  # each tier-up, with its turn
         self.assertTrue(all(a < b for a, b in zip(list(o.tier_turns.values()), list(o.tier_turns.values())[1:])))
         self.assertIn("升本 ②", card.text())

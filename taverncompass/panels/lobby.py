@@ -4,7 +4,9 @@ from __future__ import annotations
 from .. import cards
 from ..events import BgGame
 from ..i18n import t
-from .base import Cell, Panel, TIER_MARK, ago_text, board_lines, board_summary, hp_text
+from .base import Cell, Panel, SEP, TIER_MARK, ago_text, board_lines, board_summary, wrap
+
+CARD_CHARS = 14  # Chinese characters a line of the hover card: the strip at 1080p, about 210 pixels
 
 
 def lobby(game: BgGame, shown: int | None = None) -> Panel | None:
@@ -64,21 +66,26 @@ def seat_at(game: BgGame, slot: int) -> int | None:
 
 
 def seat_card(game: BgGame, seat: int) -> Panel | None:
-    """A hovered leaderboard portrait: that player's tier, health and last board against us."""
+    """A hovered leaderboard portrait: that player's last board against us, and when they levelled and tripled. Their health, tier
+    and streak are in the game's own card on the other side of the portrait. Narrow: it goes in the strip left of it."""
     o = game.opponents.get(seat)
     if o is None or game.finished or not game.hero_card:
         return None
-    state = t("第 {n} 回合出局", n=o.dead_turn) if o.dead_turn is not None else t("{n} 血", n=hp_text(o.health, o.armor))
-    rows = [[Cell(f"{state}  {t('{n} 本', n=o.tier)}" + (f"  {t('三连')} {o.triples}" if o.triples else ""), "dim")]]
-    ups = "  ".join(f"{TIER_MARK[t - 1]}{turn}" for t, turn in sorted(o.tier_turns.items()) if 2 <= t <= 7)
-    if ups:
-        rows.append([Cell(f"{t('升本|times')} {ups}", "dim")])
-    if o.triples_by_tier:
-        rows.append([Cell(t("三连") + " " + "  ".join(f"{TIER_MARK[t - 1]}×{n}" for t, n in sorted(o.triples_by_tier.items())),
-                          "dim")])
+    rows = []
+    if o.dead_turn is not None:
+        rows.append([Cell(t("第 {n} 回合出局", n=o.dead_turn), "dim")])
     if o.board:
-        rows.append([Cell(f"{ago_text(game.turn - o.board_turn)}  {board_summary(o.board)}")])
-        rows += [[Cell(line)] for line in board_lines(o.board, per_row=1)]
+        tribes, _, total = board_summary(o.board).rpartition(SEP)
+        if tribes:
+            rows += [[Cell(line, "bold")] for line in wrap(tribes, CARD_CHARS)]
+        rows.append([Cell(f"{ago_text(game.turn - o.board_turn)}{SEP}{total}", "dim")])
+        rows += [[Cell(("  " if i else "") + part)] for line in board_lines(o.board, per_row=1)
+                 for i, part in enumerate(wrap(line, CARD_CHARS))]
     else:
         rows.append([Cell(t("未交手"), "dim")])
-    return Panel("seat", o.hero_name or "?", rows=rows)
+    past = [(t("升本|times"), "  ".join(f"{TIER_MARK[k - 1]}{turn}" for k, turn in sorted(o.tier_turns.items()) if 2 <= k <= 7)),
+            (t("三连"), "  ".join(f"{TIER_MARK[k - 1]}×{n}" for k, n in sorted(o.triples_by_tier.items())))]
+    if any(text for _, text in past):
+        rows.append([])
+    rows += [[Cell(line, "dim")] for label, text in past if text for line in wrap(f"{label} {text}", CARD_CHARS)]
+    return Panel("seat", o.hero_name or "?", rows=rows, compact=True)

@@ -24,14 +24,9 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
     from .config import APP_DIR
     from .update import restart
     from .overlay import (CardPopup, ForegroundWatch, Marker, Overlay, PopupMenu, char_at, enable_dpi_awareness,
-                          restack)
+                          restack, screen_at, dpi_at)
 
     enable_dpi_awareness()
-    def forget_positions():
-        for key in WINDOW_KEYS:
-            for k in ("x", "y", "bottom"):
-                cfg.pop(key + k, None)
-
     if mac.IS_MAC:
         mac.before_tk()
     root = main = tk.Tk()
@@ -44,8 +39,14 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
         root.withdraw()  # made with a title bar, and it keeps it: the main window is another one
         main = tk.Toplevel(root)
 
-    def on_move(pos: dict):
-        cfg.update(pos)
+    def on_move(win):
+        """A window the player dropped keeps its place on the game's picture, or on the other screen it was put on."""
+        x, y, bottom = win.dropped()
+        rect = fg.hearthstone_rect()
+        edge = y if bottom is None else bottom
+        on_game = rect is not None and screen_at(x + win.root.winfo_width() / 2, y + 10) == screen_at(rect[0] + rect[2] / 2, rect[1] + rect[3] / 2)
+        cfg[win.key + "at"] = {"of": "game" if on_game else "screen", "edge": "top" if bottom is None else "bottom",
+                               "at": layout.pin(rect, x, edge) if on_game else [x, edge]}
         save_config(cfg)
 
     def toggle_lobby():
@@ -86,7 +87,8 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
 
     def reset_positions():
         """A window dragged by mistake: forget every saved position and put the windows back."""
-        forget_positions()
+        for key in WINDOW_KEYS:
+            cfg.pop(key + "at", None)
         save_config(cfg)
         for w in (ov, lobby_win, tiers_win, banner_win, guide_win):
             w.target = None
@@ -155,7 +157,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
                         popup=popup)
     tiers_win = Overlay(tk.Toplevel(root), cfg, key="tiers_", on_move=on_move, menu=menu, on_action=session.action,
                         popup=popup)
-    hover_win = Overlay(tk.Toplevel(root), cfg, key="hover_", menu=menu, popup=popup)  # placed by the hovered portrait
+    hover_win = Overlay(tk.Toplevel(root), cfg, key="hover_", through=True)  # placed by the hovered portrait, which it may reach over
     banner_win = Overlay(tk.Toplevel(root), cfg, key="banner_", on_move=on_move, menu=menu,
                          popup=popup)  # top centre of the game
     guide_win = Overlay(tk.Toplevel(root), cfg, key="guide_", on_move=on_move, menu=menu, on_action=session.action,
@@ -171,20 +173,24 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
     fg = ForegroundWatch()
     hover_at = {"slot": None, "panel": None}
     drawn: dict = {}  # what each window shows: the panel object it drew last
-    scaled = {"by": 1.0}
+    at = {"rect": None, "area": None}  # the game's place the windows are laid out for
+    size = {"was": None}
 
-    def rescale():
-        """Text in proportion to the game (a 4K screen at 150% draws the game twice as high as the
-        design's 1080 at 125%, our fonts only 1.2 times as large)."""
-        rect = fg.hearthstone_rect()
-        if rect is None:  # not in front: the windows are hidden, keep their size
-            return
-        f = layout.text_scale(rect, root.winfo_fpixels("1i"))
-        if f != scaled["by"]:
-            scaled["by"] = f
-            for w in (ov, lobby_win, tiers_win, hover_win, banner_win, guide_win, *markers, popup):
-                w.scale(f)
-            place_all()
+    def follow_game(rect, now: bool = True) -> bool:
+        """The game's window moved, grew or came to another screen: text in proportion to it, and every window to its
+        place. True if so. Not `now`: once it has stopped growing, as all text laid out anew takes a third of a second."""
+        if rect is None or rect == at["rect"]:  # None: not in front, and the windows are hidden
+            return False
+        growing, size["was"] = rect[2:] != size["was"], rect[2:]
+        if growing and not now:
+            return False
+        at.update(rect=rect, area=fg.area(rect))
+        by = layout.scales(rect, at["area"], dpi_at(rect[0] + rect[2] / 2, rect[1] + rect[3] / 2))
+        for key, w in (("main", ov), ("lobby", lobby_win), ("hover", hover_win), ("guide", guide_win), ("tiers", tiers_win),
+                       *(("banner", w) for w in (banner_win, *markers, popup))):
+            w.scale(*by[key])
+        place_all()
+        return True
 
     def tick():
         delay = 250
@@ -210,7 +216,6 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
                 session.tick()
                 if any(w is not None and w.pending() for w in (session.odds, session.advisor)):
                     delay = 25  # the answer takes milliseconds: show it then, not a tick later
-        rescale()
         if draw():
             place_all()
         if session.marks is not drawn.get("marks"):
@@ -244,38 +249,40 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
         return bool(changed)
 
     def place(win, key: str, cfg_key: str, below=None):
-        """A window never dragged sits where the game draws nothing (layout.spot), following the
-        game's window."""
-        if cfg_key + "x" in cfg:
-            win.set_max_height(None)  # dragged: the player's place, at most a screen high
-            if below is not None and not win.dragging and not below.dragging:
-                keep_below(win, cfg_key, below)
+        """A window never dragged sits where the game draws nothing (layout.spot), a dragged one where it was put on the
+        game's picture. Both follow the game's window."""
+        rect = at["rect"]
+        if win.dragging or rect is None:  # being dragged right now: do not pull it back
             return
-        if win.dragging:  # being dragged right now: do not pull it back
+        put = cfg.get(cfg_key + "at")
+        if put is not None:
+            win.area = None
+            win.set_max_height(None)  # the player's place: at most a screen high
+            if below is None or not below.dragging:
+                keep(win, put, below)
             return
-        rect = fg.hearthstone_rect()
-        if rect is None:
-            return
+        win.area = at["area"]
         win.root.update_idletasks()
         under = None
         if below is not None and below.shown():
             under = (*below.pos, below.root.winfo_reqwidth(), below.root.winfo_reqheight())
-        x, y = layout.spot(key, rect, (win.root.winfo_reqwidth(), win.root.winfo_reqheight()), under)
-        if below is not None:  # stacked under another window: only the room left in the strip
-            win.set_max_height(int(layout.strip_bottom(key, rect) - y))
+        if key != "banner":  # only the room left in the strip; its pages are not all as wide
+            win.set_max_height(max(1, int(layout.strip_bottom(key, rect) - layout.spot(key, rect, at["area"], (0, 0), under)[1])))
+        x, y = layout.spot(key, rect, at["area"], (win.root.winfo_reqwidth(), win.root.winfo_reqheight()), under)
         if (x, y) != win.target:  # not win.pos: keeping it on screen can shift that, and it would bounce
             win.target = (x, y)
             win.move_to(x, y)
 
-    def keep_below(win, cfg_key: str, below):
-        """A dragged window that stacks under another (the opponents under the main window, the
-        minion table under the guide) stays where the player put it, unless the one above has grown
-        over it: then it sits just under that one until there is room again (not saved)."""
-        x, y, bottom = cfg[cfg_key + "x"], cfg[cfg_key + "y"], cfg.get(cfg_key + "bottom")
+    def keep(win, put: dict, below):
+        """A dragged window stays where the player put it, unless it stacks under another (the opponents under the main
+        window, the minion table under the guide) that has grown over it: then it sits just under that one until
+        there is room again (not saved)."""
+        x, y = layout.unpin(at["rect"], put["at"]) if put["of"] == "game" else put["at"]
+        bottom = y if put["edge"] == "bottom" else None
         w, h = win.root.winfo_reqwidth(), win.root.winfo_reqheight()
         top = bottom - h if bottom is not None else y
         spot = (x, y, bottom)
-        if below.shown():
+        if below is not None and below.shown():
             bx, by = below.pos
             floor = by + below.root.winfo_reqheight() + layout.GAP
             if x < bx + below.root.winfo_reqwidth() and bx < x + w and top < floor and top + h > by:
@@ -316,8 +323,6 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
         place(lobby_win, "lobby", "lobby_", below=ov)
         place(tiers_win, "tiers", "tiers_", below=guide_win)
 
-    shown_at = {"rect": None}
-
     def visibility():
         try:
             show_windows()
@@ -343,6 +348,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
         front = not session.away() and (cfg.get("always_show", False) or fg.hearthstone_in_front(
             ov.hwnd, lobby_win.hwnd, tiers_win.hwnd, banner_win.hwnd, guide_win.hwnd))
         drew = draw()  # a window just opened has not been drawn yet
+        follow_game(fg.hearthstone_rect())  # in place before they show
         changed = ov.set_visible(front)
         if not front and popup.shown():  # hidden with the windows it was opened from
             popup.close()
@@ -350,9 +356,7 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
         changed |= tiers_win.set_visible(front and tiers_open())
         changed |= banner_win.set_visible(front and session.banner_panel is not None)
         changed |= guide_win.set_visible(front and session.guide_panel is not None)
-        rect = fg.hearthstone_rect()
-        if changed or drew or rect != shown_at["rect"]:  # the game window moved, or a window came or went
-            shown_at["rect"] = rect
+        if changed or drew:  # a window came or went
             place_all()
             show_marks(front)
             if changed:
@@ -361,6 +365,9 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
     def hover_poll():
         """Which leaderboard portrait the mouse is on, ten times a second while the game is in front."""
         try:
+            if follow_game(fg.hearthstone_rect(), now=False):
+                hover_at["slot"] = None  # its card too
+                show_marks(not session.away())
             show_hover()
             show_card()
         except Exception:  # keep polling; the error goes to error.log
@@ -388,9 +395,10 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
             return
         shown = not hover_win.shown()
         hover_win.render(session.hover_panel)
-        left, top, w, h = rect
-        game_left = left + w * (1 - (4 / 3) / (w / h)) / 2  # the game draws in a centred 4:3 area
-        hover_win.move_to(int(game_left + h * 0.69 / 8 * 1.15), int(top + slot_top(h, slot)))
+        hover_win.root.update_idletasks()
+        hover_win.area = at["area"]
+        hover_win.move_to(*layout.beside_portrait(rect, at["area"], rect[1] + slot_top(rect[3], slot),
+                                                  (hover_win.root.winfo_reqwidth(), hover_win.root.winfo_reqheight())))
         hover_win.set_visible(True)
         dim_others(True)
         if shown:
@@ -400,23 +408,23 @@ def run_window(session: Session, tail: Tail | None, cfg: dict, updater=None, lea
         """The picture of the card whose name the mouse rests on, in any of our windows."""
         x, y = root.winfo_pointerxy()
         w = root.winfo_containing(x, y) if cfg.get("card_art", True) and not popup.shown() else None
-        win = next((o for o in (ov, lobby_win, tiers_win, guide_win, banner_win, hover_win)
+        win = next((o for o in (ov, lobby_win, tiers_win, guide_win, banner_win)
                     if w is not None and str(w).startswith(str(o.body) + ".")), None)
         card = cardart.card_at(w.cget("text"), char_at(w, x)) if win is not None and isinstance(w, tk.Label) else None
-        size = 256 if scaled["by"] < 1.4 else 512  # the game's own card is about 390 pixels high at 1080
-        path = art.get(card, size) if card else None
+        rect = at["rect"]
+        big = 256 if rect is None or rect[3] < 1500 else 512  # 390 or 780 pixels high: the game's own card is about 390 at 1080
+        path = art.get(card, big) if card else None
         if path is None:
             if card_win.shown():
                 card_win.hide()
             return
         top = win.root
-        rect = fg.hearthstone_rect()
         area = (rect[0], rect[1], rect[0] + rect[2], rect[1] + rect[3]) if rect else win._work_area()
         try:
-            if card_win.show((card, size), path, (top.winfo_rootx(), top.winfo_rootx() + top.winfo_width()), y, area):
+            if card_win.show((card, big), path, (top.winfo_rootx(), top.winfo_rootx() + top.winfo_width()), y, area):
                 stack()
         except tk.TclError:  # not a picture Tk can read
-            art.bad(card, size)
+            art.bad(card, big)
             card_win.hide()
 
     def dim_others(dim: bool):

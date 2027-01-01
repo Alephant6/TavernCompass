@@ -153,7 +153,7 @@ def pct(x: float) -> str:
 
 TOKEN = re.compile(r"[A-Za-z0-9.+\-/%~–'’]+|\s+|.")
 NO_LINE_START = set("，。、：；）」』·…%！？,.:;)")
-NO_LINE_END = set("第（「『(")
+NO_LINE_END = set("第（「『([")
 TEXT_CHARS = 12  # CJK characters of free text a line in the strip windows (YaHei 8 pt, ~180 px)
 SEP = "  "  # between items on a line: where a long line breaks first
 

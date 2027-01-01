@@ -23,6 +23,7 @@
 
 - **English and Chinese.** Texts, card names, card pictures and our own guides, following the language of your game; the right-click menu switches.
 - **Only what you can't see or work out in time.** Nothing the game already shows, such as turn, health or tier.
+- **Any screen.** From 1080p to 4K, full screen or in a window, whatever the shape and the scaling: it keeps its size beside the game.
 - **No spoilers.** Combat results change only after the fight has played out on screen.
 - **Out of the way.** Shown only while Hearthstone is in front, and never takes the focus. Updates install between games and roll back by themselves if they fail.
 - **Windows and Mac.** The Mac needs Apple silicon and macOS 12 or later.

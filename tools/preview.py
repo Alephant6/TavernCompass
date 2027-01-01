@@ -6,6 +6,8 @@ Replays a fixture through the real Session and draws each panel with the real Ov
 display (WSLg works). Chinese text uses Microsoft YaHei from the Windows fonts folder when it
 is there, at 125% scaling (a common 1080p desktop setting), so sizes match the real overlay:
   python3 tools/preview.py OUT_DIR [--guides DIR] [--pick COMP] [--advisor NET] [--readme] [--duos]
+      [--game 1280x720+320+180 --screen 1920x1040 --ppi 120]   # a game in a window; --game 1920x1200: a 16:10 screen
+tools/shapes.py measures what the windows cover on games of many shapes.
 The README's picture: python3 tools/preview.py OUT_DIR --guides guides --pick 圣盾机械 --advisor NET --readme
 (in English: --lang en --pick "Shield Mechs").
 --advisor: the advice of a network (ai/tcai/export.py) from the built bgsim at each shop moment.
@@ -69,53 +71,72 @@ def label_font(size: int):
     return ImageFont.load_default()
 
 
-def screen(path: Path, shots: dict, marks=()):
-    """The windows where layout.spot puts them on a 1920x1080 game, over outlines of the game's own
-    parts (from HDT's geometry), and the labels put on shop cards: any overlap shows."""
+def buttons():
+    """The main window's, as window.buttons makes them."""
+    from taverncompass.i18n import t
+    return [(t(text), True, "-") for text in ("对手|title", "随从", "模拟")]
+
+
+def game_parts(rect) -> dict:
+    """Where the game draws what our windows must not cover (left, top, right, bottom), from HDT's geometry."""
+    from taverncompass import layout
+    x0, x1 = layout.play_area(rect)
+    top, k, mid = rect[1], rect[3] / 1080, (x0 + x1) / 2
+    boxes = {"leaderboard": (x0, 162, x0 + 93 * k, 907), "shop": (mid - 483 * k, 300, mid + 483 * k, 491),
+             "board": (mid - 483 * k, 508, mid + 483 * k, 678), "hand": (x0 + 380 * k, 920, x0 + 985 * k, 1079),
+             "power": (x0 + 763 * k, 680, x0 + 1051 * k, 972), "anomaly": (x1 - 144 * k, 356, x1 - 4 * k, 464)}
+    return {name: (a, top + b * k, c, top + e * k) for name, (a, b, c, e) in boxes.items()}
+
+
+def screen(path: Path, shots: dict, rect, area, marks=(), slot: int | None = None):
+    """The windows where layout.spot puts them on the game at `rect`, over outlines of the game's own parts, and the
+    labels put on shop cards: any overlap shows. `slot`: as it is while the mouse is on that leaderboard portrait, its
+    card up and the other windows faded."""
     from PIL import Image, ImageDraw
 
     from taverncompass import i18n, layout
-    rect = (0, 0, 1920, 1080)
-    img = Image.new("RGB", (1920, 1080), "#2b2f36")
+    from taverncompass.overlay import CHIP, COLORS, DIM_ALPHA
+    from taverncompass.panels.lobby import slot_top
+    k, parts, (x0, x1) = rect[3] / 1080, game_parts(rect), layout.play_area(rect)
+    img = Image.new("RGB", (int(max(area[2], rect[0] + rect[2])), int(max(area[3], rect[1] + rect[3]))), "#101216")  # the desktop
     d = ImageDraw.Draw(img)
-    x0, x1 = layout.play_area(rect)
-    d.rectangle([x0, 0, x1, 1079], outline="#555b66")
-    for i in range(8):  # leaderboard portraits
-        y = 162 + 93.15 * i
-        d.rectangle([240, y, 333, y + 92], outline="#8a6d3b", width=2)
-    for k in range(7):  # shop row and our board, 7 slots
-        x = 960 - 69 * 7 + 138 * k
-        d.rectangle([x + 4, 300, x + 134, 491], outline="#3b6e8a", width=2)
-        d.rectangle([x + 4, 508, x + 134, 678], outline="#3b8a5a", width=2)
-    d.rectangle([620, 920, 1225, 1079], outline="#6a5a8a", width=2)  # hand
-    d.rectangle([1003, 680, 1291, 972], outline="#8a3b6e", width=2)  # hero power zone
-    d.rectangle([1536, 356, 1676, 464], outline="#8a8a3b", width=2)  # anomaly icon
-    font = label_font(22)
+    d.rectangle([rect[0], rect[1], rect[0] + rect[2] - 1, rect[1] + rect[3] - 1], fill="#2b2f36")
+    d.rectangle([x0, rect[1], x1, rect[1] + rect[3] - 1], outline="#555b66")
+    colors = {"leaderboard": "#8a6d3b", "shop": "#3b6e8a", "board": "#3b8a5a", "hand": "#6a5a8a", "power": "#8a3b6e", "anomaly": "#8a8a3b"}
+    for name, (a, b, c, e) in parts.items():
+        cells = [(a, b + (e - b) / 8 * i, c, b + (e - b) / 8 * (i + 1) - 1) for i in range(8)] if name == "leaderboard" else \
+            [(a + 138 * k * i + 4 * k, b, a + 138 * k * (i + 1) - 4 * k, e) for i in range(7)] if name in ("shop", "board") else [(a, b, c, e)]
+        for cell in cells:
+            d.rectangle(cell, outline=colors[name], width=2)
+    font = label_font(max(10, round(22 * k)))
     en = i18n.english()  # what the outlines are of
-    for text, xy, color in (("Leaderboard" if en else "排行榜", (244, 128), "#8a6d3b"), ("Tavern" if en else "酒馆", (490, 266), "#3b6e8a"),
-                            ("Your minions" if en else "你的随从", (490, 682), "#3b8a5a"), ("Hand" if en else "手牌", (630, 886), "#6a5a8a"),
-                            ("Hero and power" if en else "英雄和技能", (1013, 688), "#8a3b6e"), ("Anomaly" if en else "规则", (1546, 322), "#8a8a3b"),
-                            ("The game (4:3)" if en else "游戏画面（4:3）", (x0 + 12, 1040), "#555b66")):
-        d.text(xy, text, fill=color, font=font)
+    for name, text, up in (("leaderboard", "Leaderboard" if en else "排行榜", 34), ("shop", "Tavern" if en else "酒馆", 34),
+                           ("board", "Your minions" if en else "你的随从", -174), ("hand", "Hand" if en else "手牌", 34),
+                           ("power", "Hero and power" if en else "英雄和技能", -8), ("anomaly", "Anomaly" if en else "规则", 34)):
+        d.text((parts[name][0] + 9 * k, parts[name][1] - up * k), text, fill=colors[name], font=font)
+    d.text((x0 + 12 * k, rect[1] + 1040 * k), "The game (4:3)" if en else "游戏画面（4:3）", fill="#555b66", font=font)
     placed = {}
     for key in ("main", "guide", "banner", "lobby", "tiers"):
         if key not in shots:
             continue
         im = Image.open(shots[key])
         below = {"lobby": placed.get("main"), "tiers": placed.get("guide")}.get(key)
-        x, y = layout.spot(key, rect, im.size, below)
-        img.paste(im, (x, y))
+        x, y = layout.spot(key, rect, area, im.size, below)
+        img.paste(im, (x, y), None if slot is None else Image.new("L", im.size, int(255 * DIM_ALPHA)))
         placed[key] = (x, y, *im.size)
-    from taverncompass.overlay import CHIP, COLORS
-    small = label_font(15)
+    if slot is not None:
+        im, (a, b, c, e) = Image.open(shots["hover"]), parts["leaderboard"]
+        d.rectangle([a, b + (e - b) / 8 * slot, c, b + (e - b) / 8 * (slot + 1)], outline="#ffffff", width=3)
+        img.paste(im, layout.beside_portrait(rect, area, rect[1] + slot_top(rect[3], slot), im.size))
+    small = label_font(max(8, round(15 * k)))
     for kind, i, n, text in marks:
         if kind != "shop":
             continue
         cx, y = layout.shop_slot(rect, i, n)
-        y += 26
-        w, h = d.textlength(text, font=small) + 10, 22
+        y += 26 * k
+        w, h = d.textlength(text, font=small) + 10 * k, 22 * k
         d.rectangle([cx - w / 2, y - h, cx + w / 2, y], fill=CHIP["hot"][1])
-        d.text((cx - w / 2 + 5, y - h + 2), text, fill=COLORS["hot"], font=small)
+        d.text((cx - w / 2 + 5 * k, y - h + 2 * k), text, fill=COLORS["hot"], font=small)
     img.save(path)
 
 
@@ -128,7 +149,13 @@ def main():
     ap.add_argument("--lang", choices=("zh", "en"), default="zh")
     ap.add_argument("--duos", action="store_true", help="a Duos game instead")
     ap.add_argument("--advisor", help="the advisor's network (safetensors) for the built sim/target/release/bgsim")
+    ap.add_argument("--game", default="1920x1080", help="the game's picture, WxH or WxH+X+Y on the screen")
+    ap.add_argument("--screen", help="the screen it is on, WxH (default: the game fills it)")
+    ap.add_argument("--ppi", type=float, default=120, help="pixels an inch the desktop is set to: 96 is 100%% (a Mac always), 120 is 125%%")
     args = ap.parse_args()
+    size, _, at = args.game.partition("+")
+    rect = (*map(int, at.split("+") if at else (0, 0)), *map(int, size.split("x")))
+    area = (0, 0, *(map(int, args.screen.split("x")) if args.screen else (rect[0] + rect[2], rect[1] + rect[3])))
     from taverncompass import i18n
     i18n.use(args.lang)  # before any name is read
     out = Path(args.out)
@@ -159,15 +186,17 @@ def main():
     s.feed(lines[:g2])  # game 1: recorded, so game 2 has history to show
 
     root = tk.Tk()
-    root.tk.call("tk", "scaling", 120 / 72)  # 125% (120 dpi)
+    root.tk.call("tk", "scaling", args.ppi / 72)
     cfg = {"alpha": 1.0}
-    wins = {"main": Overlay(root, cfg, default_pos=(20, 20)),
+    wins = {"main": Overlay(root, cfg, default_pos=(20, 20), buttons=buttons),
             "guide": Overlay(tk.Toplevel(root), cfg, key="guide_", default_pos=(520, 300)),
             "banner": Overlay(tk.Toplevel(root), cfg, key="banner_", default_pos=(900, 300)),
             "lobby": Overlay(tk.Toplevel(root), cfg, key="lobby_", default_pos=(520, 20)),
             "tiers": Overlay(tk.Toplevel(root), cfg, key="tiers_", default_pos=(20, 560)),
             "hover": Overlay(tk.Toplevel(root), cfg, key="hover_", default_pos=(900, 20))}
     from taverncompass import layout
+    for key, by in layout.scales(rect, area, args.ppi).items():
+        wins[key].scale(*by)
     fed = g2
     for name, upto in duos_moments(lines) if args.duos else moments(lines, g2):
         s.feed(lines[fed:upto])
@@ -193,9 +222,8 @@ def main():
             w = wins[key]
             w.root.deiconify()
             below = placed.get({"lobby": "main", "tiers": "guide"}.get(key, ""))
-            if key in ("lobby", "tiers"):  # as window.place: the room left in the strip
-                _, y = layout.spot(key, (0, 0, 1920, 1080), (0, 0), below)
-                w.set_max_height(int(layout.strip_bottom(key, (0, 0, 1920, 1080)) - y))
+            if key not in ("banner", "hover"):  # as window.place: the room left in the strip
+                w.set_max_height(max(1, int(layout.strip_bottom(key, rect) - layout.spot(key, rect, area, (0, 0), below)[1])))
             w.render(panel)
             w.root.lift()  # a window over it would leave a black hole in its picture
             root.update()
@@ -206,9 +234,11 @@ def main():
             shots[key] = png
             if key != "hover":
                 size = (w.root.winfo_reqwidth(), w.root.winfo_reqheight())
-                placed[key] = (*layout.spot(key, (0, 0, 1920, 1080), size, below), *size)
+                placed[key] = (*layout.spot(key, rect, area, size, below), *size)
             print(png)
-        screen(out / f"{name}-screen.png", shots, s.marks)
+        screen(out / f"{name}-screen.png", shots, rect, area, s.marks)
+        if "hover" in shots:
+            screen(out / f"{name}-hover-screen.png", shots, rect, area, s.marks, slot=1)
     root.destroy()
     store.close()
     if args.readme:

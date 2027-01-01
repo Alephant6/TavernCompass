@@ -12,7 +12,7 @@ TEXTS = {
     "胜": "W", "负": "L", "平": "Tie", "{w}胜 {l}负 {d}平": "{w}W {l}L {d}T",
     "本回合": "this turn", "1 回合前": "last turn", "{n} 回合前": "{n} turns ago", "本回合|narrow": "now", "{n} 回合前|narrow": "{n}t ago",
     "第 {n} 回合出局|narrow": "out t{n}",
-    "{n} 回合": "{n} turns", "{n} 本": "Tier {n}", "{n} 血": "{n} Health", "观战 {title}": "Watching: {title}",
+    "{n} 回合": "{n} turns", "{n} 本": "Tier {n}", "观战 {title}": "Watching: {title}",
 
     # between games (panels/between.py)
     "酒馆罗盘": "TavernCompass", "等待对局": "Waiting for a game", "本次 {n} 局  均 {avg} 名": "Session: {n} played  avg {avg}",
