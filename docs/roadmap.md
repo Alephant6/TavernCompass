@@ -1,20 +1,20 @@
-# 待做和不做
+# Planned and declined
 
-## 待做，按价值排序
+## Planned, by value
 
-1. **出牌 AI**：升本比真人慢，后期能到哪还不知道。进展和计划在 [ai/EXPERIMENTS.md](../ai/EXPERIMENTS.md)。
-2. **等到真出现才能做的边界情形**：观战、英雄重随（`BACON_NUM_MULLIGAN_REFRESH_USED`，客户端里开着，76 局日志里没有人用过）。第一次出现时做成夹具，再核对解析。
-3. **双人模式**：排行榜悬停的位置应该是队伍名次 × 2 − `BACON_DUO_PLAYER_FIGHTS_FIRST_NEXT_COMBAT`，头像画在哪要一张双人的截图；胜率要引擎会打接力的战斗。
-4. **截图核对**：酒馆老板的按钮和金币位置；英雄选项上的小标记、悬停卡的位置（商店卡上的已核对）；游戏是不是一直显示异常规则（是的话就不再显示）。
-5. **攻略里的变体**：一篇攻略写几种成型方向，节点分别统计。
-6. **去中心化的下一步**：见 [decentralization.md](decentralization.md) 的“以后”。
+1. **The play advice**: it levels up later than people do, and how far it gets in the late game is not known. Progress and plans are in [ai/EXPERIMENTS.md](../ai/EXPERIMENTS.md).
+2. **Edge cases that must happen first**: spectating; rerolling a hero (`BACON_NUM_MULLIGAN_REFRESH_USED` is on in the client, and nobody used it in 76 logged games). Make a fixture of the first one, then check the parsing.
+3. **Duos**: the place to hover on the leaderboard should be the team's place × 2 − `BACON_DUO_PLAYER_FIGHTS_FIRST_NEXT_COMBAT`; where the portraits are drawn needs a screenshot of a Duos game; odds need an engine that can fight in relay.
+4. **Checks against a screenshot**: Bob's buttons and where the Gold is; the small marks on hero choices and where a hovered card appears (cards in the tavern are checked); whether the game always shows the anomaly's text (if so, stop showing it).
+5. **Variants within a guide**: one guide that describes several ways to come together, counted apart by the nodes.
+6. **Next steps of decentralization**: see [decentralization.md](decentralization.md), "以后".
 
-## 不做
+## Declined
 
-- 给“同一大厅有别人作证”的对局加权：造假的人自己就能凑齐几个证人，理由见 [decentralization.md](decentralization.md)。
-- 悬停是哪个头像：光标位置已经够用。
-- 悬停卡上的神明、饰品和“已离开”：神明全大厅是同一个，大小已经算进胜率；饰品游戏自己的悬停就有；对手投降或掉线日志不写（tag 3479 只出现在我们自己身上）。
-- Mac 上读内存（要管理员授权）；Intel 芯片的 Mac。
-- 排位分数：没有玩家在意，也筛不出高难的对局（[ai/EXPERIMENTS.md](../ai/EXPERIMENTS.md) 的“怎么筛高难、优质的对局”）；对手昵称、双人模式队友的阵容。
-- “断线重连”跳过动画：在干预连接。
-- 引擎还原不了的不猜：异常规则、对手的神明大小。
+- Weighting games that somebody else in the same lobby vouches for: a forger can supply the witnesses too. Reasons in [decentralization.md](decentralization.md).
+- Finding which portrait is hovered: the cursor's position is enough.
+- Deities, trinkets and "left" on the hover card: the deity is the same for the whole lobby and its size is already in the odds; the game's own hover shows trinkets; the log does not say that an opponent conceded or dropped out (tag 3479 appears only on ourselves).
+- Reading memory on the Mac (needs an administrator's permission); Macs with Intel chips.
+- Rating points: no player cares, and they do not pick out hard games ([ai/experiments/real-games.md](../ai/experiments/real-games.md)). Names of opponents; the board of a teammate in Duos.
+- Skipping animations by "reconnecting": that interferes with the connection.
+- Guessing what the engine cannot reproduce: the anomaly's rules, the size of an opponent's deity.

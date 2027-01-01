@@ -1,0 +1,27 @@
+name: 训练实验 · Training experiment
+description: 领一题，或者接着练一个公开的存档 · Take up an idea, or train a published checkpoint further
+labels: [experiment]
+body:
+  - type: markdown
+    attributes:
+      value: "怎么做、怎么算成：[CONTRIBUTING](https://github.com/lihan3238/TavernCompass/blob/main/CONTRIBUTING.md#一起练-ai)。开跑之前先写前三格，结果贴在下面的回复里；没成的一样有用。 Fill in the first three before you run it; post results as replies. Failures count as much: [how](https://github.com/lihan3238/TavernCompass/blob/main/CONTRIBUTING.en.md#training-the-ai-together)."
+  - type: textarea
+    id: idea
+    attributes:
+      label: 只改什么，为什么会有用 · What one thing you change, and why it should help
+    validations: {required: true}
+  - type: textarea
+    id: line
+    attributes:
+      label: 看到什么结果算成，什么结果就放弃 · What result counts, and what ends it
+    validations: {required: true}
+  - type: input
+    id: from
+    attributes:
+      label: 从哪里开始 · Starting from
+      placeholder: TavernCompass-BG2-Trials/kin-1, 或从零 · or from nothing
+    validations: {required: true}
+  - type: input
+    id: hardware
+    attributes:
+      label: 显卡，大约能练多久 · Your graphics card, and for how long

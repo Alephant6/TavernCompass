@@ -1,62 +1,66 @@
-# 酒馆罗盘 TavernCompass：开发指引
+# TavernCompass（酒馆罗盘）: guidance for development
 
-炉石传说酒馆战棋的浮窗助手，为国服（网易）做，中英双语：只读日志做到 HDT 和 Firestone 的酒馆战棋功能，加上自己训练的出牌 AI；统计和攻略由去中心化的社区节点共建。
+An overlay for Hearthstone Battlegrounds, made for the Chinese servers (NetEase), in Chinese and English. It reads only the log and does what HDT and Firestone do for Battlegrounds, adds play advice from a network we train ourselves, and shares statistics and guides through decentralized community nodes.
 
-这里只写处处适用、从代码里看不出来的规则。每次会话都全文载入，保持在 12 KB 以下；只管一部分代码的规则放进那部分的文档。
+This file holds only rules that apply everywhere and that the code does not show. Every session loads it whole, so keep it under 12 KB; a rule for one part of the code goes into that part's document.
 
-## 地图
+## Map
 
-一份规则，一份日志解析，到处共用：
+One set of rules and one log parser, shared by everything:
 
-- `engine/`（规则）→ `sim/`（`bgsim`：胜率、出牌建议）→ 浮窗；`engine/` + `sim/src` → `ai/arena`（训练）和 `tools/complab`（推演攻略）。
-- `taverncompass/`（日志、对局状态、浮窗）里的 `commons/`、`share.py`、`ratings.py` 也是社区节点 `node/compassnode` 的底子，`ai/tcai` 用它读真实对局。改这几处，两边都会变。
+- `engine/` (rules) → `sim/` (`bgsim`: odds, play advice) → overlay; `engine/` + `sim/src` → `ai/arena` (training) and `tools/complab` (working out guides).
+- `commons/`, `share.py` and `ratings.py` in `taverncompass/` (log, game state, overlay) are also what the community node `node/compassnode` is built on, and `ai/tcai` reads real games with them. A change there changes both.
 
-| 要改什么 | 先读 |
+| To change | Read first |
 | --- | --- |
-| 浮窗 `taverncompass/`：代码、界面、建议、本机数据 | `docs/overlay.md` |
-| 日志解析、对局状态、读内存、模拟的输入 | `docs/log-rules.md`（已验证的规律） |
-| 规则引擎 `engine/`、`sim/` | `engine/README.md` |
-| 官方出了补丁；规则版本、旧对局按哪版重放 | `docs/patches.md` |
-| 训练 `ai/` | `ai/README.md`；**提新想法之前先搜 `ai/EXPERIMENTS.md`**：试过的、正在试的、想到还没试的都在那里；**开练之前**过它的“开练之前”四关 |
-| 社区条目、节点接口、上传的字段 | `docs/protocol.md`；取舍在 `docs/decentralization.md`；开站和网页在 `node/README.md` |
-| 攻略：格式；来源、检查、去留；评级 | `docs/guide-format.md`；`docs/guide-research.md`；`docs/comp-rating.md` |
-| 推送、发布、部署、放模型（各一条命令）；自动更新、随炉石启动、Mac 的程序包 | `docs/release.md` |
-| 在 Windows 上部署、实测、看一局打得对不对 | `tools/remote/README.md`；维护者本机的流程在不进仓库的 `AGENTS.local.md` |
-| 参考别的项目、换数据来源；加功能 | `docs/sources.md`；`docs/roadmap.md`（待做和不做的） |
+| The overlay `taverncompass/`: code, interface, advice, local data | `docs/overlay.md` |
+| Log parsing, game state, reading memory, the input of a simulation | `docs/log-rules.md` (what has been verified) |
+| The rules engine `engine/`, `sim/` | `engine/README.md` |
+| An official patch; versions of the rules, and which one an old game is replayed by | `docs/patches.md` |
+| Training, `ai/` | `ai/README.md`. **Before proposing an idea, read the index in `ai/EXPERIMENTS.md`** and search `ai/experiments/`: what was tried, is being tried and waits to be tried is there. **Before training anything**, take its four gates in "Before training". What passes the bar, when a test set is replaced, what is published: `ai/process.md` |
+| What nodes store, their API, uploaded fields | `docs/protocol.md`; the trade-offs in `docs/decentralization.md`; running a node and its pages in `node/README.md` |
+| Guides: format; sources, checks, what stays; ratings | `docs/guide-format.md`; `docs/guide-research.md`; `docs/comp-rating.md` |
+| Pushing, releasing, deploying, publishing networks and test sets (one command each); the gates of 1.0; automatic updates, starting with Hearthstone, the Mac package | `docs/release.md` |
+| Deploying to Windows, testing there, checking a game afterwards | `tools/remote/README.md`; the maintainer's own machines in `AGENTS.local.md`, which is not in the repository |
+| Other projects we learnt from, data sources; new features | `docs/sources.md`; `docs/roadmap.md` (planned and declined) |
 
-## 写代码和写文档
+## Writing code and documents
 
-- 文档和回复用中文；代码、注释、提交信息用英文。给用户看的都有中英两种：程序和节点的文字写成 `t("中文")`，英文放进 `taverncompass/english.py`，网页的放进 `node/web/src/lib/en.ts`；`README.md` 改了，`README.en.md` 跟着改；加了自己的攻略，译文放进 `taverncompass/data/guides_en.txt`。漏了的测试会报。
-- **不向前兼容**：旧数据、旧配置、旧接口、旧网络文件直接改掉，不写迁移和兼容代码，也不留“以防旧数据”的默认值。改了数据库的 `SCHEMA`，现有的库用一次性脚本改好，脚本不进仓库。例外只有两个：自动更新（`docs/release.md`）；社区节点上的轨迹，格式改了要自动升级（`docs/protocol.md` 的“决策轨迹”）。
-- **写现行的规则和结论**，经过留在 Git 历史里；注释也一样，不写“以前是怎样的”。一件事只写一处，别处链过去。试过不行的也是结论，写进对应的文档，免得重试。
-- **说快了、准了，要有数**：同一批输入，改前改后各跑一遍；没有数量级的余地就照实写。
+- **Two kinds of documents** (listed in `docs/README.md`):
+  - For people: README, manual, changelog, CONTRIBUTING, guide format, running a node, and what the web pages link to (`docs/protocol.md`, `docs/decentralization.md`, `docs/comp-rating.md`). In Chinese, in short sentences, about what the reader has to do, not how it works inside.
+  - For agents: everything else, this file included. In English, one subject a file, rules with their reasons, short enough for one Read.
+- Code, comments and commit messages are in English; replies to the user in Chinese.
+- Whatever players see exists in both languages, and the tests report what is missing: strings of the program and the node are written `t("中文")` with the English in `taverncompass/english.py`, those of the web pages in `node/web/src/lib/en.ts`; `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md` and `docs/manual.md` change together with their English twins (`.en.md`); a guide of our own gets its translation in `taverncompass/data/guides_en.txt`. A change players will notice goes into the changelog.
+- **No backward compatibility**: change old data, settings, interfaces and network files outright. Write no migration, no compatibility code and no default "in case of old data". When a database's `SCHEMA` changes, convert the existing ones with a one-off script that stays out of the repository. Two exceptions: automatic updates (`docs/release.md`), and traces on community nodes, which are upgraded when their format changes (`docs/protocol.md`, "决策轨迹").
+- **Write the rules and conclusions that hold now**; how they came about stays in Git, for comments too. Say a thing in one place and link to it. What was tried and failed is a conclusion as well: write it down where it belongs, so that nobody tries it again.
+- **Claims of faster or more accurate need numbers**: the same input before and after. Where no order of magnitude is to be had, say so.
 
-## 硬约束
+## Hard limits
 
-- **只读日志、本机文件和游戏内存，不写内存，不注入，不干预客户端的连接。** 对局状态来自 `Power.log`。
-  - 炉石的文件里唯一写的是日志设置，只改 `docs/log-rules.md` 列出的那几个键（`logwatch.fix_log_config`）。
-  - 内存只在 Windows 上、只用 `memory.py` 读（进程只开 `PROCESS_VM_READ`），只读游戏界面上显示、日志里没有的：本局 5 个种族。加读别的之前先确认游戏界面上显示它；游戏不给玩家看的（比如 `m_raceCounts`）不读。
-- **不用未授权的统计**：全局统计只来自玩家自己的 `hero_stats.json` 或社区节点，其余只用本机战绩。
-- **不照抄无许可或 GPL 的代码**，参考项目的代码不进仓库、不运行。
-- **隐私**：
-  - 不截玩家的桌面：看浮窗用 `tools/preview.py` 在本机出图，要看游戏画面时让玩家自己截。
-  - 日志里有玩家的 BattleTag：打印日志行的命令先遮掉（`sed -E 's/[^ =\[]+#[0-9]+/<ME>/g'`），或者经我们的解析器只打印需要的字段。进仓库的夹具必须先过 `tools/make_fixture.py`。
-  - 浮窗不读 HDT 的文件；核对工具只读它的 `BgsLastGames.xml`，其中 `Player` 属性是账号编号，不打印。
-  - 上传给节点的只有 `share.game_record` 里的字段和决策轨迹。加字段先想清楚能不能认出人，并同步改 `docs/protocol.md` 和 `commons/items.py` 的 `check_record`。
-- **别人的攻略只供导入者自用**：进社区节点或仓库的 `guides/` 要作者本人发布并声明许可，仓库里只收 CC0；`guides/匿名.txt` 里留着的攻略内容不改，作废的整篇删（`docs/guide-research.md`）。
+- **Read only the log, local files and the game's memory. Never write memory, inject, or interfere with the client's connection.** The game state comes from `Power.log`.
+  - The only thing of Hearthstone's we write is its log settings, and only the keys listed in `docs/log-rules.md` (`logwatch.fix_log_config`).
+  - Memory is read on Windows only, by `memory.py` only (the process is opened with `PROCESS_VM_READ` alone), and only for what the game shows on screen but not in the log: the five tribes of the game. Before reading anything else, make sure the game shows it; what it does not show to players (such as `m_raceCounts`) is not read.
+- **No unlicensed statistics**: global ones come from the player's own `hero_stats.json` or from community nodes, everything else from games on this computer.
+- **No copying of code without a licence or under the GPL**; code of the projects we learn from neither enters the repository nor is run.
+- **Privacy**:
+  - Never take a screenshot of a player's desktop. To see the overlay, draw it here with `tools/preview.py`; to see the game, ask the player for a picture.
+  - Logs contain BattleTags. Mask them in any command that prints log lines (`sed -E 's/[^ =\[]+#[0-9]+/<ME>/g'`), or print only the fields needed through our parser. A fixture goes through `tools/make_fixture.py` before it enters the repository.
+  - The overlay reads none of HDT's files. Our checking tools read only its `BgsLastGames.xml`, whose `Player` attribute is an account number: never print it.
+  - Only the fields of `share.game_record` and the decision trace are uploaded. Before adding one, ask whether it could tell who somebody is, and change `docs/protocol.md` and `check_record` in `commons/items.py` with it.
+- **Other people's guides are for whoever imported them.** To enter a community node or `guides/` in the repository, a guide must be published by its author under a stated licence, and the repository takes only CC0. The text of guides kept in `guides/匿名.txt` is not edited; one that no longer holds is removed whole (`docs/guide-research.md`).
 
-## 检查
+## Checks
 
-**`tools/check.sh`**：看改了哪些文件，把该跑的一起跑，每项一行，失败的附日志。平常约 15 秒；动了规则、卡牌数据或 `sim/` 约 2 分钟，包括重编、随机打牌和拿真实对局核对。`tools/check.sh 提交` 从那个提交算起，`--all` 全跑。没有 `node/.venv` 时按 `node/requirements-dev.txt` 用 uv 建。
+**`tools/check.sh`** looks at what has changed and runs what that calls for, side by side, one line each, with the log of what failed. About 15 seconds usually; about 2 minutes when rules, card data or `sim/` changed, which includes rebuilding, random play and a comparison with real games. `tools/check.sh COMMIT` counts from that commit, `--all` runs everything. If `node/.venv` is missing, make it with uv from `node/requirements-dev.txt`.
 
-它查不出、要自己做的：
+What it cannot see, and you have to do:
 
-| 改了什么 | 还要做什么 |
+| Changed | Do as well |
 | --- | --- |
-| 引擎的脚本 | 先 `python3 tools/patch.py scripts`。真实对局的三张报告（`real-options`、`real-fights`、`real-offers`）不算失败，要自己看：多出来的对不上，查到原因再提交；看过、不改的写在各自工具的开头（`tools/optioncheck.py`、`enginecheck.py`、`offercheck.py`）。`real-options` 拿游戏自己列出的“能点什么、能指谁”核对引擎，现在一处不差。`real-random`（从真实局面乱打下去）、`real-seen`（引擎照着办的网络看不看得见）要全过 |
-| 只为提速 | 结果逐字节不变：打牌用 `python3 -m tcai.same` 比新旧两份编译，学习那一半见 `ai/README.md` |
-| 解析或状态 | 用改前改后的代码跑同一批日志，比对战斗输入、回合记录、名次、对手；补丁后跑 `tools/unread.py`，看日志里有什么会变而我们没有读 |
-| 界面 | `tools/preview.py` 出图，中英文（`--lang en`）都亲眼看一遍；网页在手机宽度也看一遍 |
-| 新情形（双人、投降、重随、观战） | 先用 `tools/make_fixture.py` 把那局做成匿名夹具，再加测试 |
-| 社区的账、同步、节点发现（`commons/`、`node/compassnode/`） | `tools/rehearse.py`，用法见 `docs/decentralization.md` 的“演练” |
-| 只在 Windows 或 Mac 上跑的（`IS_WIN`、`IS_MAC` 分支、窗口句柄） | 让同一段 Python 逻辑在 Linux 上执行一遍；在那个系统上跑起来后马上看它的 `error.log`；碰窗口的，切走再切回游戏看一遍 |
+| Scripts of the engine | `python3 tools/patch.py scripts` first. The three reports on real games (`real-options`, `real-fights`, `real-offers`) never count as failed, so read them: find the cause of every new mismatch before committing. Those looked at and left are listed at the top of each tool (`tools/optioncheck.py`, `enginecheck.py`, `offercheck.py`). `real-options` compares the engine with the game's own list of what can be clicked and aimed at, and has no mismatch now. `real-random` (playing on at random from real positions) and `real-seen` (does the network see what the engine goes by) must pass entirely |
+| Speed only | The result stays the same to the byte: for playing, compare two builds with `python3 -m tcai.same`; for learning see `ai/README.md` |
+| Parsing or state | Run the same logs through the old and the new code and compare inputs of fights, turn records, places and opponents; after a patch run `tools/unread.py` to see what varies in the log that we do not read |
+| The interface | Draw it with `tools/preview.py` and look at it in both languages (`--lang en`); look at web pages at phone width too |
+| A new situation (Duos, conceding, a hero reroll, spectating) | Make that game an anonymous fixture with `tools/make_fixture.py`, then add a test |
+| The community's ledger, syncing, finding nodes (`commons/`, `node/compassnode/`) | `tools/rehearse.py`, explained in `docs/decentralization.md`, "演练" |
+| What runs only on Windows or the Mac (`IS_WIN`, `IS_MAC`, window handles) | Run the same Python logic on Linux once; once it runs on that system, read its `error.log` at once; if it touches windows, switch away from the game and back and look |

@@ -1,74 +1,80 @@
-# 攻略怎么来、怎么查、怎么去留
+# Where guides come from, how they are checked, which stay
 
-给维护仓库 `guides/` 的人看。文件格式见 [guide-format.md](guide-format.md)，实战评级见 [comp-rating.md](comp-rating.md)。命令在仓库根目录跑，先 `cd tools/complab && cargo build --release`；在另一台 Windows 上跑加 `COMPLAB_HOST=它的 ssh 名`。
+For whoever maintains the repository's `guides/`. File format: [guide-format.md](guide-format.md); rating from real games: [comp-rating.md](comp-rating.md). Run commands from the repository root, after `cd tools/complab && cargo build --release`; to run on another Windows machine, add `COMPLAB_HOST=<its ssh name>`.
 
-**旧的及时作废。** 推演明显更强、机制又相同的新版一出，旧版就让位，不等实战攒够样本；没有新版的，推演和真人都弱才作废；实战有了数，再按实战翻案。只凭网络或规则机器人的名次不作废。
+**Retire old ones promptly.** As soon as a new version comes out that is clearly stronger in playouts and has the same mechanism, the old version gives way, without waiting for enough real-game samples; without a new version, a guide is retired only when it is weak both in playouts and with real players; once there are numbers from real games, overturn the verdict by them. Placement with only the network or the rule bot does not retire one.
 
-**推演的强度不等于真人打出来的强度**：凑出大半核心的真人阵容有 3 套以上的 15 篇，两者的等级相关只有 0.05（2026-12-27）。推演只有 8%–32%、真人凑出来却赢六到九成的有法术野兽、电表亡灵、吞噬恶魔：高手不会打，或者真人是挑着局面走的。所以推演说强可以信（发到手里确实打得赢真人前两名），说弱要看真人。
+**Strength in playouts is not the strength real players get**: over the 15 guides for which there are 3 or more real players' boards with most of the core assembled, the rank correlation between the two is only 0.05 (2026-12-27). Those at only 8%–32% in playouts that real players assembled and won 60% to 90% with are 法术野兽 (spell Beasts), 电表亡灵 (an Undead comp) and 吞噬恶魔 (devouring Demons): either the "expert" cannot play them, or real players go for them in favourable positions. So a playout saying strong can be trusted (dealt into hand it does beat real players' top two), and for weak, look at real players.
 
-## 来源
+## Sources
 
-仓库里两个文件：`匿名.txt` 是一位玩家自拟的，留着的内容不改；`推演.txt` 用 `tools/complab.py` 推演的，改自原篇的写 `基于`，推演和真人的数写在每篇前面的注释里。作废的整篇从文件里删掉（“中立光牙”的原创留着，靠新版的 `基于` 让位），编号和原因写进 `_作废.txt`：社区站和玩家手里还有同一篇，浮窗照编号跳过。只收 CC0。
+Two files in the repository: `匿名.txt` is one player's own, and the content kept is not changed; `推演.txt` is made by playouts with `tools/complab.py`, those adapted from an original say `基于` (Based on), and the numbers from playouts and real players are in the comments before each one. A retired one is deleted whole from its file (the original of “中立光牙” (neutral Lightfang) is kept, and gives way through the new version's `基于`), with its id and reason written into `_作废.txt` (the retired list): community nodes and players still hold the same guide, and the overlay skips it by id. Only CC0 is accepted.
 
-2026-12-27 整理过一次：38 篇留下 20 篇在用（推演、真人的数都在 `推演.txt` 的注释和 `_作废.txt` 里），最强的是中立光牙（98%）和挂机龙君（97%），都是玩家原创。
+Tidied once on 2026-12-27: of 38, 20 stayed in use (the numbers from playouts and real players are in the comments of `推演.txt` and in `_作废.txt`); the strongest are 中立光牙 (98%) and 挂机龙君 (the A. F. Kay / dragon lord comp, 97%), both players' originals.
 
-B 站专栏挡自动抓取，不要绕：让玩家把配图存到本机，读图后按攻防、星级和卡牌描述在卡牌表里核对卡名，再生成攻略文件，只给他自己用。
+Bilibili columns block automated fetching; do not work around it: have the player save the images on this machine, read them, verify the card names in the card table by attack and health, star level and card description, then generate a guide file, for their own use only.
 
-`python -m tcai.mine` 列出每篇攻略在实战阵容里凑齐过几次，和实战前三名的阵容按主种族分的组、各组最像哪篇攻略。没有攻略覆盖的组才写新攻略。
+`python -m tcai.mine` lists how many times each guide has been assembled in real boards, and the boards of real top three grouped by main tribe, with the guide each group is most like. Write a new guide only for a group no guide covers.
 
-这些来源试过，不可靠：
+These sources have been tried and are unreliable:
 
-- **只按卡牌文本空想**：4 个流派，实战阵容里一次都没出现过。
-- **网络的赢家阵容**：只有网络的大厅里没人升本，赢家是实战后期从来没有的 1–3 本卡。让网络跟一篇攻略打，量的是它会不会打，不是这套强不强：玩家的流派它凑不齐，加分的权重加到 16 也只有 1–8% 的终局阵容凑齐一半核心。
-- **规则机器人的名次**（工具已删）：靠发动循环的流派它打不好（亡灵挤爆、刀剑收藏家海盗、进击野猪）。它曾把法术野兽、雷暴元素并进别的攻略，可实战里凑齐这两套的都进了前三。
+- **Armchair design from card text alone**: 4 comps, not one of which appeared even once in real boards.
+- **The network's winning boards**: in a lobby of networks only, nobody levels up, and the winners are tier 1–3 cards that never appear late in real games. Having the network play along with a guide measures whether it can play it, not whether the comp is strong: it cannot assemble players' comps, and even with the bonus weight raised to 16 only 1–8% of final boards assemble half the core.
+- **Placement of the rule bot** (tool deleted): it plays comps that rely on an activation loop badly (亡灵挤爆, Blade Collector Pirates, attacking Boars). It once merged 法术野兽 and 雷暴元素 (Tempest Elementals) into other guides, yet in real games everyone who assembled these two finished in the top three.
 
-## 检查
-
-```sh
-python3 tools/complab.py check 攻略名          # 不写名字就查全部在用的（--guides 目录）；作废的写名字或编号才查
-python3 tools/complab.py check --quick 攻略名  # 只要排名，不拿掉单张
-```
-
-第 9 回合 5 本把成型阵容发到手里，由往前试两回合的“高手”打到第 16 回合，和 5 篇参照攻略互打，也打实战前两名的阵容。看这几样：
-
-- **强度**在参照里排第几；第 11 回合才凑齐时还剩多少。
-- **每张卡拿掉**（换成第一张辅助）后变差多少：变差的才进核心，“差别在误差内”的放辅助。
-- **“不买辅助卡”强多少**：高手会把钱花在辅助卡上，写得多反而弱（法术海盗写 5 张比写 1 张低 15–21 点）。差得多就少写几张，和别的攻略比时用高的那个数。
-- **第 16 回合场上还剩谁**：引擎牌走光了的，要点里写清第几回合转型。
-- **刷齐核心**平均要几次刷新、实战里有几个人快凑齐过：强度是“凑齐以后”的，凑不凑得齐只有实战说了算。
-- **真人凑出大半核心后，对同回合真人阵容的胜率**：没有“高手”参与，人数够（3 人以上）时以它为准。两边差得多，多半是高手不会打，或引擎把某张牌算错了（“亡灵挤爆”推演 17%，真人第 14 回合 64%：古墓捣蛋鬼在战斗里给的永久属性打完就丢了）。
-
-**难成型和强不强分开看**：难度看刷新次数和“晚凑齐”，强度看成型以后的回合。后期才起来的阵容前几回合低是正常的，不因此淘汰。
-
-站位和留在手里的法术从“要点”读（“成型阵容：甲、乙×2”“某法术别用掉”），这两句要写准。引擎对某张卡的读法没有日志证据时，在攻略注释里写明按哪种读法、另一种读法下是多少。
-
-## 探索和改进
+## Checking
 
 ```sh
-python3 tools/complab.py explore 草稿.txt 种族...            # 找新配合，18 线程约 3 分钟
-python3 tools/complab.py improve 草稿.txt 攻略名或编号...    # 从一篇攻略自己的卡重新配，和原版同场比
+python3 tools/complab.py check 攻略名          # without a name, checks all in use (--guides dir); retired ones only by name or id
+python3 tools/complab.py check --quick 攻略名  # ranking only, without removing single cards
 ```
 
-`explore` 把两张一组的卡都发给规则机器人试，挑“合起来比单独强得多”、又不在现有攻略里的，逐张补成整套，再和参照互打。把“剧烈生长亡灵”从已知攻略里拿掉，它自己找到了同一个机制，所以方法有用。
+(`攻略名` is the guide's name.)
+
+On turn 9, at tier 5, the finished board is dealt into hand, and the "expert", which tries two turns ahead, plays it to turn 16, against 5 reference guides and against the boards of real top two. Look at these:
+
+- **Strength**: its rank among the references; how much remains when it is only assembled on turn 11.
+- **How much worse it gets with each card removed** (replaced by the first support card): only those that make it worse go into the core; those whose "difference is within the error" go into support.
+- **How much stronger "not buying support cards" is**: the expert spends money on support cards, so listing more makes it weaker (spell Pirates with 5 listed is 15–21 points below 1 listed). If the gap is large, list fewer, and use the higher number when comparing with other guides.
+- **Who is still on board on turn 16**: if the engine cards are all gone, state in `要点` (Tips) on which turn to pivot.
+- **How many refreshes on average to assemble the core, and how many people in real games nearly assembled it**: strength is "once assembled"; whether it can be assembled only real games can tell.
+- **The win rate of real players who assembled most of the core against real players' boards of the same turn**: no "expert" is involved, and with enough people (3 or more) this decides. When the two differ widely, mostly the expert cannot play it, or the engine computes some card wrong (“亡灵挤爆” is 17% in playouts and 64% for real players on turn 14: the permanent stats Catacomb Crasher gives in combat were thrown away after the fight).
+
+**Judge how hard to build and how strong separately**: difficulty by the number of refreshes and "assembled late", strength by the turns after it comes together. A board that only rises late is normally weak in the first few turns, and is not dropped for that.
+
+Positions and spells to keep in hand are read from `要点`, through the phrases “成型阵容：甲、乙×2” (finished board: A, B×2) and “某法术别用掉” (do not use up such-and-such spell), so write these two precisely. When the engine's reading of some card has no evidence from logs, state in the guide's comments which reading is used and what the result is under the other one.
+
+## Exploring and improving
 
 ```sh
-python3 tools/complab.py evolve 记录.json --minutes 15   # 给每个种族、三档难度各找一套最强的，4 线程；再跑就接着找
-python3 tools/complab.py judge 记录.json                 # 每格最好的两套交给“高手”，打搜索时没用过的真人阵容
-python3 tools/complab.py swaps 卡名...                   # 一套阵容里每张卡拿掉差多少、谁能顶替，约半分钟
+python3 tools/complab.py explore 草稿.txt 种族...            # find new synergies, about 3 minutes on 18 threads
+python3 tools/complab.py improve 草稿.txt 攻略名或编号...    # rebuild from a guide's own cards, and compare with the original under the same conditions
 ```
 
-想要不一样的机制：`evolve 记录.json --around 主角牌... --without 用滥的引擎牌...`，给每张主角牌各找一套最强的，禁掉的牌不许用。养大酒馆再吞、唤魔师双龙、裂地飓风元素就是禁掉决斗者、神殿守卫、机师、乐师、智者、提克迪奥斯以后找到的。试过不强、没收的：磁力枪骑士 21%、蛙鸣魔法师野兽 39%。
+(`草稿.txt` is a draft file, `种族` tribes, `攻略名或编号` guide names or ids.)
 
-`evolve` 按格子保留最好的（MAP-Elites，质量多样性搜索，1904.10656 用它给炉石配牌组），所以不会全变成同一套机械。从攻略和真人前四名的阵容起步，规则机器人打分，一分钟试两千多套，15 分钟以后几乎不再进步。规则机器人的分会被钻空子，要过了 `judge` 才算数。`swaps` 说明哪张是真核心：拿掉就变差、又没有谁顶得上。
+`explore` deals pairs of cards to the rule bot to try, picks those "much stronger together than alone" that are not in an existing guide, fills them out card by card into full boards, and plays them against the references. With “剧烈生长亡灵” (Tumultuous Growth Undead) removed from the known guides, it found the same mechanism by itself, so the method works.
 
-出来的是草稿，过一遍“检查”，写好核心、怎么过渡、什么时候转型，才算攻略。写之前看走成这套的真人场上还有谁：推演里死不了，靠自伤的草稿不会带还原伤害的牌（“自伤吞噬”每回合掉 10 血，走成的 12 个真人场上全有灵魂回溯者这类牌）。换掉了原篇招牌牌的不算改进版。
+```sh
+python3 tools/complab.py evolve 记录.json --minutes 15   # find the strongest board for each tribe and three difficulty levels, 4 threads; run again to carry on searching
+python3 tools/complab.py judge 记录.json                 # give the best two of each cell to the "expert", against real boards not used in the search
+python3 tools/complab.py swaps 卡名...                   # how much worse a board gets with each card removed, and who can replace it, about half a minute
+```
 
-## 写法
+(`记录.json` is the record file, `卡名` card names.)
 
-- 核心只写离不开的，前期过渡、成型后卖掉的写进“过渡”，成型写清几本、第几回合。
-- 改别人的攻略写成新版本，加 `基于`，放进 `guides/推演.txt`（CC0）。玩家自己的攻略文件不改内容：改了编号就变。
+For a different mechanism: `evolve 记录.json --around 主角牌... --without 用滥的引擎牌...` (lead cards, overused engine cards) finds the strongest board for each lead card, with the banned cards not allowed. 养大酒馆再吞 (grow the Tavern, then devour), 唤魔师双龙 (Evoker twin Dragons) and 裂地飓风元素 (a quake-and-hurricane Elemental comp) were found after banning Desert Duelist, Temple Keeper, Efficient Engineer, Eclectic Musician, Bloodfin Scholar and Tichondrius. Tried, not strong, not taken in: 磁力枪骑士 (a Magnetic comp) 21%, 蛙鸣魔法师野兽 (Ribbiting Magician Beasts) 39%.
 
-## 审查和去留
+`evolve` keeps the best per cell (MAP-Elites, quality-diversity search; 1904.10656 uses it to build Hearthstone decks), so everything does not turn into the same set of Mechs. It starts from the guides and the boards of real top four, the rule bot scores, it tries over two thousand boards a minute, and after 15 minutes it hardly improves. The rule bot's score gets exploited, and counts only once it passes `judge`. `swaps` shows which card is truly core: removing it makes the board worse and nothing fills in.
 
-1. `python -m tcai.audit`（在 `ai/` 里，`--guides 文件夹` 换一批，`--only 名字` 只看几篇）逐篇查：核心不到 2 张、大半退环境的（`guides.review`）不合格；再数真实对局里有几个人凑成过它、平均第几名。其余的疑点只提示。
-2. 最终看社区节点上的实战评级。
+What comes out is a draft; it is a guide only after going through "Checking" and writing down the core, how to get there and when to pivot. Before writing, see who real players who went this way still have on board: one cannot die in playouts, so a draft that relies on self-damage will not bring cards that rewind the damage (“自伤吞噬” (self-damage devour) loses 10 health every turn, and all 12 real players who built it had cards such as Soul Rewinder on board). One that swaps out the original's signature cards does not count as an improved version.
+
+## How to write one
+
+- Core holds only what cannot be done without; early cards and those sold once it comes together go into `过渡` (Early); for the finished board, state the tier and the turn.
+- A change to someone else's guide is written as a new version with `基于` added, and put in `guides/推演.txt` (CC0). Do not change the content of a player's own guide file: the id changes with it.
+
+## Review and retention
+
+1. `python -m tcai.audit` (in `ai/`; `--guides folder` for another set, `--only name` for just some) checks each one: fewer than 2 core cards, or mostly rotated out (`guides.review`), fails; then it counts how many people in real games assembled it and their average place. Other doubts are only pointed out.
+2. In the end, look at the rating from real games on the community node.

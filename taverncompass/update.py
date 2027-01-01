@@ -317,11 +317,13 @@ class Updater:
     def enabled(self) -> bool:
         return self.cfg.get("auto_update", True) and not (self.root / ".git").exists()
 
-    def _staged(self) -> str | None:
+    def _waiting(self) -> str | None:
+        """The release that waits to be applied."""
         v = _read(self.upd / "ready")
-        if v and version_key(v) > version_key(self.version) and (self.upd / v).is_dir():
-            return v
-        return current_runtime(self.root, "ready")
+        return v if v and version_key(v) > version_key(self.version) and (self.upd / v).is_dir() else None
+
+    def _staged(self) -> str | None:
+        return self._waiting() or current_runtime(self.root, "ready")
 
     def _bad(self) -> set[str]:
         try:
@@ -343,19 +345,22 @@ class Updater:
         time.sleep(FIRST_CHECK)
         while True:
             try:
-                if self.enabled and self.ready is None:
+                if self.enabled:
                     self.check()
             except Exception as e:  # never let an update problem touch the overlay
                 self._log(f"update check failed: {e!r}")
             time.sleep(EVERY)
 
     def trial_passed(self):
-        """This version and runtime have run long enough: the launcher keeps them."""
+        """This version and runtime have run long enough: the launcher keeps them. What waited and was passed over goes."""
         for p in (self.upd / "trial", self.root / RUNTIMES / "trial"):
             try:
                 p.unlink()
             except OSError:
                 pass
+        for p in self.upd.glob("[0-9]*.[0-9]*"):
+            if version_key(p.name) <= version_key(self.version):
+                shutil.rmtree(p, ignore_errors=True)
 
     def _fetch_net(self, rel: dict, base: str, folder: Path):
         self.upd.mkdir(exist_ok=True)
@@ -371,9 +376,9 @@ class Updater:
         self._log(f"release {rel['version']} staged")
 
     def check(self) -> str | None:
-        """Look for a newer release, or the runtime or network a release names, and stage it; returns the
-        version or runtime staged."""
-        bad = self._bad()
+        """Look for a release newer than the one in use and the one that waits (Hearthstone may stay closed for days), or the
+        runtime or network a release names, and stage it; returns the version or runtime staged."""
+        bad, waiting = self._bad(), self._waiting()
         for murl, base in sources(nodes(self.cfg)):
             try:
                 rel = manifest_body(json.loads(fetch(murl, 1 << 16, self.version, ASK)))
@@ -385,7 +390,7 @@ class Updater:
                 rel = for_mac(rel)
             if rel is None:
                 continue
-            newer = version_key(rel["version"]) > version_key(self.version) and rel["version"] not in bad
+            newer = version_key(rel["version"]) > version_key(waiting or self.version) and rel["version"] not in bad
             rid = rel.get("runtime")
             if self.runtimes and rid and rid not in (current_runtime(self.root), current_runtime(self.root, "ready")) \
                     and rid not in self._bad_runtimes():
@@ -449,7 +454,7 @@ def main() -> int:
     log = file_log(APP_DIR / "update.log")
     try:
         u = Updater(load_config(), log=log)
-        if u.enabled and u.ready is None:
+        if u.enabled:
             u.check()
     except Exception as e:  # nothing to show it to: the log
         log(f"update check failed: {e!r}")

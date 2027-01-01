@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 使用说明 · Manual
+    url: https://github.com/lihan3238/TavernCompass/blob/main/docs/manual.md
+    about: 设置、卸载、没有日志、Mac 打不开，先看这里。 Settings, uninstalling, a missing log, opening it on a Mac.
+  - name: 攻略 · Comp guides
+    url: https://bg.lihan3238.com
+    about: 在社区站上发布和改进攻略，不用开 issue。 Publish and improve guides on the community site.

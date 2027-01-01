@@ -1,7 +1,7 @@
 """How strong the real seats must be drawn so that the opponents still in the game are as strong, turn by
 turn, as those real games met.
 
-    python -m tcai.calibrate NET [--human DIR]
+    python -m tcai.calibrate NET [--human DIR]      DIR: samples (tcai.human) or a test set (tcai.testset)
 
 lobbies.met gives each seat a rank among the boards met on a turn. Those boards are already of players
 who lived to that turn, and in the arena the weak seats go out first as well: drawn evenly, the
@@ -90,6 +90,8 @@ def main():
     file = Path(args.human) / "bend.json"
     out = {}
     for part, lines in zip(("train", "held"), real_boards(args.human)):
+        if not lines:  # a test set has none to train on
+            continue
         print(part)
         out[part] = bent(lines, {} if args.fresh or not file.exists() else bend_of(args.human, part), net, fn, L, args)
     file.write_text(json.dumps(out))

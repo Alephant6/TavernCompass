@@ -1,0 +1,22 @@
+name: 这一步建议不对 · Bad play advice
+description: 出牌建议打错了 · The play advice made a wrong move
+labels: [advice]
+body:
+  - type: markdown
+    attributes:
+      value: 说得清局面的，会做成考题，下一版网络拿它来考。 A case told clearly becomes a test for the next network.
+  - type: textarea
+    id: position
+    attributes:
+      label: 局面 · The position
+      description: 第几回合、几本、几枚铸币、本局种族、场上、手里、商店。文字就行，截图请遮住名字。 Turn, tier, Gold, tribes, board, hand, tavern. Text will do.
+    validations: {required: true}
+  - type: textarea
+    id: moves
+    attributes:
+      label: 它建议什么，你觉得该怎么打，为什么 · What it advised, what you would do, and why
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes:
+      label: 版本 · Version

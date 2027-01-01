@@ -149,6 +149,29 @@ class UnpackTest(unittest.TestCase):
             self.assertFalse(update.Updater({}, root=root).enabled)
             self.assertFalse(update.Updater({"auto_update": False}, root=root).enabled)
 
+    def test_a_newer_release_takes_the_place_of_one_that_waits(self):
+        serve = {}
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "BUILD").write_text("20261216.0000")
+
+            def fetch(url, limit, version, timeout=30):
+                return serve[url.rsplit("/", 1)[1]]
+
+            def release(v):
+                serve[f"TavernCompass-{v}-update.zip"] = release_zip(v)
+                serve["latest.json"] = json.dumps(manifest(v, release_zip(v))).encode()
+            with mock.patch.object(update, "fetch", fetch), mock.patch.object(update, "RELEASE_KEYS", (KEY,)):
+                release("20261217.0100")
+                self.assertEqual(update.Updater({}, root=root).check(), "20261217.0100")
+                self.assertIsNone(update.Updater({}, root=root).check())  # not again
+                release("20261220.0100")
+                u = update.Updater({}, root=root)
+                self.assertEqual((u.ready, u.check(), u.ready), ("20261217.0100", "20261220.0100", "20261220.0100"))
+            (root / "BUILD").write_text("20261220.0100")  # applied
+            update.Updater({}, root=root).trial_passed()
+            self.assertEqual([p.name for p in (root / ".update").iterdir() if p.is_dir()], [])
+
 
 class NetworkUpdateTest(unittest.TestCase):
     """The advisor's network is many times the program: it is fetched when it is another one, and goes with its version."""

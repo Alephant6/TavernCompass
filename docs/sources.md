@@ -1,20 +1,20 @@
-# 参考项目和数据来源
+# Projects we learn from, and data sources
 
-参考项目浅克隆到临时目录读，不放进本仓库，不运行里面的代码，不照抄无许可或 GPL 的代码。
+Clone them shallowly into a temporary folder and read them there. They do not enter this repository, their code is not run, and code without a licence or under the GPL is not copied.
 
-| 项目 | 许可 | 用来 |
+| Project | Licence | Used for |
 | --- | --- | --- |
-| Firestone（Zero-to-Heroes/firestone） | 无 | 只读思路 |
-| `@firestone-hs/simulate-bgs-battle`；HDT 和 HSTracker 的官方仓库 | 保留所有权利 | 只读思路 |
-| cinder-hs、bg-sim、tavern-ledger | GPL/AGPL | 只读思路 |
-| hs-game-converter-csharp-port（Firestone 的日志转事件层） | MIT | 日志事件 |
-| jbzdarkid/Hearthstone-Deck-Tracker（v1.60.7）、Archer222arc/HSTracker（v3.7.1）、BubbleCal/HSTracker | MIT | HDT、HSTracker 改许可以前的样子 |
-| kumatch/hsbg-kifu | MIT | 日志字段（它 `docs/` 里的 `log-schema.md`） |
-| python-hearthstone、hslog | MIT | 日志解析的对照 |
-| AutoTavern（MCG-NJU） | MIT | 引擎的来源（`engine/README.md`），训练的做法 |
-| Zero-to-Heroes/unity-spy-.net4.5 | MIT | 读内存 |
-| HearthSim/hsreplay-test-data | CC0 | 真实对局的回放（带全部标签）：双人的两份夹具由它转成 |
+| Firestone (Zero-to-Heroes/firestone) | none | ideas only |
+| `@firestone-hs/simulate-bgs-battle`; the official repositories of HDT and HSTracker | all rights reserved | ideas only |
+| cinder-hs, bg-sim, tavern-ledger | GPL/AGPL | ideas only |
+| hs-game-converter-csharp-port (turns the log into events for Firestone) | MIT | events in the log |
+| jbzdarkid/Hearthstone-Deck-Tracker (v1.60.7), Archer222arc/HSTracker (v3.7.1), BubbleCal/HSTracker | MIT | HDT and HSTracker as they were before they changed their licence |
+| kumatch/hsbg-kifu | MIT | fields of the log (`log-schema.md` in its `docs/`) |
+| python-hearthstone, hslog | MIT | a second opinion on parsing the log |
+| AutoTavern (MCG-NJU) | MIT | where the engine comes from (`engine/README.md`); how to train |
+| Zero-to-Heroes/unity-spy-.net4.5 | MIT | reading memory |
+| HearthSim/hsreplay-test-data | CC0 | replays of real games with every tag: the two Duos fixtures were made from it |
 
-- **读内存**：`memory.OFF` 是 unity-spy 的 `MonoLibraryOffsets.cs` 里 Unity 6000.3 x64 那一组。炉石升级 Unity 后位置会自己找（`docs/log-rules.md` 的“内存”）；连这也读不到时（`error.log` 里有 `reading game memory`）照它更新，字段名和路径看 `UnitySpy.HearthstoneLib`。
-- **卡牌数据**来自 HearthstoneJSON 和 hsdata（分工见 [patches.md](patches.md)），版权归暴雪。卡池份数按 hearthstone.wiki.gg。
-- **统计**：HSReplay 和 Firestone 的数据（static.zerotoheroes.com）要书面许可，炉石盒子没有接口，都不用。
+- **Reading memory**: `memory.OFF` is the set for Unity 6000.3 x64 in unity-spy's `MonoLibraryOffsets.cs`. When Hearthstone moves to another Unity, the places are found again by themselves (`docs/log-rules.md`, on memory). If that fails too (`reading game memory` in `error.log`), update from there; names and paths of fields are in `UnitySpy.HearthstoneLib`.
+- **Card data** comes from HearthstoneJSON and hsdata (which does what: [patches.md](patches.md)) and is Blizzard's. Copies in the pool follow hearthstone.wiki.gg.
+- **Statistics**: HSReplay's and Firestone's (static.zerotoheroes.com) need written permission, and 炉石盒子 (NetEase's companion app) has no interface. None are used.

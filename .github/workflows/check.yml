@@ -1,0 +1,35 @@
+# What tools/check.sh runs here, on GitHub's machines, for every pull request and every push to main. The checks against real games
+# need the maintainers' games and run on their side before anything is pushed.
+name: check
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            engine/target
+            sim/target
+            ai/arena/target
+            tools/complab/target
+          key: cargo-${{ hashFiles('**/Cargo.lock') }}
+      - run: sudo apt-get update -q && sudo apt-get install -yq python3-tk xvfb
+      - run: pip install pyflakes numpy && uv venv -q node/.venv && uv pip install -q -p node/.venv -r node/requirements-dev.txt
+      - run: corepack enable && cd node/web && pnpm install --frozen-lockfile
+      - run: xvfb-run -a tools/check.sh ${{ github.event.pull_request.base.sha || github.event.before }}

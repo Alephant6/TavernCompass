@@ -1,29 +1,29 @@
-# 远程开发脚本
+# Remote development scripts
 
-这些脚本给在 Linux 或 WSL（Windows 上的 Linux 子系统）里开发、在另一台 Windows 电脑上打游戏的人用。它们通过 SSH 部署和检查浮窗。
+These scripts are for people who develop on Linux or WSL and play on another Windows computer. They deploy and check the overlay over SSH.
 
-先在 Windows 上开启 OpenSSH 服务器（Windows 自带的远程登录服务），在 `~/.ssh/config` 里给它起一个别名，再设置环境变量：
+First enable OpenSSH Server on Windows (the remote login service that comes with Windows), give it an alias in `~/.ssh/config`, then set the environment variable:
 
 ```sh
-export TC_HOST=我的游戏电脑   # ssh 别名
-export TC_HOST=local          # 或者：就在运行这个 WSL 的 Windows 上打（不走 SSH）
+export TC_HOST=我的游戏电脑   # ssh alias (the placeholder means "my gaming PC")
+export TC_HOST=local          # or: you play on the very Windows that runs this WSL (no SSH)
 ```
 
-| 脚本 | 作用 |
+| Script | What it does |
 | --- | --- |
-| `deploy.sh [--restart] [--now]` | 把程序装到那边的 `%USERPROFILE%\TavernCompass`：先整包传到旁边（`.next`），齐了再改名换上，传一半断了旧的还在。正在打对局时拒绝，除非加 `--now`。`bgsim.exe` 和网络只在变了时才传。加 `--restart` 会在桌面会话里重启浮窗（用一个计划任务 `TavernCompass`）：计划任务启动的是等待进程，炉石开着时它马上带着同样的参数（`--trace`）拉起浮窗，并把自己连同参数登记为开机启动 |
-| `watch.sh` | 每 20 秒检查一次，每有变化打一行：开局、结束（附 HDT 的名次）、`error.log` 增长、浮窗、等待进程或炉石的进程起停（浮窗在炉石关掉 20 秒后退出，炉石再开时回来） |
-| `postgame.sh` | 一局结束后，取回日志、HDT 结果和浮窗的 trace，比较本程序、hslog（HearthSim 的日志解析库，用作对照）和 HDT 给出的名次、英雄和终局阵容，再评估模拟准确率；每局的商店抽牌累积到 `~/.local/share/taverncompass/pool-draws.jsonl`，用 `tools/pooleval.py` 检验刷新概率 |
-| `ps.sh 脚本.ps1` | 在那边运行一个 PowerShell 脚本 |
-| `local.sh` | `TC_HOST=local` 时由上面的脚本载入：不走 SSH，直接调用本机 Windows 的程序 |
-| `playing.ps1`、`swap.ps1`、`restart.ps1`、`status.ps1`、`extract.py` | 在 Windows 上运行的部分：看是不是在打对局、换上新的、重启浮窗、给 `watch.sh` 的一行状态、把最新 `Power.log` 的 GameState 行压缩取回 |
+| `deploy.sh [--restart] [--now]` | Installs the program to `%USERPROFILE%\TavernCompass` over there: the whole package is first sent alongside (`.next`) and renamed into place once complete, so if the transfer breaks halfway the old one is still there. Refuses while a game is being played, unless `--now` is added. `bgsim.exe` and the network are sent only when changed. With `--restart` it restarts the overlay in the desktop session (using a scheduled task `TavernCompass`): the scheduled task starts the waiting process, which, if Hearthstone is open, immediately launches the overlay with the same arguments (`--trace`) and registers itself with those arguments to start at boot |
+| `watch.sh` | Checks every 20 seconds and prints one line per change: game start, end (with HDT's place), growth of `error.log`, starts and stops of the overlay, the waiting process or the Hearthstone process (the overlay exits 20 seconds after Hearthstone closes and comes back when Hearthstone opens again) |
+| `postgame.sh` | After a game, fetches the log, the HDT result and the overlay's trace, compares the place, hero and final board given by this program, hslog (HearthSim's log parsing library, used as a reference) and HDT, then evaluates simulation accuracy; each game's shop draws accumulate in `~/.local/share/taverncompass/pool-draws.jsonl`, and `tools/pooleval.py` checks the refresh odds against them |
+| `ps.sh script.ps1` | Runs a PowerShell script over there |
+| `local.sh` | Loaded by the scripts above when `TC_HOST=local`: no SSH, calls this machine's Windows programs directly |
+| `playing.ps1`, `swap.ps1`, `restart.ps1`, `status.ps1`, `extract.py` | The parts that run on Windows: see whether a game is being played, swap in the new one, restart the overlay, one status line for `watch.sh`, fetch the compressed GameState lines of the newest `Power.log` |
 
-`postgame.sh` 用到的对照环境：
+The reference environment `postgame.sh` uses:
 
 ```sh
 uv venv .venv-oracle && uv pip install --python .venv-oracle/bin/python hslog==1.20.0 hearthstone==9.24.0
 ```
 
-**看一局打得对不对**：hslog 的名次读的是同一个标签，不算独立；HDT 没开时没有真值，出局时排行榜 1–8 应互不冲突。`tools/review.py` 看按住了几场战斗、有没有超时，`tools/simeval.py` 看模拟准不准，`tools/followed.py` 看照建议打的对局名次。
+**Checking whether a game was played right**: hslog reads the place from the same tag, so it is not independent; when HDT is not open there is no ground truth, and on elimination the leaderboard's 1–8 should not conflict. `tools/review.py` shows how many fights were held and whether any timed out, `tools/simeval.py` how accurate the simulation is, `tools/followed.py` the placement in games played by following the advice.
 
-只在不打对局时重启浮窗：重启会从头重读当前日志，不会丢数据，但画面会闪。
+Restart the overlay only when no game is being played: a restart rereads the current log from the start and loses no data, but the screen flickers.

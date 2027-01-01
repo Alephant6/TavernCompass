@@ -1,0 +1,25 @@
+name: 出错了 · Something is broken
+description: 浮窗不出来、显示不对、崩溃 · The overlay does not show, shows something wrong, or crashes
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "**不要贴 `Power.log`**，里面有你的 BattleTag；截图里的玩家名字也请遮住。 **Never attach `Power.log`**, and cover names in screenshots."
+  - type: textarea
+    id: what
+    attributes:
+      label: 怎么了 · What happened
+      description: 第几回合、当时在做什么、你觉得应该怎样。 Which turn, what you were doing, what you expected.
+    validations: {required: true}
+  - type: textarea
+    id: log
+    attributes:
+      label: error.log
+      description: "Windows: `%APPDATA%\\TavernCompass\\error.log`；Mac: `~/Library/Application Support/TavernCompass/error.log`"
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: 版本、系统、服务器 · Version, system, region
+      placeholder: 0.9.0, Windows 11, 国服 / global
+    validations: {required: true}

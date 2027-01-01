@@ -1,55 +1,81 @@
-# 发布、自动更新和启动
+# Releases, automatic updates and starting
 
-改 `tools/ship.py`、`tools/release.py`、`tools/runtime.py`、`tools/boot.py`、`tools/macapp.py`、`tools/macboot.py`、`TavernCompass.pyw`、`update.py`、`follow.py` 之前读。
+Read the first three sections before a release. Read all of it before changing `tools/ship.py`, `tools/release.py`, `tools/runtime.py`, `tools/boot.py`, `tools/macapp.py`, `tools/macboot.py`, `TavernCompass.pyw`, `update.py` or `follow.py`.
 
-## 一条命令做完
+## One command each
 
-往外送东西的命令都一样：先查完所有该查的，再用不可拆的一步生效，最后看一眼送到的对不对。失败了什么都没变，原样再跑一次就行。加新的也照这样写。
+Every command that sends something out works alike: it checks all there is to check, takes effect in one step that cannot be half done, and then looks at the result as a stranger would. After a failure nothing has changed, and the same command can be run again. Write new ones the same way.
 
-| 命令 | 先查 | 生效的那一步 |
+| Command | Checks | The step that takes effect |
 | --- | --- | --- |
-| `tools/ship.py public "英文摘要"` | 都提交了；没有私密词；没有冲掉别人合并的改动；`tools/check.sh` 过了 | 一次推送，公开的 `main` 多一个提交 |
-| `tools/ship.py release "英文摘要"` | 同上；六个包能装、签名对 | 同上，再把草稿发布转成正式的：包都传完了别人才看得见 |
-| `tools/ship.py net 文件夹 仓库 版本` | 文件齐；没有私密词；这个版本号没用过 | Hugging Face（发布模型的网站）上的一次提交，再打标签 |
-| `tools/remote/deploy.sh --restart` | 没有在打对局；包完整到了旁边的文件夹 | 改名换上，中途失败就改回去 |
+| `tools/ship.py public "TITLE"` | everything is committed; the title is one line of English of up to 100 characters; no private words; nothing merged from others is washed away; `tools/check.sh` passes | one push: the public `main` gets one commit |
+| `tools/ship.py release` | the same; both changelogs agree, and their number has not been released; the six packages install and the signature holds | the same, then a draft release is turned into a real one: nobody sees it before every package is there |
+| `tools/ship.py net FOLDER REPO VERSION` | no file is missing; no private words; the version is unused | one commit on Hugging Face, then a tag |
+| `tools/ship.py data FOLDER REPO VERSION` | the same | the same, to a dataset repository |
+| `tools/remote/deploy.sh --restart` | no game is being played; the package has arrived whole in a folder beside | renamed into place, and back again if that fails |
 
-`tools/ship.py --dry-run ...` 只查，不送。**私密词**（机器名、内网地址、代理、邮箱、家目录）从 `~/.ssh/config`、Git 设置和 `AGENTS.local.md` 现读，仓库里不存清单。
+`tools/ship.py --dry-run ...` only checks; for `release` it prints the whole text of the page. **Private words** (names of machines, internal addresses, proxies, the mail address, the home folder) are read at that moment from `~/.ssh/config`, Git's settings, `AGENTS.local.md` and `local/`; the repository holds no list of them.
 
-## 打包
+## Making a release
 
-- `tools/release.py` 用已提交的文件打包并签名（私钥不进仓库，公钥在 `update.RELEASE_KEYS`），出六个包：只有程序的更新包；出牌网络（`-net-<指纹>.zip`）；给新玩家的完整包，两样都有，再加 Windows Python `runtime/<编号>/` 和 `酒馆罗盘.exe`；社区站的程序（`-node.zip`）；Mac 的更新包和完整包（见下）。发布的 exe 旁边放 `NOTICE.txt`（MIT 许可要求）。
-- **网络单独一个包**：它约 35 MB，程序约 3 MB。清单写着网络的指纹（`net.holds`），浮窗手里的不是这一个才去下，下不到就这一版也不换；和程序一起换、一起退回，因为网络和 `bgsim` 的输入由同一份代码定。发布时没有 `ai/advisor.safetensors`，已装的浮窗保留原来的。
-- `酒馆罗盘.exe` 是运行环境里 Python 官方签名的 `pythonw.exe` 的副本，不要换成自己编译的：没签名会被 SmartScreen（Windows 的下载拦截）拦。
-- 部署的副本（`tools/remote/deploy.sh`）写入当时的 `BUILD` 并清掉 `.update`，不动 `runtime/`：和玩家一样从发布页取运行环境。
+1. **Write the changelog**: `## 0.9.1（date）` at the top of `CHANGELOG.md` and `## 0.9.1 (date)` in `CHANGELOG.en.md`, with as many points in each. Say what players will notice, a sentence a point, not how it was done; where somebody reported or made it, give the number and their name. The page's text is taken from here.
+2. **Choose the number**: fixes only, the last place; a new feature or another network, the middle one; for `1.0.0` see the next section.
+3. **Use it first**: install it on the maintainer's Windows and play a whole game; `error.log` stays empty.
+4. `tools/ship.py release`. Then look at the page, and at whether an installed overlay has changed over.
 
-## Mac 版
+At most one release a day; collect changes. Exceptions: it does not start, the advice is gone, a risk of bans.
 
-在 Linux 上一起打包（`tools/macapp.py`）：Rust 自带的链接器交叉编译 `bgsim`，`rcodesign`（开源的苹果签名工具）签名。要 `uv` 能找到 Python 3.14（用来编译 `.pyc`）。
+Players see `0.9.1`; machines compare the moment of packaging (`BUILD`, the tag `v20270102.0100`). Installed overlays find their download by that tag, so its form cannot change.
 
-- **`.app` 装好就不再变**，变了签名就坏：里面是 Python 和一份初始程序。真正跑的程序在 `~/Library/Application Support/TavernCompass/program`，由 `tools/macboot.py` 放过去；更新、试用、回退和 Windows 走同一套。下载了更新的 `.app`，里面的程序也当一次更新装。
-- **清单里是单独的 `mac` 一项**，不往 Windows 的更新包里加东西（下一节第一条）。Python 不随更新换：要换时把清单的 `python` 提上去，Mac 用户要重新下载。
-- **只有临时签名**（ad-hoc，不花钱的那种）：苹果的证书要年费。所以第一次要用户在系统设置里点“仍要打开”。没拖进“应用程序”就打开时，macOS 运行的是一份临时副本，登录启动会指向一个很快消失的路径，所以只提示、不启动。
-- **浮窗要用 `open -n` 起**，不能由等待进程直接起：作为子进程，系统让它的定时器迟到（50 毫秒变成约 90），每个窗口第一次显示要卡半秒；从 ssh 起的还会连同 `bgsim` 一起放到慢核上，在那里量速度不准。
-- **试一试**：`tools/macapp.py 输出目录` 用工作区打一个包，`tar` 过去打开。改界面先看 `taverncompass/mac.py` 开头和 `docs/overlay.md` 的“Mac”。
+## When it is called 1.0
 
-## 为已装的浮窗保留
+`1.0.0` comes out, without "beta" in its title, when all of these hold. The bars were set on 2027-01-02, before the results; write down a reason before changing one.
 
-项目不向前兼容，这里是例外，不要当兼容代码删：
+| Gate | Bar | Now |
+| --- | --- | --- |
+| Not short-sighted | at least 100 real games that followed the advice (`tools/followed.py`): first place in 45% or more, mean place 2.5 or better. First places count because over 80% of the places it loses are lost after turn 12 | 20 games, 30% first, mean 2.45 (the network before) |
+| More than one way to play | where Mechs are in the lobby, at most half of the boards end as Mechs (`leaning` in the new exam); people with the overlay do so in 49% (246 games) | 87–88% |
+| Steady | two weeks in a row without a fault that had to be mended the same day | not yet counted |
+| Keeps up | one big patch followed: rules and network replaced within two days of its going live | balance patches only |
+| For everyone | somebody has confirmed it on the global servers; the manual matches the interface in both languages | manual yes, global servers no |
 
-- 更新包只能有已装的版本的 `update.TOP` 认的顶层项。
-- 社区站在 `/release/` 下镜像发布（`update.MIRROR`），这个地址不再改。哪些版本还在用，看公共节点的 `python -m compassnode versions`。
-- 替换、换运行环境、回滚都由 `TavernCompass.pyw` 在导入本包之前做，所以它只用标准库，不导入本包。
+On the same day Hugging Face gets the generation it surpassed and the test set used until then ([ai/process.md](../ai/process.md#publishing-and-release)).
 
-## 社区站的自动更新
+## Packaging
 
-浮窗和社区站用同一次发布，版本总是对得上，所以改了 `node/` 也要发布。社区站怎么换、怎么退回见 `node/run.py`，给站长看的说明在 [node/README.md](../node/README.md)。
+- `tools/release.py` packs and signs the committed files (the private key is in no repository, the public one in `update.RELEASE_KEYS`) into six packages: the update, program only; the play network (`-net-<fingerprint>.zip`); the full package for new players, which has both and the Windows Python in `runtime/<number>/` and `酒馆罗盘.exe`; the community node (`-node.zip`); the Mac's update and full package (below). `NOTICE.txt` lies beside the exe, as the MIT licence asks.
+- **The network is a package of its own**: about 35 MB against 3 MB for the program. The manifest names its fingerprint (`net.holds`); an overlay downloads it only if it holds another one, and if it cannot get it, does not take this version at all. The two change and go back together, because one set of code decides what both the network and `bgsim` take as input. Released without `ai/advisor.safetensors`, installed overlays keep the one they have.
+- `酒馆罗盘.exe` is a copy of `pythonw.exe` from the runtime, signed by Python. Do not replace it with one we compile: unsigned, SmartScreen would block it.
+- A deployed copy (`tools/remote/deploy.sh`) gets the current `BUILD` and loses its `.update`; `runtime/` is left alone, and comes from the release page as it does for players.
 
-- `run.py` 在镜像里，自己不会更新：它只用标准库，只靠这几样东西认程序：`BUILD`、`compassnode.app:app`、`taverncompass.commons.store.FORMAT`、`/healthz`。这几样要一直在。
-- **换数据库格式（`store.FORMAT`）的那次发布**，要带 `python -m compassnode convert 旧文件 新文件`，只管从上一个格式转过来（上次的写法在 Git 历史里：`git log -- node/compassnode/convert.py`）。没有它，所有社区站都会退回旧版。发布前拿公共社区站的数据库副本试转一次；所有站都换过去以后就删掉。
-- 镜像的 `BUILD` 是构建时刻，所以从 `main` 构建的镜像比之前的发布新，不会被换回旧的。
+## The Mac version
 
-## 随炉石开关
+Packed on Linux along with the rest (`tools/macapp.py`): Rust's own linker cross-compiles `bgsim`, `rcodesign` signs. `uv` must find a Python 3.14, to compile the `.pyc`.
 
-用户要求：双击和开机启动的都是等待进程（`TavernCompass.pyw` 的 `Waiter`），炉石出现时它拉起浮窗，炉石消失 20 秒后浮窗退出（`follow.py`）。所以 `watch.sh` 里浮窗进程跟着炉石起停是正常的。
+- **The `.app` never changes once installed**, or its signature breaks: it holds Python and a first copy of the program. What runs is in `~/Library/Application Support/TavernCompass/program`, put there by `tools/macboot.py`; updating, trying out and going back work as on Windows. The program inside a newer `.app` is installed as an update too.
+- **It has an entry of its own in the manifest, `mac`**; nothing is added to the Windows update (first point of the next section). Python does not change with an update: to change it, raise `python` in the manifest, and Mac users download again.
+- **The signature is ad hoc**, the kind that costs nothing: Apple's certificate has a yearly fee. So on first start the user has to choose "Open Anyway" in System Settings. Opened without being moved to Applications, macOS runs a temporary copy, and starting at login would point to a path that soon vanishes; so it only says so and does not start.
+- **Start the overlay with `open -n`**, not directly from the waiting process: as its child, the system delays its timers (50 ms become about 90) and every window takes half a second to show for the first time. Started over ssh, it and `bgsim` are put on the slow cores as well, so speed cannot be measured there.
+- **To try it**: `tools/macapp.py FOLDER` packs the working tree; send it over with `tar` and open it. Before changing the interface read the top of `taverncompass/mac.py` and what `docs/overlay.md` says about the Mac.
 
-开机启动项（`HKCU\...\Run` 的 `TavernCompass`，Mac 上是 `~/Library/LaunchAgents` 里的一个文件）是本程序在自己的两个目录和炉石日志设置之外唯一写的地方。
+## Kept for installed overlays
+
+The project has no backward compatibility. This is the exception; do not remove it as compatibility code:
+
+- An update may only hold top-level names that the installed version's `update.TOP` knows.
+- Community nodes mirror releases under `/release/` (`update.MIRROR`), and that address stays. Which versions are still in use: `python -m compassnode versions` on the public node.
+- Replacing, changing the runtime and going back are done by `TavernCompass.pyw` before it imports this package, so it uses the standard library only.
+
+## How community nodes update
+
+Overlay and node come from the same release and always match, so a change in `node/` needs a release too. How a node changes over and goes back is in `node/run.py`; what its owner needs to know is in [node/README.md](../node/README.md).
+
+- `run.py` is in the image and does not update itself. It uses the standard library only and knows the program by these: `BUILD`, `compassnode.app:app`, `taverncompass.commons.store.FORMAT`, `/healthz`. They have to stay.
+- **A release that changes the database's format (`store.FORMAT`)** must bring `python -m compassnode convert OLD NEW`, from the last format only (the last one written is in Git: `git log -- node/compassnode/convert.py`). Without it every node falls back to the old version. Try it on a copy of the public node's database before the release, and delete it once all nodes have changed over.
+- The image's `BUILD` is the moment it was built, so an image built from `main` is newer than the releases before it and is not replaced by an old one.
+
+## Starting and stopping with Hearthstone
+
+Asked for by the user: a double click and the start at login both run the waiting process (`Waiter` in `TavernCompass.pyw`). It starts the overlay when Hearthstone appears, and the overlay ends 20 seconds after Hearthstone is gone (`follow.py`). So it is normal in `watch.sh` that the overlay's process comes and goes with Hearthstone.
+
+The entry for the start at login (`TavernCompass` under `HKCU\...\Run`; on the Mac a file in `~/Library/LaunchAgents`) is the only thing the program writes outside its own two folders and Hearthstone's log settings.

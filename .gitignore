@@ -34,6 +34,7 @@ Power*.log.gz
 
 # Personal agent and editor settings
 AGENTS.local.md
+/local/
 CLAUDE.local.md
 .claude/settings.local.json
 .playwright-mcp/

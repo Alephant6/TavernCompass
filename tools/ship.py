@@ -3,8 +3,10 @@
 then what arrived is looked at as a stranger sees it. A command that failed may simply be given again.
 
   tools/ship.py public MESSAGE              what is committed, to the public repository's main, as one commit
-  tools/ship.py release MESSAGE             the same, and a signed release of it, which overlays and nodes update to (tools/release.py)
+  tools/ship.py release                     the same, and a signed release of it, which overlays and nodes update to (tools/release.py),
+                                            by the number and with the notes of the newest section of CHANGELOG.md and CHANGELOG.en.md
   tools/ship.py net FOLDER REPO VERSION     a network as tcai.hub `give` lays it out, to Hugging Face, under a tag that never moves
+  tools/ship.py data FOLDER REPO VERSION    a dataset, likewise: a test set that is no longer in use (tcai.testset)
       --dry-run                             the checks alone
 
 `master` itself is never pushed: its history names machines and networks. The public branch has one commit for each time this ran,
@@ -28,7 +30,8 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
 
 REPO = "lihan3238/TavernCompass"
 WHO = {"NAME": "lihan3238", "EMAIL": "140466644+lihan3238@users.noreply.github.com"}
-MODELS = "TavernCompass"  # on Hugging Face
+HUB = "TavernCompass"  # on Hugging Face
+TITLE = 100  # characters of a public commit's message: the rest is for the changelog
 SECRET = r"BEGIN [A-Z ]*PRIVATE KEY|\b(hf|ghp|gho)_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}"
 
 
@@ -38,14 +41,14 @@ def git(*args: str, **kw) -> str:
 
 def private() -> re.Pattern:
     """What only we know: the machines of ~/.ssh/config, this home folder, our own mail address, and the addresses and proxies in
-    AGENTS.local.md. Read where they stand, so that no list of them has to be kept, or could be published."""
+    AGENTS.local.md and local/. Read where they stand, so that no list of them has to be kept, or could be published."""
     words = {str(Path.home()), git("config", "user.email")}
-    notes, ssh = ROOT / "AGENTS.local.md", Path.home() / ".ssh/config"
+    ssh = Path.home() / ".ssh/config"
     if ssh.is_file():
         hosts = [h for line in re.findall(r"(?im)^\s*Host\s+(.+)$", ssh.read_text()) for h in line.split()]
         words.update(h for h in hosts if len(h) > 3 and not re.search(r"[*?!]|github|gitlab|huggingface", h))
-    if notes.is_file():
-        text = notes.read_text(encoding="utf-8")
+    for notes in (ROOT / "AGENTS.local.md", *(ROOT / "local").glob("*.md")):
+        text = notes.read_text(encoding="utf-8") if notes.is_file() else ""
         words.update(x for x in re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", text) if not x.startswith(("127.", "0.")))
         words.update(re.findall(r"127\.0\.0\.1:1\d{4}\b", text))
     return re.compile("|".join([*(rf"(?<![\w-]){re.escape(w)}(?![\w-])" for w in sorted(words)), SECRET]))
@@ -109,22 +112,61 @@ def push(there: str, message: str) -> str:
     return new
 
 
-def release(message: str, dry: bool) -> None:
+def newest(changelog: str) -> tuple[str, str]:
+    """The number of a changelog's first section, and what it says."""
+    m = re.search(r"^## (\d+\.\d+\.\d+)[^\n]*\n(.*?)(?=^## |\Z)", changelog, re.M | re.S)
+    if not m or not m[2].strip():
+        raise SystemExit("the changelog's first section is no `## 1.2.3` with something under it")
+    return m[1], m[2].strip()
+
+
+def notes() -> tuple[str, str]:
+    """The release's number and its text, in both languages."""
+    (number, zh), (same, en) = (newest((ROOT / f).read_text(encoding="utf-8")) for f in ("CHANGELOG.md", "CHANGELOG.en.md"))
+    if number != same or zh.count("\n- ") != en.count("\n- "):
+        raise SystemExit(f"CHANGELOG.md says {number} and CHANGELOG.en.md {same}, or one has more points than the other")
+    return number, f"{zh}\n\n---\n\n{en}"
+
+
+def page(text: str, version: str) -> str:
+    """What the release's page says: what is new, and which of the files is for whom."""
+    at = f"https://github.com/{REPO}/releases/download/v{version}/TavernCompass-{version}"
+    return f"""{text}
+
+---
+
+| 新装 · New install | |
+| --- | --- |
+| Windows | [TavernCompass-{version}.zip]({at}.zip) |
+| Mac (M 系列 · Apple silicon) | [TavernCompass-{version}-mac.zip]({at}-mac.zip) |
+
+已装的会自动更新；其余文件是给自动更新和社区站用的。`latest.json` 有签名，写着每个包的 SHA-256。
+Installed overlays update by themselves; the other files are for that and for community sites. `latest.json` is signed and holds the SHA-256 of each.
+"""
+
+
+def release(dry: bool) -> None:
     import release as builder
     from taverncompass import update
+    number, text = notes()
+    title = number + (" 测试版 · Beta" if number.startswith("0.") else "")
+    out = json.loads(subprocess.run(["gh", "release", "list", "-R", REPO, "-L", "100", "--json", "name"], check=True, stdout=subprocess.PIPE, text=True).stdout)
+    if any(r["name"].split()[0] == number for r in out if r["name"]):
+        raise SystemExit(f"{number} is out already: write what is new under the next number")
     there = ready()
     with tempfile.TemporaryDirectory() as out:  # what was released is on the page
         version, files = builder.build(Path(out))
         if dry:
+            print(f"\n{title}\n\n{page(text, version)}")
             return
-        at = push(there, message)
+        at = push(there, f"Release {number}")
         # gh sends the files to a draft and shows it to others only once they are all there
-        subprocess.run(["gh", "release", "create", "v" + version, *map(str, files), "-R", REPO, "--target", at, "--title", version, "--notes", message], check=True)
+        subprocess.run(["gh", "release", "create", "v" + version, *map(str, files), "-R", REPO, "--target", at, "--title", title, "--notes", page(text, version)], check=True)
     with urllib.request.urlopen(f"https://github.com/{REPO}/releases/download/v{version}/latest.json", timeout=60) as r:
         got = update.manifest_body(json.loads(r.read()))
     if got["version"] != version:
         raise SystemExit(f"published, but what is there says {got['version']}: look at the page")
-    print(f"released {version}. A network on trial here is replaced by the update: install it again between two games (tools/remote/deploy.sh)")
+    print(f"released {number} ({version}). A network on trial here is replaced by the update: install it again between two games (tools/remote/deploy.sh)")
 
 
 def told_to_the_hub(folder: Path, name: str) -> None:
@@ -142,49 +184,54 @@ def told_to_the_hub(folder: Path, name: str) -> None:
     card.save(folder / "README.md")
 
 
-def net(folder: Path, repo: str, version: str, dry: bool) -> None:
+def hub(kind: str, folder: Path, repo: str, version: str, dry: bool) -> None:
+    """A folder as the whole of a repository on Hugging Face, in one commit, and a tag on it."""
     try:
         from huggingface_hub import HfApi
     except ImportError:  # only this needs it
         os.execvp("uv", ["uv", "run", "-q", "--no-project", "--with", "huggingface_hub", "python", *sys.argv])
     files = {str(p.relative_to(folder)): p for p in sorted(folder.rglob("*")) if p.is_file()}
-    lacking = {"config.json", "README.md", "README_zh.md", "LICENSE"} - files.keys()
-    if lacking or not any(n.endswith("model.safetensors") for n in files):
-        raise SystemExit(f"{folder} lacks {', '.join(sorted(lacking)) or 'the weights'}")
-    told_to_the_hub(folder, f"{repo} {version}")
+    lacking = {"README.md", "README_zh.md", "LICENSE", *(["config.json"] if kind == "model" else [])} - files.keys()
+    if lacking or not any(n.endswith("model.safetensors" if kind == "model" else ".jsonl") for n in files):
+        raise SystemExit(f"{folder} lacks {', '.join(sorted(lacking)) or 'the weights or the data'}")
+    if kind == "model":
+        told_to_the_hub(folder, f"{repo} {version}")
     refuse_private({n: p.read_bytes() for n, p in files.items()})
-    api, anyone, name = HfApi(), HfApi(token=False), f"{MODELS}/{repo}"
-    if api.repo_exists(name) and version in {t.name for t in api.list_repo_refs(name).tags}:
+    api, anyone, name, its = HfApi(), HfApi(token=False), f"{HUB}/{repo}", {"repo_type": kind}
+    if api.repo_exists(name, **its) and version in {t.name for t in api.list_repo_refs(name, **its).tags}:
         raise SystemExit(f"{name} has {version} already, and a tag does not move: take the next number")
     print(f"{len(files)} files, {sum(p.stat().st_size for p in files.values()) / 1e6:.0f} MB, for {name} {version}")
     if dry:
         return
-    api.create_repo(name, exist_ok=True)
-    api.upload_folder(repo_id=name, folder_path=folder, delete_patterns="*", commit_message=f"{repo} {version}")  # one commit
-    api.create_tag(name, tag=version, tag_message=f"{repo} {version}")
-    there = {f.rfilename: f for f in anyone.model_info(name, revision=version, files_metadata=True).siblings}
+    api.create_repo(name, exist_ok=True, **its)
+    api.upload_folder(repo_id=name, folder_path=folder, delete_patterns="*", commit_message=f"{repo} {version}", **its)  # one commit
+    api.create_tag(name, tag=version, tag_message=f"{repo} {version}", **its)
+    there = {f.rfilename: f for f in anyone.repo_info(name, revision=version, files_metadata=True, **its).siblings}
     wrong = [n for n, p in files.items() if n not in there or there[n].lfs and there[n].lfs.sha256 != hashlib.sha256(p.read_bytes()).hexdigest()]
     if wrong:
         raise SystemExit(f"it went up, but these are not there as they are here: {wrong}")
-    print(f"https://huggingface.co/{name}/tree/{version}")
+    print(f"https://huggingface.co/{'datasets/' if kind == 'dataset' else ''}{name}/tree/{version}")
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dry-run", action="store_true")
     sub = ap.add_subparsers(dest="do", required=True)
-    for name in ("public", "release"):
-        sub.add_parser(name).add_argument("message", help="one line in English: what is new")
-    a = sub.add_parser("net")
-    a.add_argument("folder", type=Path)
-    a.add_argument("repo", help="TavernCompass-BG2-18M")
-    a.add_argument("version", help="v1.0")
+    sub.add_parser("public").add_argument("message", help=f"one line in English, of up to {TITLE} characters: what changed")
+    sub.add_parser("release")
+    for name, repo, version in (("net", "TavernCompass-BG2-18M", "v1.0"), ("data", "Top4Bench", "2026-12-30")):
+        a = sub.add_parser(name)
+        a.add_argument("folder", type=Path)
+        a.add_argument("repo", help=repo)
+        a.add_argument("version", help=version)
     args = ap.parse_args()
-    if args.do == "net":
-        net(args.folder, args.repo, args.version, args.dry_run)
+    if args.do in ("net", "data"):
+        hub("model" if args.do == "net" else "dataset", args.folder, args.repo, args.version, args.dry_run)
     elif args.do == "release":
-        release(args.message, args.dry_run)
+        release(args.dry_run)
     else:
+        if len(args.message) > TITLE or "\n" in args.message:
+            raise SystemExit(f"a title of one line and up to {TITLE} characters, please: the rest belongs in the changelog")
         there = ready()
         if not args.dry_run:
             push(there, args.message)

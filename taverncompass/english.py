@@ -71,8 +71,8 @@ TEXTS = {
     "重启一次炉石，日志才不会在对局中途停": "Restart Hearthstone once so its log does not stop mid-game",
     "对局匿名上传到社区站": "Games are uploaded anonymously to the community",
     "以后随炉石自动开关  右键可关": "Opens and closes with Hearthstone from now on  right-click to change",
-    "炉石没开日志，浮窗读不到对局：缺少 {path}，写法见 README 的“安装”，写好后重启炉石":
-        "Hearthstone writes no log, so games cannot be read: {path} is missing. See Install in the README, then restart Hearthstone",
+    "炉石没开日志，浮窗读不到对局：缺少 {path}，写法见使用说明的“炉石的日志”，写好后重启炉石":
+        "Hearthstone writes no log, so games cannot be read: {path} is missing. See Hearthstone's log in the manual, then restart Hearthstone",
     "炉石日志没开全：log.config 的 [Power] 要写 LogLevel=1、FilePrinting=True、Verbose=True，写好后重启炉石":
         "Hearthstone's log is not fully on: [Power] in log.config needs LogLevel=1, FilePrinting=True, Verbose=True. Then restart Hearthstone",
     "炉石日志写到 10 MB 就停，浮窗会在对局中途卡住：在 {path} 里写 [Log] 和 FileSizeLimit.Int=-1，写好后重启炉石":

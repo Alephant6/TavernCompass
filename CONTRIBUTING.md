@@ -1,49 +1,53 @@
 # 参与酒馆罗盘
 
-## 攻略
+[English](CONTRIBUTING.en.md)
 
-- 在任意社区站（比如 [bg.lihan3238.com](https://bg.lihan3238.com)）上点“发布攻略”，或者给仓库的 `guides/` 提 PR（Pull Request，合并请求），格式见 [docs/guide-format.md](docs/guide-format.md)。
-- 只发布自己写的。改进别人的攻略时写上 `基于：原编号`，并确认原攻略的许可允许修改。
-- 随仓库发布的攻略只收 CC0（放弃全部权利）。
+| 想做什么 | 从哪开始 |
+| --- | --- |
+| 报告问题、说哪一步建议不对 | 开一个 [issue](https://github.com/lihan3238/TavernCompass/issues/new/choose)，有现成的表格 |
+| 写攻略、改进别人的攻略 | [社区站](https://bg.lihan3238.com)上点“发布攻略”，格式见 [docs/guide-format.md](docs/guide-format.md) |
+| 开一个社区站 | [node/README.md](node/README.md) |
+| 一起练 AI | [下面](#一起练-ai) |
+| 改代码 | [下面](#改代码) |
 
-## 社区站
+攻略只发布自己写的；改进别人的写上 `基于：原编号`，并确认原作者的许可允许。收进仓库 `guides/` 的只收 CC0（放弃全部权利）。
 
-自己开一个社区站，见 [node/README.md](node/README.md)。
+## 一起练 AI
 
-## 训练实验
+不用等谁同意。一张家用显卡、几个小时就能帮上忙；没成的结果一样有用，一样记下来、署上你的名字。
 
-出牌 AI 怎么练、怎么考，见 [ai/README.md](ai/README.md)；试过什么、接下来试什么，见 [ai/EXPERIMENTS.md](ai/EXPERIMENTS.md)。做实验不用先等谁同意，照下面写清楚，别人不用追问就能接着用。[第一个例子](https://github.com/lihan3238/TavernCompass/issues/1)。
+**公开的东西**，都在 [Hugging Face](https://huggingface.co/TavernCompass)：
 
-1. **领题**。从 EXPERIMENTS.md 开头“现在”的两张排队单里挑，或者提自己的：先在那里搜试过没有，再过它的“开练之前”四关。动手前开一个 Issue（GitHub 上的讨论帖），一题一个，写明做哪一条、只改什么、看到什么结果算成、什么结果就放弃。已经有人在做的，去那个 Issue 里说一声。
-2. **准备**。从 [Hugging Face](https://huggingface.co/TavernCompass)（发布模型的网站）上公开的网络开始，模型的说明里有能直接跑的命令；真实对局从社区站取，见 ai/README.md 的“怎么跑”第 1 条。各人取到的对局不同，所以成绩只和自己跑的对照比，不和别人的数字比。
-3. **写结果**，贴在同一个 Issue 里。下面几样都要有，没做的就写没做：
-   - 起点是哪个网络、哪个版本，代码是哪个提交，只改了什么，完整的命令。
-   - 对照：除了改的那一处全都一样。原样的也换种子跑两三次，差别比它们之间的大才算数。
-   - 几个种子，多少决策或多少局，误差多大。留出来检验的部分按局分，不按决策分：同一局的前后几步很像。
-   - 说快了多少时，写显卡型号和当时还开着什么。
-   - 哪些没有验证。
-   - 脚本，直接贴或者给链接。
+| 是什么 | 用来 |
+| --- | --- |
+| 上一代最强的网络 | 接着练，或者当对手、当老师 |
+| [没过线的短训](https://huggingface.co/TavernCompass/TavernCompass-BG1-Ablations) | 我们只练了几小时就放下的想法。练得久了会不会不一样，没有人知道 |
+| 测试集（第一套正在整理，这几天放出） | 清洗过的真实对局，和各个网络在上面每一桌的名次。拿它考，你的成绩能直接和我们的比 |
+| [排行榜](https://huggingface.co/spaces/TavernCompass/Top4Bench) | 你的模型打上 `top4bench` 标签就会出现在上面 |
 
-   没有用的结果一样有用，一样会记下来。用 AI 协助没有问题，写一句就行；数字要真跑出来，结论自己看过再发。
-4. **提 PR**（可选）。一个 PR 只改一处；新参数默认不开，不开时结果和原来一样。没被采用的参数以后会删掉，结论留在 EXPERIMENTS.md。
+**四步**：
 
-交上来以后：
+1. **挑一题**。从[试验记录](ai/EXPERIMENTS.md#being-tried)（英文）排着的小实验里，或者没过线的短训里挑一个；自己的想法也行，先在记录里搜试过没有。开一个[训练实验的 issue](https://github.com/lihan3238/TavernCompass/issues/new?template=3-experiment.yml)，写明只改什么、看到什么结果算成、什么结果就放弃。已经有人在做的，去那里说一声。
+2. **跑**。怎么编、怎么练，见 [ai/README.md](ai/README.md#how-to-run)（英文）。除了要试的那一处，别的都一样，再用不同的种子原样练两三次当对照：只换种子，名次就能差 0.06。
+3. **考**。用公开的测试集：`python3 -m tcai.exam 对照.pt 你的.pt --human 测试集文件夹 --out 成绩.npz`。
+4. **把结果贴在 issue 里**：起点和版本、代码的提交、完整的命令、几个种子、误差多大、哪些没验证，再附上 `成绩.npz`。用 AI 协助没有问题，写一句就行；数字要真跑出来，结论自己看过再发。
+
+**交上来以后**：
 
 | 交的是 | 怎么处理 |
 | --- | --- |
-| 离线的结果，不管有没有用 | 核对后写进 EXPERIMENTS.md，注明 Issue 和你的名字，默认做法不变 |
-| 只为提速的改动 | 按 ai/README.md 里“只为提速的改动”那一条验，过了就合并 |
-| 改了学法、输入或网络 | 小改动照 ai/README.md 的“小实验”判：和同配方换种子的对照比，过线就进下一条长训的配方。大改动不用先拆开，也不用和现在的代码兼容：用自己的代码考完，交上每一桌的名次（`tcai.exam --out`），照样能同桌比 |
-| 更强的网络 | 自己发布出来（从我们的网络接着练的，许可也是 AGPL-3.0），在 Issue 里给地址，维护者拿它跑 [Top4Bench 排行榜](https://huggingface.co/spaces/TavernCompass/Top4Bench) |
+| 结果，不管成没成 | 核对后写进试验记录，注明 issue 和你的名字 |
+| 过了线的改动 | 换一批种子，在没公开的测试集上复核；过了就进下一条长训的配方 |
+| 只为提速的改动 | 证明结果没变就合并（[怎么证明](ai/README.md#what-a-change-must-keep)） |
+| 更强的网络 | 发布在你自己的名下，或者放进我们的组织，署你的名。复核过、比我们的强，就学过来或者换成它 |
 
-大考和排行榜只有用同一份真实对局才能比，所以由维护者跑。它们要占显卡，排在正在练的后面，不保证什么时候轮到。
+大改动不用先拆成小的，也不用和现在的代码兼容：用你自己的代码考完，交上每一桌的名次就能比。从我们的网络接着练的，许可也是 AGPL-3.0。
 
-## 代码
+## 改代码
 
-动手前先读一遍 [AGENTS.md](AGENTS.md)：硬约束（只读、不注入、数据来源、隐私）、改哪里先读哪份文档、提交前跑哪些检查。它同时也是给 AI 编程助手看的说明。想加功能，先看 [docs/roadmap.md](docs/roadmap.md) 的待做和不做。
+动手前读一遍 [AGENTS.md](AGENTS.md)（英文）：硬约束（只读、不注入、隐私），改哪里先读哪份文档。用 AI 编程助手的话，它会自己读。想加功能，先看 [docs/roadmap.md](docs/roadmap.md)。
 
-- 提交前跑 `tools/check.sh`：它看你改了什么，挑该跑的检查。只装了 Python 3.12 时，至少要过 `python3 -m unittest discover -s tests -t .`，任何系统都能跑；浮窗界面本身只在 Windows 和 Mac 上运行。
-- 不需要开游戏也能看界面：`tools/preview.py 输出目录` 会把各个浮窗画成图片。
-- 进仓库的日志，必须先用 `tools/make_fixture.py` 去掉身份信息。
-
-提交即表示你同意按 AGPL-3.0 发布你的代码。
+- **提交前**跑 `tools/check.sh`，它看你改了什么，挑该跑的检查；提了 PR，GitHub 上会再跑一遍。只装了 Python 3.12 时，至少要过 `python3 -m unittest discover -s tests -t .`。
+- **看界面**不用开游戏：`tools/preview.py 输出目录` 把各个浮窗画成图片。
+- **日志**进仓库之前，必须用 `tools/make_fixture.py` 去掉身份信息。
+- 一个 PR 只做一件事。提交即表示你同意按 AGPL-3.0 发布你的代码。

@@ -25,7 +25,7 @@ import torch
 
 import tcarena
 from .exam import KINDS, Exams
-from .lobbies import HUMAN, TACTICS
+from .lobbies import TACTICS, test_set
 from .model import UTILITY, net_of
 from .play import Group, Turns, player
 
@@ -123,7 +123,7 @@ def main():
     ap.add_argument("net")
     ap.add_argument("out", nargs="+")
     ap.add_argument("--values", metavar="NET", help="judge this network's values, NET still choosing every action: the games are the same ones whatever is judged")
-    ap.add_argument("--human", default=str(HUMAN))
+    ap.add_argument("--human", default=str(test_set()))
     ap.add_argument("--text", default="runs/cardtext.npy")
     ap.add_argument("--kinds", nargs="+", default=("fair", "hard"), choices=KINDS)
     ap.add_argument("--positions", type=int, default=600, help="of each kind, about")

@@ -1,62 +1,62 @@
-# 跟补丁：规则版本
+# Following patches: rules versions
 
-目标：官方调平衡、换卡池时不用人和 agent（智能代理）动手；只有牌换了说法、或者出了新机制时才需要写脚本，而且要写哪几张、照着谁写，都已经列好。
+Goal: nobody, neither people nor agents, has to act when Blizzard rebalances or changes the card pool; scripts need writing only when a card's wording changes or a new mechanic appears, and which ones to write, modelled on which, is already listed.
 
-## 四条原则
+## Four principles
 
-1. **数字只有一处**。牌的身材、等级、费用、关键词、卡池在 `engine/data/cards.json`；效果里的数字由脚本从卡面文字里读（`Me::num`，第几个数字），复仇、发动、任务、解锁回合也是。补丁只改数字时，换掉数据就完了。
-2. **脚本只对它写的那句话负责**。卡面除了数字还变了别的，或者变的是脚本没读的那个数字，这张牌标上 `stale`，引擎当它没有效果：浮窗不给涉及它的胜率和建议。宁可不说，不说错的。
-3. **每局带着自己的规则版本**。旧对局按旧规则重放，新对局按新规则；样本、阵容、考试按版本分文件夹，不混。
-4. **代码和数据分开检查**。测试里写着具体数字，所以固定在写测试时的版本上跑（`meta.tested`）：补丁没动代码，测试就不该变。新数据另有一套检查：随机打牌、整局模糊测试、真实对局核对。
+1. **Numbers live in one place only**. Minions' stats, tier, cost, keywords and pool are in `engine/data/cards.json`; the numbers in effects are read by the scripts from the card text (`Me::num`, which number), and so are Avenge, Activate, quest and unlock turn. When a patch changes only numbers, replacing the data is all there is to do.
+2. **A script answers only for the sentence it was written for**. If the card text changes in more than numbers, or a number the script does not read changes, the card is marked `stale` and the engine treats it as having no effect: the overlay gives no win odds or advice involving it. Better to say nothing than something wrong.
+3. **Every game carries its own rules version**. Old games are replayed under old rules, new games under new ones; samples, boards and exams are kept in folders per version, not mixed.
+4. **Code and data are checked separately**. Tests contain specific numbers, so they run pinned to the version current when they were written (`meta.tested`): if a patch did not touch the code, the tests should not change. New data has its own set of checks: random play, whole-game fuzzing, checking against real games.
 
-## 版本从哪里认
+## How the version is recognised
 
-版本以客户端数据的版本号命名（现在是 260747，平衡补丁 37.2 之后；更早的 258741 也能加载）。
+A version is named by the client data's build number (now 260747, after balance patch 37.2; the earlier 258741 can also be loaded).
 
-**不能只看日志里的 `BuildNumber`**：平衡补丁由服务器下发，国服客户端一直写 258741，牌面却全是 260263 之后的数字。所以由对局自己说：商店里没有附加效果的普通随从，显示的就是印着的身材（`taverncompass/rules.py`）。99 局里没有一个对不上，96 局能排除旧版，其余 3 局两版都符合，算新版。哪一版都对不上，就是出了还没跟的补丁。
+**`BuildNumber` in the log cannot be relied on alone**: balance patches are pushed by the server, and the CN client keeps writing 258741 while the card text shows the numbers of 260263 onwards. So the game itself tells: a normal minion in the shop with no enchantments shows its printed stats (`taverncompass/rules.py`). Of 99 games none failed to match, 96 could rule out the old version, and the other 3 fit both and count as new. When neither version fits, there is a patch not yet followed.
 
-**浮窗和训练用同一个判断**：浮窗在日志安静下来、商店完整时看一眼（每次约 0.2 毫秒），默认最新版；商店里出现只有旧版才有的身材，就让 `bgsim` 换成旧版，当前这一步的胜率和建议重算，以后的局沿用，直到又看到新版的身材。哪一版都对不上时照最新版算，并写进 `error.log`。按浮窗的节奏重放 40 份真实日志，看了 11755 次，没有一次认错（2026-12-27）。
+**The overlay and training use the same judgement**: the overlay takes a look when the log is quiet and the shop is complete (about 0.2 ms each time), defaulting to the newest version; when the shop shows stats only an old version has, it makes `bgsim` switch to the old version, recomputes the win odds and advice of the current step, and keeps it for later games until the new version's stats are seen again. When neither fits, it computes as the newest and writes to `error.log`. Replaying 40 real logs at the overlay's pace, it looked 11755 times and was never wrong (2026-12-27).
 
-## 国服和全球服
+## CN and global servers
 
-规则一样，只差换版本的时间（2026-12-27 核对）：
+The rules are the same; only the time of switching versions differs (checked 2026-12-27):
 
-- 卡牌数据本来就取自全球服，本机 120 局国服对局全部符合。
-- 官网的补丁说明两边同一个编号（37.2.2 是 24323167），196 行“旧→新”逐行比过，新的数字全部相同；国服晚几小时到一天，多半只是时差。
-- 浮窗按卡牌编号读日志。把 20 份国服日志里的名字换成别的，交给 AI 和模拟的局面一字不差。
+- Card data is taken from the global server to begin with, and all 120 CN games on this machine match it.
+- The official patch notes carry the same number on both (37.2.2 is 24323167); the 196 "old → new" lines were compared one by one, and all new numbers are the same; the CN server is a few hours to a day later, mostly just the time difference.
+- The overlay reads the log by card id. With the names in 20 CN logs replaced by others, the position given to the AI and the simulation is identical to the letter.
 
-所以引擎、网络、攻略和统计都是两边共用一份，不分服务器；还没有在全球服的客户端上实测过。
+So engine, network, guides and statistics are one copy shared by both, not split by server; not yet tested on a global-server client.
 
-## 数据
+## Data
 
-| 文件 | 内容 |
+| File | Content |
 | --- | --- |
-| `engine/data/cards.json` | 现行版本。`meta`：`rules` 版本号、`tested` 测试所在的版本、`live` 正式服的规则（时空扭曲、饰品、黑暗之赐）、`not_offered` 客户端列着但从不出现的牌。每行的 `fixed`：卡面上脚本没有读的数字；`stale`：脚本是照哪句话写的 |
-| `engine/data/history.json` | 每个旧版本和它后一版的差别，新的在前 |
-| `taverncompass/data/bg_cards.json` | 浮窗用的卡名 |
-| `taverncompass/data/rules.json` | 每个版本印着的身材，认版本用 |
+| `engine/data/cards.json` | the current version. `meta`: `rules` the version number, `tested` the version the tests are on, `live` the live server's rules (Timewarp, trinkets, Dark Gift), `not_offered` cards the client lists but that never appear. `fixed` on each row: numbers on the card text the script does not read; `stale`: the sentence the script was written from |
+| `engine/data/history.json` | the difference between each old version and the one after it, newest first |
+| `taverncompass/data/bg_cards.json` | card names for the overlay |
+| `taverncompass/data/rules.json` | the printed stats of each version, for recognising versions |
 
-数值、文字和卡池来自 HearthstoneJSON（社区整理的卡牌数据）；它没带出来的客户端标签来自 hsdata（同一批人发布的原始卡牌定义，每个版本一份）：时空扭曲里有哪些牌、给什么样的玩家、多大权重，都写在那里（每行的 `tw_*`，标签编号在 `patch.py` 里）；哪个英雄不能遇到它（`banned_with`）、算哪个种族的牌（`assoc`）、能不能带黑暗之赐（`no_gift`）、能不能教给随从（`no_teach`）也是。官方临时禁用的牌（暴雪论坛“Bans - What and Where”一帖）标签里没有，手工写进 `cards.json` 的 `meta.not_offered`。
+Values, text and pool come from HearthstoneJSON (community-compiled card data); the client tags it does not carry come from hsdata (the raw card definitions published by the same people, one per version): which cards are in the Timewarp, which players they are given to and with what weight are written there (`tw_*` on each row, tag numbers in `patch.py`); so are which heroes cannot get a card (`banned_with`), which tribe it counts as a card of (`assoc`), whether it can carry a Dark Gift (`no_gift`) and whether it can be taught to a minion (`no_teach`). Cards Blizzard has temporarily disabled (the Blizzard forum thread "Bans - What and Where") are not in the tags and are written by hand into `meta.not_offered` of `cards.json`.
 
-四个文件都由 `tools/patch.py` 写，不手改（`tests/test_patch.py` 会核对）。引擎按环境变量 `HSBG_RULES` 加载哪一版：不设是现行版，`tested` 是测试的版本，也可以写版本号。
+All four files are written by `tools/patch.py` and are not edited by hand (`tests/test_patch.py` checks this). The engine loads the version given by the environment variable `HSBG_RULES`: unset is the current one, `tested` is the version of the tests, and a version number can also be written.
 
-## 流程
+## Procedure
 
 ```sh
-python3 tools/patch.py               # 表是哪一版、有没有新数据、对局里是哪一版
-python3 tools/patch.py auto          # 更新、检查、提交；最后列出等着写脚本的牌
+python3 tools/patch.py               # which version the table is, whether there is new data, which version the games are
+python3 tools/patch.py auto          # update, check, commit; finally list the cards waiting for a script
 ```
 
-| 补丁改了什么 | 谁来做 |
+| What the patch changed | Who does it |
 | --- | --- |
-| 身材、等级、费用、护甲、关键词、卡池进出、时空扭曲的牌和条件、效果里的数字 | 自动 |
-| 换了说法的牌、新机制 | 列成清单：新旧两句话，加上三张说法最近的已实现的牌。写好脚本后 `python3 tools/patch.py scripts 编号` |
-| 赛季规则（饰品、时空扭曲开不开） | 改 `meta.live` 一处 |
-| 卡牌编号 | 新牌接在表尾，旧编号不动，所以网络照用；新牌对它是没见过的牌，重新训练才认识 |
+| Stats, tier, cost, armor, keywords, entering or leaving the pool, Timewarp cards and conditions, numbers in effects | automatic |
+| Cards reworded, new mechanics | listed: the old and new sentences, plus the three implemented cards with the closest wording. After writing the script, `python3 tools/patch.py scripts <id>` |
+| Season rules (trinkets, whether the Timewarp is on) | change `meta.live`, one place |
+| Card ids | new cards are appended to the table and old ids do not move, so the network keeps working; a new card is one it has never seen, and it knows it only after retraining |
 
-- **发布的时机**：`auto` 只提交；检查过了就按 `docs/release.md` 发版，不用等国服也换：还没换的服务器，浮窗自己认出来，按旧版算。
-- **新版本刚出、还没有对局时**：训练和考试没有新版的对手可用，照旧用旧版的网络；攒够对局再重做样本、重考基准。
+- **When to release**: `auto` only commits; once the checks pass, release as in `docs/release.md`, without waiting for the CN server to switch too: on a server that has not switched, the overlay recognises this itself and computes by the old version.
+- **While a new version is just out and has no games yet**: training and exams have no opponents of the new version to use, so carry on with the old version's network; once enough games have accumulated, remake the samples and retake the baseline.
 
-## 检验过的
+## What has been tested
 
-拿真实的平衡补丁 258741 → 260747 倒放：128 张牌（不算金色）有变化，112 张只换数据就对了，重建的表和现行表一字不差；16 张被标成 `stale`：15 张确实换了说法，1 张是探针没走到的误报。
+Replaying the real balance patch 258741 → 260747: 128 cards (not counting golden ones) changed, 112 were right with the data swap alone, and the rebuilt table is identical to the current one to the letter; 16 were marked `stale`: 15 had indeed been reworded, and 1 was a false alarm on a path the probe did not reach.

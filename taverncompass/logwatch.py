@@ -216,7 +216,7 @@ def log_config_problem(hs_dir: Path | None = None) -> str | None:
     if (path := log_config_path()) is not None:
         conf = _ini(path)
         if conf is None:
-            return t("炉石没开日志，浮窗读不到对局：缺少 {path}，写法见 README 的“安装”，写好后重启炉石", path=path)
+            return t("炉石没开日志，浮窗读不到对局：缺少 {path}，写法见使用说明的“炉石的日志”，写好后重启炉石", path=path)
         power = conf.get("Power", {})
         if any(power.get(k, "").lower() != v.lower() for k, v in LOG_CONFIG["Power"].items()):
             return t("炉石日志没开全：log.config 的 [Power] 要写 LogLevel=1、FilePrinting=True、Verbose=True，写好后重启炉石")

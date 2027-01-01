@@ -108,6 +108,19 @@ class Ship(unittest.TestCase):
         for good in ("110.9.8.71", "http://127.0.0.1:8000/", "0.0.0.0", "someone@home.example"):
             self.assertNotRegex(good, look)
 
+    def test_a_release_says_the_same_in_both_languages(self):
+        def write(zh, en):
+            (self.here / "CHANGELOG.md").write_text(zh)
+            (self.here / "CHANGELOG.en.md").write_text(en)
+        write("# x\n\n## 1.2.3\n\n- 一\n- 二\n\n## 1.2.2\n\n- 旧\n", "# x\n\n## 1.2.3\n\n- one\n- two\n")
+        number, text = ship.notes()
+        self.assertEqual((number, text), ("1.2.3", "- 一\n- 二\n\n---\n\n- one\n- two"))
+        self.assertIn("/v20270102.0100/TavernCompass-20270102.0100-mac.zip", ship.page(text, "20270102.0100"))
+        for zh, en in (("## 1.2.3\n\n- 一\n", "## 1.2.4\n\n- one\n"), ("## 1.2.3\n\n- 一\n- 二\n", "## 1.2.3\n\n- one\n"), ("## 1.2.3\n\n## 1.2.2\n\n- 旧\n", "## 1.2.3\n\n- one\n")):
+            write(zh, en)
+            with self.assertRaises(SystemExit):
+                ship.notes()
+
 
 if __name__ == "__main__":
     unittest.main()

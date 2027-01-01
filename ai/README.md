@@ -1,153 +1,63 @@
-# 训练出牌网络
+# Training the play network
 
-训练一个通用的招募阶段网络：看一个局面，给每个动作打分，并估计名次。英雄和种族都在输入里，不分开训练；攻略不在：玩家选了哪篇，网络不知道，也不跟（`docs/overlay.md` 的“目标阵容”）。浮窗的 `bgsim` 用它给出牌建议（`sim/src/advise.rs`）。这里的工具不随浮窗发布。
+One network for the recruit phase, trained for all heroes and tribes at once: it looks at a position, scores every action and foretells the placement. Hero and tribes are part of its input. Guides are not: it does not know which one the player chose and does not follow it (`docs/overlay.md`). The overlay's `bgsim` gives its play advice with it (`sim/src/advise.rs`). The tools here are not released with the overlay.
 
-**试过什么、正在试什么、接下来试什么，都在 [EXPERIMENTS.md](EXPERIMENTS.md)：提新想法之前先在那里搜。** 攻略怎么写、怎么查见 [docs/guide-research.md](../docs/guide-research.md)。
-
-## 文件
-
-| 文件 | 做什么 |
+| To know | Read |
 | --- | --- |
-| `arena/` | 竞技场：Rust 写的 Python 扩展，很多个 8 人对局同时打。规则是 `engine/`，观测、成长、酒馆的概率和加分直接用 `sim/src/` 的 `side.rs`、`grown.rs`、`view.rs`、`tactics.rs`，所以和浮窗一致 |
-| `tcai/model.py` | 网络：最多 50 个实体（自己、场上、手牌、商店、选项、对手）进 Transformer（注意力网络）编码器，动作的分数从它指向的实体读出，价值是 8 个名次的分布。256 维 6 层，647 万参数 |
-| `tcai/ppo.py` | 训练：PPO（近端策略优化）。按策略抽样打一轮，用名次学一次，这轮数据就扔掉 |
-| `tcai/play.py`、`lobbies.py`、`exam.py` | 竞技场和网络轮流走；对手和训练桌怎么造；考试 |
-| `tcai/games.py`、`pull.py` | 本机全部真实对局的入口：日志和社区节点的轨迹各解析一次，升到现行格式，去重，认出每局是哪一版规则、是否完整（[docs/patches.md](../docs/patches.md)）；从节点取轨迹 |
-| `tcai/human.py`、`calibrate.py` | 真实对局变成样本和阵容（`boards.jsonl`）；按真实遇到的强弱校准对手 |
-| `tcai/grow.py`、`cardtext.py`、`export.py` | 换网络大小（旧权重放进大的，打法不变）；牌面写的东西；导出给 `bgsim` |
-| `tcai/run.py`、`same.py` | 一个名字只归一次训练；证明提速没改变对局 |
-| `tcai/hub.py` | 把一次训练打成公开用的文件夹，或把公开的变回存档 |
-| `tcai/top4.py` | Top4Bench：公开的跑分，七个项目加一张天梯 |
-| `tcai/aim.py` | 不用练就能量：价值网络分不分得清同一回合里的先后两步（`--values`，很准）；每种 λ、每种挑样本的办法算出的更新方向有多准（要很多数据，还分不出高下） |
-| `tcai/truth.py` | 动作的真值表：拿不准的决策，头两个动作在同样的随机数下各打到底一百多局，看真差多少名、网络的估值认不认得出 |
-| `tcai/mine.py`、`audit.py` | 攻略用 |
+| How to build, train and examine | this page |
+| What was tried, is being tried, comes next (**before proposing anything**) | [EXPERIMENTS.md](EXPERIMENTS.md) |
+| What passes the bar; when the main line or the test set is replaced; what is published | [process.md](process.md) |
+| How good each network is now; how fast training is | [results.md](results.md) |
+| How to train with us from outside (Chinese) | [CONTRIBUTING.md](../CONTRIBUTING.md#一起练-ai) |
 
-## 三条线
+## Files
 
-思路紧跟 OpenAI、Anthropic、Google DeepMind 的做法（用户要求）：定方案之前先查它们公开的论文和报告怎么做。同时只有三样东西在练：
+| File | What it does |
+| --- | --- |
+| `arena/` | The arena: a Python extension in Rust that plays many 8-player games at once. Its rules are `engine/`; observations, growth, the tavern's odds and the bonuses are `side.rs`, `grown.rs`, `view.rs` and `tactics.rs` of `sim/src/` themselves, so it agrees with the overlay |
+| `tcai/model.py` | The network: up to 50 entities (oneself, board, hand, tavern, options, opponents) through a Transformer encoder; an action's score is read from the entity it points at, the value is a distribution over the 8 places. 256 wide and 6 layers: 6.47M parameters |
+| `tcai/ppo.py` | Training by PPO: play a round by sampling the policy, learn from the placements once, throw the data away |
+| `tcai/play.py`, `lobbies.py`, `exam.py` | Arena and network taking turns; how opponents and training tables are made; the exam |
+| `tcai/games.py`, `pull.py` | The way to all real games here: logs and traces from community nodes, each parsed once, brought to the current format, without doubles, with the version of the rules and whether it is whole ([docs/patches.md](../docs/patches.md)); fetching traces from nodes |
+| `tcai/human.py`, `testset.py`, `calibrate.py` | Real games into samples and boards (`boards.jsonl`); making a test set; setting opponents to the strength really met |
+| `tcai/grow.py`, `cardtext.py`, `export.py` | Another size of network (old weights put into a larger one, playing the same); what the cards say; export for `bgsim` |
+| `tcai/run.py`, `same.py` | One name belongs to one run; proof that a speed-up changed no game |
+| `tcai/hub.py` | A run as a folder to publish, and a published one back into a checkpoint |
+| `tcai/top4.py` | Top4Bench, the public score: seven tracks and a ladder |
+| `tcai/aim.py` | Measures without training: can the value network tell two steps of one turn apart (`--values`, very exact); how exact the update's direction is for each λ and each way to choose samples (needs much data, and has not told them apart yet) |
+| `tcai/truth.py` | A table of true values: for doubtful decisions, the two best actions played to the end over a hundred times each with the same random numbers, to see how many places lie between them and whether the network's estimate knows it |
+| `tcai/mine.py`, `audit.py` | For guides |
 
-```text
-小实验（只改一处）──过线──▶ 下一条长训的配方 ─┐
-大改动（整套换）──否决测试──────────────────┴▶ 新线（从零长训）──超过主线──▶ 成为主线
-                                                旧主线撤下 ──▶ 公开 ──▶ 装进浮窗发布 ──▶ 社区实测
-```
+## How to run
 
-- **主线**：现在最强的、从零练的一条，练到被新线超过为止。中途不改配方，补丁换规则除外。
-- **新线**：下一条从零的长训，带上所有验证过的改动、最新的规则、最新的真实对局。
-- **小实验**：别的机器一直在做，结果攒给下一条新线。
-
-为什么每次都从零：OpenAI Five（打 Dota 2 的 AI）一路改一路接着练了十个月，最后用定下来的配方从零重练，只花约两成算力，就赢了原来那条 98% 以上，而且还在涨；接着练的那条停在更低的地方（1912.06680）。KataGo（围棋 AI）的第三次长训用 12–14 天超过前一次的 19 天。我们自己也一样：从零的 `zero` 用不到一半的决策就赶上了旧家谱。
-
-**现在各是哪一条、配方里有什么、排着什么**，写在 [EXPERIMENTS.md](EXPERIMENTS.md) 开头的“现在”。
-
-### 小实验
-
-- **从零型**（默认）：256 维 6 层，从零练 320 轮，只加一个参数。对照是同一份配方换种子练的五次，换规则、输入或样本时重练。先练一个种子，再 `python3 -m tcai.exam 对照1 … 对照5 试的 --controls 5 --kinds fair hard`，看 `together`：
-  - 好不到 0.03：不要。
-  - 好 0.03 以上：换种子再练一次，一起考。两个平均好 0.07 以上（两个标准误），`start`、`taken` 不差 0.05：**进配方**。
-  - 两个平均好 0.03–0.07：练第三个种子，三个平均好 0.06 以上进配方；不到就记“差一点”，几个差一点的可以合成一个再试。
-  - 尺子能分多细：只换种子，第 160 轮的标准差是 0.042 名（旧规则的七次）、0.062 名（`control-1..5`），所以练到 320 轮；新对照的标准差出来以后重定这几条线。差别是练出来的，不是没考准：落后的那次从第 33 轮起一直落后，拿几十万局的训练名次看也一样，所以多考没有用，只能多练几个种子。这样真好 0.08 的约有七成的机会过线，没有用的误过约百分之二；真好不到 0.05 的多半看不出来。
-- **后段型**：只在练熟以后才有意义的（奖励、收步子）。从主线最近的存档连旧网络池一起接着练 160 轮，对照是原样接着练的同样长。
-- 320 轮看不出来的（大小、看得更远、要先学很久的）不算小实验，走下面的大改动。
-
-### 大改动
-
-**流程只管怎么比，不管怎么练。** 换结构、换输入、换学法、加搜索、先学别的再学打牌，都不用先拆成小实验一个个过关：
-
-1. 做一个几十分钟的否决测试，事先写下什么结果就不做。
-2. 在自己的分支上写，可以整套不兼容。每次训练固定用开始那次提交的代码（`runs/code/`），几套代码同时练也不打架。
-3. 从零练到第 320 轮，和主线、对照同一轮比。差 0.10 以上先查毛病；说得清为什么开头慢的，可以事先写明放宽。否则直接当新线练下去。
-4. 赢了再拆：去掉其中一样各练一次，才知道功劳是谁的。
-5. **给大改动留至少三分之一的显卡时间**，不要被排着的小实验挤掉。
-
-能互相比，只靠一样东西：大考里每一桌的名次。`tcai.exam --out 成绩.npz` 存下来，别处可以直接拿 `成绩.npz` 当一个网络用。所以现在的代码跑不动的网络，用它自己的代码考完，照样同桌配对比；规则、样本、种子、桌子对不上时会拒绝。
-
-### 新线
-
-- **什么时候开**：上一条新线有了结果，并且配方里有新东西，或者有一个大改动要试，或者规则、样本换过。
-- **开之前**：配方里新加的合在一起，照小实验的办法和对照比一次。合起来不如单个最好的，就去掉一样再试。
-- **停不停**，事先写进“正在试”：第 160、320 轮比主线同一轮差 0.05 以上，停下来查；第 960 轮不比主线同一轮好 0.05，也不比花同样显卡时间的主线好，就停。
-- **超过主线**：`fair`、`hard` 平均好 0.03 以上，`start`、`taken` 不差 0.05，换一批没用过的种子也成立。
-
-### 撤下、公开、发布
-
-新线超过主线那天，按顺序做：
-
-1. **公开**：旧主线放上 [Hugging Face](https://huggingface.co/TavernCompass)（发布模型的网站），许可和代码一样，是 AGPL-3.0。玩家的对局不公开。
-   - `python3 -m tcai.hub give 存档 文件夹 --run runs/名字 --set name=名字 version=版本 line=名字 parent=起点 round=轮数` 打包，会去掉路径这类只属于本机的参数。模型卡用英文写，中文放 `README_zh.md`。先跑 `python3 -m tcai.top4 名字=网络 ...`（各项考什么写在 `tcai/top4.py` 开头），打包时加 `--top4 名字`，成绩就写进 `config.json`。
-   - `tools/ship.py net 文件夹 仓库 版本`：查私密词和缺的文件，把成绩写进模型卡的元数据，一次提交传完，打标签，再当陌生人核对一遍。先加 `--dry-run` 只查不传。
-   - **Hugging Face 有的就用它的，不自己做**：版本和历史是标签和提交；谁从谁练来写 `base_model`，网站自己画出家谱（从零练的不写）；反馈和投稿在模型页的讨论区。[排行榜](https://huggingface.co/spaces/TavernCompass/Top4Bench)打开时向网站要所有带 `top4bench` 标签的模型，读它们 `config.json` 里的成绩，所以社区的模型自己就会上榜，不用我们更新；游戏版本不同的不显示。它自带的[基准榜](https://huggingface.co/docs/hub/main/en/eval-results)还是测试版，要申请进名单，说明里也没提模拟器这种没有题目的考试行不行，先不用。训练曲线看板（[Trackio](https://huggingface.co/docs/trackio/en/index)）也不接：记录已经随模型公开（`training_log.jsonl`），多一个依赖没有换来什么。
-   - **名字**：`TavernCompass-<游戏><第几代>-<参数量>`，比如 `TavernCompass-BG1-18M`。旧家谱是 `BG1`；每一条从零练的线是新的一代，从 `BG2` 起，另开仓库。同一代里练得更久的，发 `v1.1`、`v1.2`，标签打了不再动，`main` 是最新的。
-   - **没采用的小实验**连同对照放进那一代的 `-Ablations`（消融实验），一条一个文件夹，名字说清试了什么（`turn-discount`，不叫 `near`）；我们自己的名字写在 `config.json` 的 `line`。
-2. **装进浮窗**：公开过的网络里最强、又跑得动的（一次建议 400 毫秒以内）。`tcai.export` 导出到 `ai/advisor.safetensors`，`--check` 核对 `bgsim` 和 PyTorch（训练框架）的输出一致，提交后 `tools/ship.py release "英文摘要"`（[docs/release.md](../docs/release.md)）。
-3. **社区实测**：各处上传的轨迹由 `tcai.pull` 取回，`tools/followed.py 网络` 看照它打的真实对局名次：它拿这个网络去核对每局的打法，所以换过网络也分得开，轨迹里不用写是谁给的建议。**这才是网络有没有用的标准**，和考场对不上时信它。
-4. **清理**：删掉旧主线的旧网络池，只留公开过的存档和记录；没采用的参数从代码里删掉；结论写进 EXPERIMENTS.md。
-
-想早点知道好不好用，不必等撤下：`TC_NET=导出的文件 tools/remote/deploy.sh --restart` 只装到自己的浮窗。
-
-## 怎么跑
-
-1. **准备**。仓库根目录编好 `sim/`，跑 `PYTHONPATH=.:ai python3 -m tcai.pull [节点地址]`，先拿取回的完整对局核对引擎（`tools/enginecheck.py`、`offercheck.py`、`randomcheck.py`、`seencheck.py`，后面都跟轨迹文件），新冒出来的对不上先查清再练；再跑 `-m tcai.human`：每局按它自己那一版规则重放，写到 `~/.local/share/taverncompass/human/<规则版本>/`，训练和考试只读竞技场那一版的。`cd ai/arena && cargo build --release`，把 `target/release/libtcarena.so` 改名 `tcarena.abi3.so` 放进一个目录，下面写作 `库`。`tcai.cardtext` 把牌面做成 `runs/cardtext.npy`、`runs/cardabout.npy`。
-2. **训练**。在 `ai/` 里：
+1. **Prepare.** Build `sim/`, then in the repository's root run `PYTHONPATH=.:ai python3 -m tcai.pull [NODE]`. First check the engine against the whole games just fetched (`tools/enginecheck.py`, `offercheck.py`, `randomcheck.py`, `seencheck.py`, each followed by the trace files) and clear up every new mismatch before training. Then run `-m tcai.human`: games nobody was playing are left out, conceded ones give only their boards, and every other game is replayed by its own version of the rules, into `~/.local/share/taverncompass/human/<rules>/`; training and exams read only the version the arena plays. `cd ai/arena && cargo build --release` and put `target/release/libtcarena.so` into a folder as `tcarena.abi3.so`; the folder is `LIB` below. `tcai.cardtext` makes `runs/cardtext.npy` and `runs/cardabout.npy` from the card texts.
+2. **Train**, in `ai/`:
 
    ```sh
-   PYTHONPATH=库:.:.. python3 -m tcai.ppo runs/名字 --size 256 6 --iterations 160 --seed 2   # 从零开新的，文件夹已经在就拒绝
-   PYTHONPATH=库:.:.. python3 -m tcai.ppo runs/名字 --init 起点.pt                            # 从练过的网络开新的
-   PYTHONPATH=库:.:.. python3 -m tcai.ppo runs/名字                                          # 接着练，沿用 args.json
+   PYTHONPATH=LIB:.:.. python3 -m tcai.ppo runs/NAME --size 256 6 --iterations 160 --seed 2   # from scratch; refused if the folder exists
+   PYTHONPATH=LIB:.:.. python3 -m tcai.ppo runs/NAME --init START.pt                          # a new run from a trained network
+   PYTHONPATH=LIB:.:.. python3 -m tcai.ppo runs/NAME                                          # go on, by its args.json
    ```
 
-   **默认参数就是现在的配方**，步子和随机随轮数收小也在里面（`--target-kl`、`--entropy` 写成“从第几轮起:多少”）；采用一样就改默认值，一次小实验只多写一个参数。本机一律用 `runs/start.sh 库 名字 [参数]` 起。`--init` 也可以给另一次训练的文件夹，连它的旧网络池一起带来。
-3. **看进步**：`runs/名字/log.jsonl` 的 `real.place`（训练名次），几轮合起来标准误 0.01，只能和同一种训练桌比；`pg`、`kl_end`、`explained` 突然跳就是出错了。自带的考试每项 512 局，标准误 0.04，只用来发现明显变差。
-4. **大考**：`python3 -m tcai.exam 对照.pt 新的.pt`，每项 4 批种子共 8192 局，标准误 0.012；第一个网络是基准。每桌只打一局，同一个种子下每个网络打的是同一桌，`better` 按桌配对算差：同样准，`fair` 少打三分之一的局，`start` 少打八成。`leaning` 是有某个种族的桌子里，最后主要打它的比例，最高的三个：接近 1 就是只会一种打法。`--strange 0.2` 藏起两成牌的编号再考：名次掉得少，新补丁的牌才打得好。
+   **The defaults are the current recipe**, including steps and randomness that shrink with the rounds (`--target-kl`, `--entropy`, written "from round:value"). What is adopted becomes a default, so a small experiment is one parameter more. On our own computer always start with `runs/start.sh LIB NAME [PARAMETERS]`. `--init` also takes another run's folder and brings its pool of past networks along.
+3. **Watch it**: `real.place` in `runs/NAME/log.jsonl` is the placement in training, with a standard error of 0.01 over a few rounds; compare it only between the same kind of tables. A sudden jump of `pg`, `kl_end` or `explained` means something broke. The exams built into training have 512 games each and a standard error of 0.04: they only show a clear decline.
+4. **The exam**: `python3 -m tcai.exam CONTROL.pt NEW.pt`, 8192 games a part in 4 batches of seeds, standard error 0.012; the first network is the baseline. Every table is played once, and under one seed every network plays the same tables; `better` is the difference paired by table, which for the same certainty takes a third fewer games in `fair` and 80% fewer in `start`. `leaning` gives, of the tables that have a tribe, the share that ended as mainly that tribe, for the highest three: near 1 means it plays only one way. `--strange 0.2` hides the numbers of 20% of the cards: the less it loses, the better it will play a new patch's cards.
 
-   对手和接手的局面都只取自留出的三成大厅（`human.held_out`，按局分），训练从没见过。训练和考试两边的强弱各自校准。
+   It uses the newest test set (`~/.local/share/taverncompass/tests/<rules>/<day>/`, or else the 30% of lobbies held out of the samples); `--human FOLDER` takes another, such as the published one. To make one: `python3 -m tcai.testset FOLDER --without OLDER...`, then `python3 -m tcai.calibrate NETWORK --human FOLDER`. When it is time to: [process.md](process.md#test-sets).
 
-   | 考试 | 对手 |
+   | Part | Opponents |
    | --- | --- |
-   | `fair` | 七个都和真实遇到的一样强。**以它为准** |
-   | `hard` | 同 `fair`，对手比真实遇到的强（`exam.HARD`），第 1 名只有两成。`fair` 快打满了，差别看这里 |
-   | `start` | 从真人第 5–10 回合的局面接着打。约一成半的局面（80 个里 12 个）接手前就已出局，名次定死，对每个网络都一样，差别因此小一成半 |
-   | `taken` | 从真人某一回合开头的完整局面接着打，手牌、酒馆、金币都一样，对手同 `fair` |
+   | `fair` | All seven as strong as those really met. **This one decides** |
+   | `hard` | As `fair`, but stronger than those really met (`exam.HARD`): only 20% first places. `fair` is nearly full marks, so look for differences here |
+   | `start` | Goes on from a real player's board of turns 5–10. About 15% of them are as good as dead at the start, their place fixed, which makes differences 15% smaller |
+   | `taken` | Goes on from a real player's whole position at the start of one of turns 1–10, with the same hand, tavern and Gold; opponents as in `fair` |
 
-## 改动要守住的
+## What a change must keep
 
-- **改了引擎规则、卡池或 `tactics.rs`，或者出了补丁**：旧成绩不能比，基准网络重考。新补丁刚出还没有对局时，样本文件夹是空的，先不训练。**改了动作或卡牌编号**：重新训练。
-- **加输入**：
-  - **引擎照着办的，网络都要看得见**：`python3 tools/seencheck.py` 把真实局面里的东西一样一样改掉，引擎的状态变了而网络的输入不变就报；有意不给的写进它的 `UNSEEN` 和理由。引擎给玩家加了新的计数（`PlayerStats`），`grown.rs` 的 `tally` 不决定给不给看就编不过。
-  - 只加浮窗在真实对局里也读得到的（`side.rs` 的 `set_side`）。训练里有值、真实对局里总是 0 的会教坏它。
-  - 加之前比一遍 `tcai.human` 的真实样本和竞技场的样本，每一项出现的比例和大小要相近。只有完整的轨迹才算样本（[protocol.md](../docs/protocol.md) 的“决策轨迹”）。
-  - 新的层从 0 开始（`model.py`），旧网络补上全 0 的层，打法不变就能接着练；它们的学习率是别处的 10 倍（`ppo.ADDED`）。连优化器一起转换时，新层的步数也要从 0 开始。
-- **只为提速的改动**，两样都要证明没变：同种子、同一个固定的打法，新旧两份编译的样本逐字节相同（`python3 -m tcai.same`）；同一批样本各学一遍，差别不大于旧版用两个种子打乱次序各学一遍的差别（同种子重跑完全相同，不能当尺子），大考同种子的成绩不变。
-
-## 现在的成绩
-
-竞技场 `3673055`，2026-12-30，307 局真实对局，考试只用留出的三成（`runs/human-zb`）。每格 8192 局的平均名次，标准误 0.014–0.024，种子 32–35。`zero-b` 第 1440、1920 轮和 `zero` 第 1920 轮是后两天用新一份竞技场考的，`long-b2` 和 `zero-b` 第 960 轮在它上面重考，差 0.00–0.01。
-
-| 网络 | `fair` | `hard` | `start` | `taken` |
-| --- | --- | --- | --- | --- |
-| `long-b2` 第 2480 轮（384 维 8 层，旧家谱最强的） | 1.909 | 3.058 | 4.841 | 2.059 |
-| `zero` 第 960 轮（256 维 6 层，从零练的） | 1.950 | 3.136 | 4.953 | 2.093 |
-| `zero` 第 1440 轮（256 维 6 层，从零练的） | 1.836 | 3.012 | 4.865 | 2.053 |
-| `zero` 第 1920 轮 | 1.784 | 2.927 | 4.831 | 2.005 |
-| `zero-b` 第 960 轮（384 维 8 层，从零练的，没见过考试的局） | 1.864 | 3.031 | 4.927 | 2.073 |
-| `zero-b` 第 1440 轮 | 1.754 | 2.875 | 4.841 | 2.003 |
-| **`zero-b` 第 1920 轮**（最强的，浮窗现在带的） | **1.647** | **2.719** | **4.775** | **1.939** |
-| `long-b` 第 960 轮（浮窗以前带的） | 2.046 | 3.290 | 4.930 | 2.168 |
-| `zero` 第 160 轮（从零小比试的对照） | 2.709 | 4.135 | 5.385 | 2.645 |
-
-- **`zero-b` 第 1920 轮**比 `long-b2` 第 2480 轮好 0.25、0.34、0.08、0.12（顺序同上表），换没用过的种子（432–435）好 0.21、0.39、0.06、0.12，标准误 0.017–0.024；比浮窗以前带的 `long-b` 好 0.40、0.57、0.16、0.23。2027-01-02 起随浮窗发布（用户定的，没有等新线超过它），好不好用 `tools/followed.py` 判。
-- **都只会一种打法**：大厅有机械时 92–97% 打成机械，`zero-b` 第 1920 轮 87–88%；第 14 回合平均 4.3–4.8 本。
-- **没见过的牌稳得多**（重做测试集以前量的）：每局藏起两成牌的编号（`--strange 0.2`），`fair`、`hard`、`start` 比不藏时，`long-b` 差 0.055、0.126、0.074 名，`td9` 差 0.185、0.369、0.155，win5 差 0.215、0.373、0.148。
-- 真人在真实对局里平均 4.4 名，同样的阵容放进 `fair` 是 5.3 名，所以考场不偏松。网络自己在真实对局里能到几名还不知道。
-- **真实对局**（到 2026-12-29）：照着打的 20 局平均 2.45 ± 0.36 名，前四 90%，第一 30%；自己打的 160 局 4.11 ± 0.20。只是相关，局数还要攒。`fair` 和它对得上，少拿的名次八成以上丢在第 12 回合以后（EXPERIMENTS.md 的“真实对局里照着打”）。
-- **真实局面里的 `long-b`**（同样 120 局，抽 2784 个决策，2026-12-27）：没有报错；对名次的估计分得更开，最后第 1 名的局平均 0.59、第 8 名的 −0.27（win5 是 0.54、0.00，1 是第 1 名）。场上已经有三张同族（不是机械）时，它买机械的比例和商店里的一样（26% 对 25%），不会硬转；还没有定型时 67% 买机械（商店里 27%，真人 22%）。真人升本的 79 个局面里，它多半先买、先刷。
-
-## 速度
-
-一轮 52 万个决策约 33 秒（5070 Ti，20 核，用 14 个线程）：打牌 21 秒，学习 11 秒。打牌卡在处理器，学习卡在显卡，没有数量级的余地。
-
-- **打牌**：每个决策约 250 微秒单核，大半是“加成给谁”的试打（八个决策里一次，每次约 1 毫秒；浮窗打得更多、也听得更多，见 `Tactics::LIVE`，训练用的在 `lobbies.TACTICS`）。其余是观测 16、调整站位 16、别的加分 11、引擎 21 微秒。试打的场数已经减到不多选错的最少（`tactics.rs` 的 `ORDER`）；教给网络、少试一部分，试过没有用（`EXPERIMENTS.md`）。网络分批、对局分组轮流（`play.Turns`），显卡只用了一半。
-- **学习**：每秒约 24000 行。网络只算有内容的位置（中位 23 个），半精度；形状可变的编译会偶发崩溃，所以每种形状各编一份。
-- **内存**：每 10 万个决策 0.39 GB（看到的局面压着存，用时才展开），256 维 6 层的进程峰值约 5.9 GB。
-- **录对局**（`tcai.aim`，网络固定）：B 机上每批 13 万个决策 4.7 秒。慢在两处：存盘（原样每批 1.3 GB，磁盘每秒只写得动 130 MB；86% 是零，压缩后 41 MB，读回来逐字节相同），和同时打的桌数（288 桌每秒 2.1 万个决策，1152 桌 3.4 万，2304 桌 4.0 万；线程从 14 加到 20、分组从 2 加到 4 都没有更快）。训练一轮已经相当于 1152 桌，再加只快一成半，却有更多局是旧一轮的权重打的，不加。
-- **没做的一条路**：边打边学，一轮再快约 1.6 倍，但打牌用的是旧一轮的权重。
+- **After a change to the engine's rules, the pool or `tactics.rs`, or a patch**, old scores no longer compare: examine the baseline again. Right after a patch, before there are games, the sample folder is empty: do not train yet. **After a change to the numbers of actions or cards**: train anew.
+- **Adding inputs**:
+  - **Whatever the engine goes by, the network must see.** `python3 tools/seencheck.py` changes one thing after another in real positions and reports where the engine's state changes and the input does not. What is left out on purpose is in its `UNSEEN`, with the reason. When the engine counts something new for a player (`PlayerStats`), `tally` in `grown.rs` does not compile until it is decided whether to show it.
+  - Add only what the overlay can read in real games too (`set_side` in `side.rs`). An input with values in training that is always 0 in real games teaches it wrong.
+  - First compare the real samples of `tcai.human` with those of the arena: how often each item occurs, and its size, should be close. Only whole traces are samples ([protocol.md](../docs/protocol.md), "决策轨迹").
+  - New layers begin at 0 (`model.py`): an old network gets layers of zeros, plays as before and can be trained on. They learn 10 times as fast as the rest (`ppo.ADDED`). When an optimizer is converted along, the new layers' step count starts at 0 too.
+- **A change for speed only** must be shown to change nothing, twice: with the same seed and one fixed way of playing, the samples of the old and the new build agree to the byte (`python3 -m tcai.same`); and learning once from the same samples differs no more than the old version does between two seeds of shuffling (the same seed gives exactly the same result, so it is no yardstick), with the exam's scores unchanged under the same seeds.

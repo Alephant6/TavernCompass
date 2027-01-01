@@ -4,162 +4,71 @@
 
 # 酒馆罗盘 TavernCompass
 
-**炉石传说酒馆战棋的开源浮窗：中英双语，致命提醒、战斗模拟、对手阵容、流派攻略，<br>还有一个拿玩家的真实阵容当对手练出来的出牌 AI。**
+**炉石传说酒馆战棋的开源浮窗：致命提醒、战斗模拟、对手阵容、流派攻略，<br>还有一个拿玩家的真实阵容当对手练出来的出牌 AI。**
 
-[![最新版本](https://img.shields.io/github/v/release/lihan3238/TavernCompass?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=e8a33d)](https://github.com/lihan3238/TavernCompass/releases/latest)
+[![最新版本](https://img.shields.io/github/v/release/lihan3238/TavernCompass?display_name=release&label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=e8a33d)](https://github.com/lihan3238/TavernCompass/releases/latest)
 [![下载](https://img.shields.io/github/downloads/lihan3238/TavernCompass/total?label=%E4%B8%8B%E8%BD%BD&color=e8a33d)](https://github.com/lihan3238/TavernCompass/releases)
 [![许可](https://img.shields.io/github/license/lihan3238/TavernCompass?label=%E8%AE%B8%E5%8F%AF)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/lihan3238/TavernCompass?style=social)](https://github.com/lihan3238/TavernCompass/stargazers)
 
-[English](README.en.md) · [下载](https://github.com/lihan3238/TavernCompass/releases/latest) · [社区站](https://bg.lihan3238.com) · [功能](#功能) · [出牌 AI](#出牌-ai测试版) · [社区](#社区没有中心服务器) · [安装](#安装) · [参与](CONTRIBUTING.md)
+[English](README.en.md) · [下载](https://github.com/lihan3238/TavernCompass/releases/latest) · [使用说明](docs/manual.md) · [社区站](https://bg.lihan3238.com) · [模型和测试集](https://huggingface.co/TavernCompass) · [参与](CONTRIBUTING.md)
 
 </div>
 
 ![第 9 回合的示意图](docs/images/overlay.png)
 
-<sub>示意图：深色的是浮窗，彩色框是游戏自己的界面区域，浮窗只占游戏画面两边的空白竖条和顶部正中。图由 `tools/preview.py` 用测试对局生成，不是真实截图。</sub>
+<sub>示意图，由 `tools/preview.py` 用测试对局画成：深色的是浮窗，彩色框是游戏自己的界面。浮窗只占两边的空白竖条和顶部正中。</sub>
 
-## 为什么用它
+## 它做什么
 
-- **为国服做，也能在全球服用**：中文和英文界面，跟着游戏的语言，右键菜单里能换；卡名、卡图和自带的攻略一起换。两边的规则一样，版本自动识别；还没有在全球服的客户端上实测过。
-- **不挑屏幕**：从 1080p 到 4K、全屏或窗口、各种比例和缩放自动适配，和游戏画面同比例。
-- **只给你算不过来的**：回合、血量、等级这些游戏里一眼能看到的不重复显示；浮窗只放游戏不显示、自己不方便算、马上用得上的。
-- **不剧透**：战斗模拟的结果等战斗动画演完才更新。
-- **不打扰**：只在炉石在前台时出现，不抢焦点；新版本在你不打对局时静默装好，装坏了自动回滚。
-- **Windows 和 Mac 都能用**：Mac 版要 M 系列芯片（苹果自研的处理器）、macOS 12 以上。
-- **安全**：只读游戏日志和两样界面上本来就显示的内存数据（Mac 版完全不读内存），不改内存、不注入、不碰网络连接。
-- **数据属于玩家**：免费开源，没有广告；攻略和统计由玩家共建，每个浮窗都存一份全部攻略和最近对局，不依赖任何公司的服务器。
+- **致命提醒**：下一个对手可能打死你时标红，你可能斩杀对方时标绿。
+- **战斗模拟**：开战时用双方真实阵容打 1 万场，给出胜负比例和伤害区间。结果等动画演完才更新，不剧透。
+- **对手阵容**：下一个对手上次的阵容一直显示；鼠标停在排行榜头像上，看任意一家。
+- **流派攻略**：按本局种族和你手里的牌排好，点一篇就列出还缺的核心卡，商店里有的会亮起来。
+- **出牌建议**（测试版）：买、卖、打出、升本、刷新、冻结，下一步做什么。
+- **两局之间**：对局总结、逐回合复盘、本次战绩。
 
-## 功能
-
-对局中：
-
-- **致命提醒**：下一个对手上次的阵容全活就能打死你时，标红提醒；反过来能斩杀对方时，标绿提醒。
-- **战斗模拟**：开战时用双方的真实阵容模拟 1 万场，给出胜负比例和伤害区间。
-- **对手阵容**：下一个对手上次的阵容一直显示；鼠标停在排行榜的头像上，可以看任意一家的阵容。
-- **流派攻略**：右边竖条按本局的种族和你手里的牌排好，绿色推荐，白色是核心卡这局都有，黄色缺几张，红色打不成（在“全部”里）。点一篇，列出已有的和还缺的核心卡；商店里有还要的核心卡时，卡单和商店那张卡一起亮起来。流派名后面是从对局里算出的评级（比如 T1）。
-- **刷新概率**：攻略里还缺的卡，刷一次能出现的概率，按卡池余量和看得到的卡算。
-- **选英雄**：给出统计数据和攻略推荐。本局的 5 个种族自动读出，不用自己点（Mac 版从见过的牌推断）。
-- **时空扭曲**：标出每个选项和你场面的契合程度，以及攻略推荐了哪些。
-- **出牌建议**：买牌阶段给出下一步：买、打出、给谁、卖、升本、刷新、冻结、选哪个。AI 看着整个局面自己判断，不受你选的攻略限制。见“出牌 AI”。
-- **卡图**：鼠标停在浮窗里的卡名上，旁边显示这张卡的图（第一次用到时下载，右键菜单里可以关）。
-
-两局之间：对局总结、逐回合复盘、本次会话的战绩。在程序文件夹里运行 `run-console.bat --stats`，可以看长期统计、每篇攻略的评级和认不出的卡名。
-
-## 出牌 AI（测试版）
-
-出牌建议来自一个神经网络，不是查表：
-
-- **在模拟引擎里练**：一半对局和自己、过去的自己同桌，一半和照真实对局阵容走的对手同桌，只按最后的名次学。
-- **在你的局面里想几步**：每次给建议前，在引擎里推演候选动作，挑最好的。只用你看得到的信息，对手的阵容是上次交手时的。
-- **贴着真实的大厅**：开了上传的浮窗，每局结束后把这局的操作记录（每一步的局面和你的操作，匿名）传给社区站；训练用的对手、开局和考试都来自这些真实对局，只用记录完整的。
-- **规则和游戏对过**：引擎把真实对局一步步重打一遍，和游戏的结果比。现有 578 局、11 万多步操作里，对不上的只有 12 步，每一步为什么都写在 [`tools/enginecheck.py`](tools/enginecheck.py) 开头。
-- **随自动更新送达**：网络约 35 MB，有新的才下载。右键菜单里可以关掉。
-
-现在还是测试版，训练还在继续，后面会换更强的。它不是总对：觉得某一步不对，到 [Issues](https://github.com/lihan3238/TavernCompass/issues) 告诉我们。代码和训练记录在 [`ai/`](ai/README.md)；练出来的网络，包括放弃的路线，都公开在 [Hugging Face](https://huggingface.co/TavernCompass)。各版网络打得怎么样，看 [Top4Bench 排行榜](https://huggingface.co/spaces/TavernCompass/Top4Bench)；你也可以拿自己的 AI 来打榜。
-
-## 社区：没有中心服务器
-
-![社区站的流派页](docs/images/community.png)
-
-在社区站 [bg.lihan3238.com](https://bg.lihan3238.com) 可以：
-
-- 发布流派攻略，也可以在别人的攻略基础上改进；
-- 看攻略的实战评级：走上这个流派的玩家，比同一回合在走攻略的人平均好多少名，以及哪些攻略已淘汰、为什么（[docs/comp-rating.md](docs/comp-rating.md)）；
-- 看英雄和卡牌的统计；
-- 下载浮窗（它镜像了 GitHub 的发布页，GitHub 打不开时用它）。
-
-浮窗默认连这个社区站，自动同步攻略和统计。社区数据（匿名对局、攻略、赞、操作记录）不归任何人：每个社区站把收下的数据记成一本签了名的账，后一页接着前一页的指纹，谁转手都改不了、藏不住；每个社区站都存一份完整副本，每个浮窗也存着全部攻略和最近四周的对局，自己算统计和排名，不用相信哪个网站算的数。社区站谁都能开，开了以后互相同步；一个站关了，数据还在别处。
-
-**你打的对局默认匿名上传**，算进英雄统计和攻略评级，也给出牌 AI 训练用。记录不带昵称、账号和具体时间，也没有任何能把你的几局连到一起的东西；而且只传给你自己连的社区站。
-
-这些都在 `%APPDATA%\TavernCompass\config.json`（Mac 是 `~/Library/Application Support/TavernCompass/config.json`）里改：
-
-| 写上 | 效果 |
-| --- | --- |
-| `"language": "en"` | 界面用英文（`"zh"` 是中文）；不写就跟着游戏 |
-| `"share_enabled": false` | 不上传对局 |
-| `"keep_logs": false` | 不在本机存匿名化的对局日志（操作记录从它提取，最多占 300 MB） |
-| `"nodes": ["https://bg.lihan3238.com", "https://另一个社区站"]` | 连几个社区站，它们会互相认识 |
-| `"nodes": []` | 一个社区站也不连 |
-
-想看会传什么，运行 `run-console.bat --share-preview`。连不上社区站时，也可以用数据包交换：`run-console.bat --export-items 文件` 导出，`--import-items 文件` 导入。
-
-- 协议和上传的字段：[docs/protocol.md](docs/protocol.md)
-- 为什么这样设计：[docs/decentralization.md](docs/decentralization.md)
-- 自己开社区站：[node/README.md](node/README.md)
-
-### 流派攻略
-
-攻略是纯文本文件，放进 `config.json` 旁边的 `guides` 文件夹就能用；格式和浮窗从哪些地方读攻略见 [docs/guide-format.md](docs/guide-format.md)。
+支持 Windows 和 M 系列芯片的 Mac，国服和全球服，中文和英文，1080p 到 4K。免费开源，没有广告。
 
 ## 安装
 
-不用装 Python，也不用管理员权限。Mac 见[下面](#mac-版)。
+**Windows**：不用装 Python，不用管理员权限。
 
-1. 在社区站 [bg.lihan3238.com](https://bg.lihan3238.com) 点“下载浮窗”，或者从 [Releases](https://github.com/lihan3238/TavernCompass/releases)（发布页）下载 `TavernCompass-版本号.zip`（约 19 MB）。名字里带 `-update` 的小压缩包是自动更新用的，不用下它。
-2. 解压到一个你有写权限的地方，比如 `D:\`（不要放在 `Program Files` 里）。
-3. 打开解压出来的 `TavernCompass` 文件夹，双击 `酒馆罗盘.exe`。只要双击这一次：以后炉石一开浮窗就出来，炉石关了浮窗也退出，开机后也是这样。
+1. 在[社区站](https://bg.lihan3238.com)或[发布页](https://github.com/lihan3238/TavernCompass/releases/latest)下载 `TavernCompass-版本号.zip`（约 50 MB）。
+2. 解压到你有写权限的地方，比如 `D:\`，不要放进 `Program Files`。
+3. 双击里面的 `酒馆罗盘.exe`。
 
-出了问题，看 `%APPDATA%\TavernCompass\error.log`。浮窗只往程序文件夹和 `%APPDATA%\TavernCompass` 里写东西，另外写一项开机启动和炉石的日志设置（见下），不改系统设置。
+只要双击这一次。以后它随炉石开关，自动更新，装坏了自己退回。
 
-**随炉石开关**：双击后，后台留一个很小的等待进程（任务管理器里是一个 `pythonw.exe`），每 3 秒看一眼炉石开了没有：炉石启动就打开浮窗，炉石关掉 20 秒后浮窗退出。它把自己登记为当前用户的开机启动项（注册表 `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `TavernCompass`）。
+**Mac**：见[使用说明](docs/manual.md#mac)，第一次打开要在系统设置里点一次“仍要打开”。
 
-- 右键菜单的“退出酒馆罗盘”只关掉这一次的浮窗，下次开炉石时它会再出来。
-- 不想要这样，在右键菜单里把“随炉石自动开关”点成“关”：开机启动项删掉，等待进程退出，之后双击就一直开着，直到你从菜单退出。
-- 删除 `TavernCompass` 文件夹之前，也先点成“关”，否则等待进程还在用里面的文件，删不干净。
+设置、卸载、没有日志、连不上社区站，也都在[使用说明](docs/manual.md)里。
 
-**自动更新**：浮窗每 6 小时查一次新版本，在后台下载，核对发布者的数字签名后放好，下次随炉石启动时换上，不会在对局中打扰你。新版本启动失败或头 3 分钟里崩溃，会自动换回旧的。查更新只发送程序版本号，社区站只按天累计次数，不记是谁。不想自动更新，在 `config.json` 里写 `"auto_update": false`。
+## 安全和隐私
 
-**炉石的日志**：浮窗靠它读对局，会自己写好设置（和 HDT、Firestone 一样，只改这几项）；写的时候炉石开着的话，重启一次炉石才生效，浮窗会提示。炉石装在需要管理员权限的目录、写不进去时，手动改这两处：
+- **只读**：读游戏自己写的日志；Windows 版另外从内存里读一样东西，本局的 5 个种族，游戏界面上本来就显示。不改内存，不注入，不碰网络连接。
+- **风险由你判断**：网易的用户协议按字面禁止一切“读取”游戏数据的第三方程序，只读日志的工具也算在内。目前没见过因为 HDT、Firestone 这类工具封号的公告。读内存可以在右键菜单里关掉。
+- **对局默认匿名上传**给社区站，用来算英雄统计和攻略评级、训练和考核出牌 AI；清洗过的一部分会作为公开测试集发布。记录里没有昵称、账号和具体时间，也没有能把你的几局连到一起的东西。[怎么关、会传什么](docs/manual.md#上传和隐私)。
 
-- `%LOCALAPPDATA%\Blizzard\Hearthstone\log.config` 的 `[Power]` 段：`LogLevel=1`、`FilePrinting=True`、`Verbose=True`；
-- 炉石安装目录的 `client.config`：`[Log]` 段写 `FileSizeLimit.Int=-1`，否则日志写到 10 MB 就停，常常在对局中间。
+## 出牌 AI
 
-### Mac 版
+一个神经网络，在模拟引擎里从零练出来：对手是它自己和照真实对局阵容走的座位，只按最后的名次学。规则拿 578 局真实对局、11 万多步核对过，[对不上的只有 12 步](tools/enginecheck.py)。
 
-要 M 系列芯片的 Mac，macOS 12 以上。在一台 M1 的 MacBook Air（macOS 27）上用国服客户端实测过，全屏和窗口都行。
+它还是测试版，毛病我们知道：**太偏爱机械，升本比真人晚**。怎么练、试过什么、哪些没成，都公开在 [`ai/`](ai/README.md)（英文）；上一代的模型、没成的试验和清洗过的测试集在 [Hugging Face](https://huggingface.co/TavernCompass)，你可以接着练，也可以拿自己的 AI 来打 [Top4Bench 排行榜](https://huggingface.co/spaces/TavernCompass/Top4Bench)。
 
-1. 在社区站 [bg.lihan3238.com](https://bg.lihan3238.com) 点“Mac 版”，或者从 [Releases](https://github.com/lihan3238/TavernCompass/releases) 下载 `TavernCompass-版本号-mac.zip`（名字里带 `-mac-update` 的是自动更新用的，不用下）。
-2. 双击解压，把“酒馆罗盘”（`TavernCompass.app`）**拖进“应用程序”文件夹**，从那里打开。
-3. 第一次打开，macOS 会说无法验证它：我们没有苹果的付费开发者证书。点“完成”，再到“系统设置”的“隐私与安全性”，往下找到酒馆罗盘，点“仍要打开”。只要这一次。
+## 社区
 
-以后和 Windows 版一样随炉石开关，登录后也是。它没有程序坞图标，右键点浮窗出菜单。和 Windows 版不同的：
+攻略、评级和统计由玩家共建，在[社区站](https://bg.lihan3238.com)上看和写。没有中心服务器：谁都能[开一个社区站](node/README.md)，站之间互相同步，每个浮窗也存着全部攻略，一个站关了数据还在。
 
-- **不读游戏内存**：本局的种族从见过的牌推断，开头几回合可能不全。
-- 设置、攻略和 `error.log` 在 `~/Library/Application Support/TavernCompass`；登录启动是 `~/Library/LaunchAgents/io.github.lihan3238.taverncompass.plist`；炉石的日志设置在 `~/Library/Preferences/Blizzard/Hearthstone/log.config`。
-- 自动更新只换浮窗自己，不换里面的 Python；哪天要换 Python 了，得重新下载一次。
-- 要卸载，先在右键菜单里把“随炉石自动开关”点成“关”，再把它拖进废纸篓。
-
-**刚装好战网就打不开炉石、或者浮窗说没有日志**：安装程序带起来的战网权限不对，炉石存不了自己的数据，也读不到日志设置。把战网和炉石都完全退出，再从“应用程序”打开战网、进炉石就好。
-
-### 其他
-
-- `酒馆罗盘.exe` 就是 Python 官方的 `pythonw.exe`（带 Python 软件基金会的数字签名）换了个名字，用 `runtime` 文件夹里的 Python（一种编程语言，浮窗用它写成）启动浮窗。
-- 命令行功能用文件夹里的 `run-console.bat`（只有 Windows 版有）；不带参数双击它，会在控制台里打印浮窗解析到的事件，排查问题用。
-- 直接从源码运行要自己装 Python 3.12 或更高版本，不会自动更新，也不随炉石开关。
-
-## 安全与隐私：读游戏内存
-
-这一节只关 Windows 版。本局的 5 个种族不在日志里，浮窗像 HDT 和 Firestone 一样从游戏内存里读：只读，不改内存，不注入，只读这一样，它在游戏界面上本来就显示。网易的用户协议禁止“读取”游戏数据的第三方程序，按字面连只读日志的工具也算在内；目前没见过因为 HDT 或 Firestone 封号的公告，但风险由你自己判断。不想读，在右键菜单里把“自动识别种族”点成“关”：种族改从见过的牌推断，开头几回合可能不全。
+写攻略、开社区站、写代码、一起练 AI，从[参与](CONTRIBUTING.md)开始。报告问题请附上 `error.log`，不要贴 `Power.log`：里面有你的 BattleTag（战网昵称）。
 
 ## 已知限制
 
-- 模拟（胜率）不算异常规则。出牌建议的网络也没练过异常规则，以及每局人人都有饰品或任务的玩法：这几种现在都没开，回来了要重新训练。个别英雄自带的饰品和任务奖励（比如经理马林、德纳修斯大帝），胜率会算，网络也练过。
-- 双人模式没有胜率和出牌建议，鼠标停在排行榜上也不出对手的阵容：两队各出两人轮流打，和单人不是一套算法。对手、阵容、名次、复盘都有。
-- 炉石升级 Unity（它用的游戏引擎）后，读内存的位置会变，浮窗会自己重新找；找不到时 `error.log` 里会写，种族改从见过的牌推断。
-- 还没有人反馈过在全球服上用得怎么样。它和国服的客户端是同一份（暴雪版本服务器上的编号相同），应该能用。
-
-## 参与
-
-欢迎写攻略、开社区站、写代码、做出牌 AI 的训练实验，见 [CONTRIBUTING.md](CONTRIBUTING.md)。报告问题时请附上 `error.log`，不要贴原始的 `Power.log`：里面有你的 BattleTag（暴雪账号昵称）。
+- 双人模式没有胜率和出牌建议，别的都有。
+- 异常规则、人人有饰品或任务的玩法，胜率不算，网络也没练过（现在都没开）。
+- 全球服没有人确认过；客户端和国服是同一份，应该能用。
 
 ## 许可
 
-- 代码和[出牌网络](https://huggingface.co/TavernCompass)：[AGPL-3.0](LICENSE)（开源许可：修改后发布或拿来提供网络服务，都要公开源码）。
-- 读内存的方法和数据结构位置：来自 [UnitySpy](https://github.com/Zero-to-Heroes/unity-spy-.net4.5)（Firestone 用的读取库），MIT 许可，声明在 `taverncompass/memory.py` 末尾。
-- 战斗模拟引擎（`engine/`）：来自 [HSBRSIM](https://github.com/Gallo13th/HSBRSIM) 对 [AutoTavern](https://github.com/MCG-NJU/AutoTavern)（开源的酒馆战棋模拟器）的分支，MIT 许可，见 `engine/LICENSE`。
-- 攻略：版权归各自作者，按文件里写的许可使用；种子攻略是 CC0（放弃全部权利）。
-- 卡牌数据和卡图：来自 [HearthstoneJSON](https://hearthstonejson.com/)（社区维护的炉石卡牌数据），版权归暴雪娱乐；卡图只在你的电脑上下载和缓存，不随程序发布。
+代码和网络是 [AGPL-3.0](LICENSE)，测试集和自带的攻略是 CC0。用到的别人的东西：读内存的方法来自 [UnitySpy](https://github.com/Zero-to-Heroes/unity-spy-.net4.5)（MIT），战斗引擎来自 [AutoTavern](https://github.com/MCG-NJU/AutoTavern) 的[一个分支](https://github.com/Gallo13th/HSBRSIM)（MIT，见 `engine/LICENSE`），卡牌数据和卡图来自 [HearthstoneJSON](https://hearthstonejson.com/)，版权归暴雪娱乐；别人写的攻略版权归作者。
 
 本项目与暴雪娱乐、网易无关。

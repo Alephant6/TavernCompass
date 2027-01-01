@@ -1,45 +1,45 @@
-# 引擎和 bgsim
+# The engine and bgsim
 
-酒馆战棋单人模式的规则引擎：战斗、招募、牌池、8 人大厅、网络的观测。一份规则三处按路径用：`sim/`（浮窗的 `bgsim`，协议和输入映射写在 `sim/src/main.rs` 开头）、`ai/arena`（训练）、`tools/complab`（推演攻略）。改了这里，三处都重编。
+The rules engine for solo Battlegrounds: combat, recruiting, the minion pool, the 8-player lobby, the network's observations. One set of rules, used by path in three places: `sim/` (the overlay's `bgsim`; protocol and input mapping are written at the top of `sim/src/main.rs`), `ai/arena` (training) and `tools/complab` (playing out guides). After changing this, rebuild all three.
 
-- **来源**：AutoTavern（南京大学 MCG 组的酒馆战棋模拟器）的 TavernGym，经 HSBRSIM（Gallo13th 的分支，补全到 37.2.0.258741）的 `rust/crates/hsbg-engine`，2026-12-23 从我们 fork 的提交 `1175c2a`（lihan3238/HSBRSIM 的 `tc-pin`）原样搬入，之后在这里维护。搬入前每处改动的动机和证据在那个提交的 `rust/FORK.md`。已发布的旧版浮窗的源码还指向那个 fork，不要删它。
-- **许可**：本目录是 MIT（`LICENSE`、`NOTICE`，原作者署名保留），仓库其余部分是 AGPL-3.0。HSBRSIM 仓库 `rust/` 以外的内容没有许可，不要拷进来。
+- **Origin**: TavernGym of AutoTavern (the Battlegrounds simulator of the MCG group at Nanjing University), via `rust/crates/hsbg-engine` of HSBRSIM (Gallo13th's branch, completed to 37.2.0.258741), moved in unchanged on 2026-12-23 from commit `1175c2a` of our fork (`tc-pin` of lihan3238/HSBRSIM), and maintained here since. The motive and evidence of each change made before the move are in `rust/FORK.md` of that commit. The source of released older versions of the overlay still points at that fork; do not delete it.
+- **Licence**: this directory is MIT (`LICENSE`, `NOTICE`, the original authors' credit is kept), the rest of the repository is AGPL-3.0. What is outside `rust/` in the HSBRSIM repository has no licence; do not copy it in.
 
-## 规则和卡牌
+## Rules and cards
 
-- **以实战日志为准**：卡面有歧义时，先在日志里找这张卡怎么结算，把依据写在脚本旁边；找不到就写明是按哪张同类牌推断的。
-- **卡牌编号是表里的位置**，网络认的就是它：新牌接在表尾，不挪、不删。观测、动作或编号变了要重新训练；规则或卡池变了，网络的旧成绩不能再比。
-- **能不能用、能指谁，以客户端列出的选项为准**：玩家每次操作之前，日志里都有全部选项和拒绝的理由。`tools/optioncheck.py` 把真实对局的都和引擎的比一遍（12 秒），改了 `TargetSpec` 或使用条件就跑。“相同类型”只能指有类型的，给关键词的不能指已经有的，要往手里放牌的技能手牌满了不能按，付生命值不能付到 0。
-- **数字从卡面读**：脚本里不写卡面上有的数字。`me.num(k)` 是普通卡卡面的第 k 个数字（从 0 数），金色的翻倍用 `me.g()`；金色卡面自己另有数字时用 `me.own(k)`。`Script::shown` 里同样用 `sh.num`、`sh.own`。复仇和发动的数字由引擎读，脚本不管。
-- **改了脚本**：`python3 tools/patch.py scripts [编号]`，重量哪些数字脚本没有读；改之前和之后各跑一次 `cargo run --release --example probe`，没打算改的牌那一行应当一字不变。
-- **新补丁**：见 [docs/patches.md](../docs/patches.md)。`cargo run --release --example content_report` 列出还没写效果的牌（`script::implemented`）。
-- **什么算施放法术**（99 局的计数和触发核对过）：从手里打出的鲜血宝石算法术，不算酒馆法术；效果替你用的宝石两样都不算；时空扭曲里的法术算法术，不算酒馆法术，也不吃酒馆法术的额外加成。
-- **选择没答完，后续就等着**（`Waiting`）：发现的牌选定以后，才轮到“施放后”“触发战吼后”（每次战吼等自己的那次发现）“打出后”“出售后”和重复施放；三连也等选择答完、等听见这件事的都应答完；花掉铸币触发的（“每花费 N 枚铸币后”）排在整个动作的最后，三连之后。次序的测试在 `tests/all/order.rs`，真实对局里出过错的在 `tests/all/real_games.rs`。
-- **回合开始的先后**：时空扭曲选完牌，回合才开始（补铸币、开商店）→ 这回合到期的（时间管理、胜利者的面包）→ 饰品、奖励、英雄技能、整局的效果，一个接一个 → 随从从左到右 → 手牌；声明了 `asks_last` 的最后才问。谁打开了选择，排在它后面的就等着。
-- **同时发生的算一步**（`Ctx::gather`、`answer`、`flush`）：“每当获得攻击力”之类的（时空扭曲雏龙走私商），一步里对同一个随从只应答一次，应答留到下一步之前。一起给全场的是一步（一只钩尾、一次法术的第一段），重复的每一遍、逐个给的每一个（`one_by_one`）各是一步；法术的第一段和它之前最后一个“每当你施放”同一步，战吼和“触发战吼后”同一步，整个回合结束阶段是一步，“施放后”的另算。随从身上没有过的附魔单独应答一次；回合结束时先结算别处给它的效果（附魔带来的），再结算它自己的。
-- **手牌和位置**：排队等位置的牌，手里一空就先进来，排在打出的牌所给的东西前面；复制弃两张牌的，手里不够两张可弃就一张都不弃。酒馆里的随从彼此是“友方”；酒馆补位时，仆从占掉的是默认那几个随从的位置，没有随从可占才要空位；写明“酒馆总有 7 张牌”的立刻补满，其余的花掉就空着，等刷新。
-- **战斗里的两个先后**（1263 场真实战斗、46 次醒来核对过）：谁先攻，等“战斗开始时”的效果全部结算完再数随从，多的先攻，一样多就抛硬币（厄祖玛特的触须、雷矛之力的复制都算数）；伊利丹的“埃辛诺斯之翼”打完以后，轮到对方先攻，不管谁的随从多；神明在唤醒它的那个畸变怪死掉的位置醒来，在亡语之后、复生之前。
-- **“有空位时”排在所有“战斗开始时”之后**，随从的也算：手里的好斗的斥候先占掉空位，霜狼热血的复制就得等。这种召唤归还活着的那个随从，它死了就没有了。
-- **额外的攻击也算一次攻击**：有风怒的连打两下（超级风怒四下）。
-- **幽灵带着死去玩家的一切打**：饰品、奖励、鲜血宝石的数值、整局的加成、神明都在，只有英雄技能没有；它在战斗里永久获得的也留着（288 场真实的幽灵战）。
-- **“上一场战斗”**：“输了”“赢了”不把平局算进去，平局之后接着看更早的那场；“在战斗中存活”看的是打完时还在不在场。
-- **临时的圣盾到期消失也是失去圣盾**，听见的照常应答。
-- **哪些英雄不能遇到什么**（`cards.json` 的 `banned_with`，来自客户端标签）：管英雄和“发现英雄技能”，不管伙伴和时空扭曲里的“某某之力”（只有希尔瓦娜斯之力不在有畸变怪的局里出现）。
-- **买来就凑成三连的**，先合成，再轮到“购买后”；要读买到的那张牌的身材时用 `Ctx::bought`（合成前的）。
-- **成对的手牌打出一张**：随从落地 → 弃掉另一张 → 听见弃牌的 → 听见召唤的 → 战吼。
-- **时空扭曲给谁什么牌**按客户端标签（`content/timewarp.rs` 开头）；从里面“发现”的不看玩家，本局有的种族里按权重抽，不给发动它的那张自己。
-- **发现按牌池里剩下的张数抽**（578 局、7594 次发现核对过，`tools/offercheck.py`）；海礁探险者例外：候选里每张一样多，只要有一个种族是你场上有的就不给（全种族的除外）。拿来教给随从的法术不给客户端标了“教不了”的（`no_teach`）；惊扰墓穴不给磁力的和留下它的食尸鬼；随机施放的法术里没有剧烈生长（官方 37.2.1）。
-- **永久获得**：脚本里“永久获得”的一律用 `buff_perm`、`counter_perm`、`give_kw_perm`，否则在战斗里给的打完就丢，而单张卡的测试照样过。
-- 还原不了的：异常规则、对手的神明大小。
+- **Real game logs decide**: when card text is ambiguous, first find how the card resolves in the logs and write the evidence next to the script; if it cannot be found, state which similar card it was inferred from.
+- **A card id is its position in the table**, and that is what the network knows it by: append new cards to the end of the table; do not move or delete any. A change of observations, actions or ids requires retraining; after a change of rules or card pool, the network's old results cannot be compared any more.
+- **What can be used and what can be targeted follow the options the client lists**: before each of the player's actions, the log has all the options and the reasons for rejection. `tools/optioncheck.py` compares all of those of real games with the engine's (12 seconds); run it after changing `TargetSpec` or a condition of use. "The same type" can only point at something that has a type, a card giving a keyword cannot point at something that already has it, a power that puts cards into hand cannot be pressed with a full hand, and paying Health cannot pay down to 0.
+- **Numbers are read from card text**: do not write in a script a number that is on the card. `me.num(k)` is the k-th number (counting from 0) on the normal card's text, and `me.g()` doubles it for a golden one; use `me.own(k)` when the golden card text has its own number. `Script::shown` likewise uses `sh.num`, `sh.own`. The numbers of Avenge and Activate are read by the engine; scripts do not deal with them.
+- **After changing a script**: `python3 tools/patch.py scripts [id]` re-measures which numbers the script does not read; run `cargo run --release --example probe` once before and once after the change, and the line of any card you did not mean to change should be identical to the letter.
+- **New patch**: see [docs/patches.md](../docs/patches.md). `cargo run --release --example content_report` lists the cards without a written effect (`script::implemented`).
+- **What counts as casting a spell** (checked against counts and triggers in 99 games): a Blood Gem played from hand counts as a spell, not as a tavern spell; a Gem an effect uses for you counts as neither; a spell in the Timewarp counts as a spell, not as a tavern spell, and does not get the extra bonus of tavern spells.
+- **While a choice is unanswered, what follows waits** (`Waiting`): only after the discovered card is picked is it the turn of "after you cast", "after a Battlecry triggers" (each Battlecry waits for its own Discover), "after you play", "after you sell" and repeated casts; a triple also waits until the choice is answered and everything listening to the event has responded; what spending Gold triggers ("after you spend N Gold") is queued at the very end of the whole action, after triples. The tests of the order are in `tests/all/order.rs`, and those that went wrong in real games in `tests/all/real_games.rs`.
+- **Order at the start of a turn**: the turn starts only after the Timewarp picks are done (Gold topped up, shop opened) → what falls due this turn (Time Management, Winner's Bread) → trinkets, rewards, Hero Powers, game-long effects, one after another → minions from left to right → hand; those declaring `asks_last` ask only at the very end. Whoever opens a choice, what is queued after it waits.
+- **What happens at the same time counts as one step** (`Ctx::gather`, `answer`, `flush`): those of the "whenever this gains Attack" kind (Timewarped Whelp Smuggler) respond only once to the same minion within one step, and the response is left until before the next step. Giving the whole board at once is one step (one Hooktail, one first part of a spell); each repetition and each one given one by one (`one_by_one`) is its own step; the first part of a spell is in the same step as the last "whenever you cast" before it, a Battlecry is in the same step as "after a Battlecry triggers", the whole end-of-turn phase is one step, and "after you cast" ones are counted separately. An enchantment a minion has not had before is answered separately, once; at the end of turn, effects given to it from elsewhere (carried by enchantments) resolve first, then its own.
+- **Hand and positions**: a card waiting for room comes in as soon as the hand frees a slot, ahead of what the played card gives; a card that copies one that discards two cards discards none when there are not two to discard in hand. Minions in the Tavern are "friendly" to each other; when the Tavern is being filled, an extra minion takes the place of one of the minions of the default fill, and needs an empty slot only when there is no minion to take; one saying "the Tavern always has 7 cards" is filled up at once, while for the rest a spent slot stays empty until a refresh.
+- **Two orders in combat** (checked on 1263 real fights and 46 awakenings): for who attacks first, minions are counted only after all "Start of Combat" effects have resolved, the side with more attacks first, and with equal numbers a coin is tossed (Ozumat's Tentacle and the copy of Stormpike Strength both count); after Illidan Stormrage's “埃辛诺斯之翼” (his Hero Power) has attacked, it is the opponent's turn to attack first, whoever has more minions; a deity awakens at the position where the Aberration that woke it died, after Deathrattles and before Reborn.
+- **"When you have space" comes after all "Start of Combat" effects**, minions' included: the Flighty Scout in hand takes the free slot first, and the copy of Frostwolf Fervor has to wait. This kind of summon belongs to the minion while it is alive; if it dies, the summon is gone.
+- **An extra attack is an attack too**: one with Windfury hits twice in a row (Mega-Windfury four times).
+- **A ghost fights with everything the dead player had**: trinkets, rewards, Blood Gem values, game-long buffs and the deity are all there; only the Hero Power is not; what it gains permanently in combat is also kept (288 real ghost fights).
+- **"Last combat"**: "lost" and "won" do not count ties, and after a tie you look further back at the fight before; "survived combat" is whether it is still on the board when the fight ends.
+- **A temporary Divine Shield expiring is also losing a Divine Shield**, and listeners respond as usual.
+- **Which heroes cannot get what** (`banned_with` in `cards.json`, from client tags): it governs heroes and "Discover a Hero Power", not buddies or the "Power of X" cards in the Timewarp (only Power of Sylvanas does not appear in a game with Aberrations).
+- **A purchase that completes a triple** combines first, then it is the turn of "after you buy"; use `Ctx::bought` (as it was before combining) to read the stats of the bought card.
+- **Playing one of a paired hand card**: the minion lands → the other is discarded → those that hear the discard → those that hear the summon → Battlecry.
+- **Which cards the Timewarp gives to whom** follows client tags (top of `content/timewarp.rs`); "Discover" from inside it does not look at the player: it draws by weight among the tribes in the game, and does not give the card that activated it to itself.
+- **Discover draws by the copies left in the pool** (checked on 578 games and 7594 Discovers, `tools/offercheck.py`); Reef Explorer is an exception: every candidate card is equally likely, and any with a tribe you have on board is not given (all-tribe cards excepted). A spell fetched to be taught to a minion is not one the client marks "cannot be taught" (`no_teach`); Tomb Turning gives neither Magnetic ones nor the Ghoul that leaves it; random casts do not include Tumultuous Growth (official 37.2.1).
+- **Permanent gains**: a script's "permanently gains" always uses `buff_perm`, `counter_perm`, `give_kw_perm`, or what is given in combat is thrown away after the fight, while single-card tests still pass.
+- What cannot be reconstructed: the anomaly, the size of the opponent's deity.
 
-## 代码
+## Code
 
-- 局面不存盘，字段可以随便改。
-- **站位按编号记，不按序号记**：手牌一空出来，等位置的牌就进来，可能当场三连、带走场上的两个；之前记下的序号就错了（磁力随从的宿主是随机乱打发现的）。
-- **随机乱打的玩家各有习惯**（`invariants::play_on`）：有的几乎不打牌，有的几乎不卖，才走得到手牌满、有牌等位置这些局面；均匀随机几千局也走不到。从头开始的是 `examples/fuzz.rs`，从真实局面接着打的是 `tools/randomcheck.py`。
-- `Game` 里的玩家、卡池是写时才复制的（`Shared`）：写之前先看要不要写，写一个没变的字段也会复制整个玩家。
-- 打对局的线程用 `guard::spawn` 起：后期的亡语连锁会超过默认的栈。
-- Windows 版：在 `sim/` 里 `cargo build --release --target x86_64-pc-windows-gnu`，前向比 WSL 里慢约 1.5 倍。`net.rs` 用自己的 `exp`，因为 mingw（Windows 版用的编译工具链）的 `expf` 慢 15 倍。
-- **速度**（两个线程，2026-12-30；机器核多时用四个）：一个核模拟一场战斗 7.4 微秒，一次胜率（一万场）中位 21 毫秒、95% 在 150 毫秒内；时间散在触发事件（18%）、分配内存（17%）、亡语（8%）和几十处小的里。出牌建议不限时的话中位 80 毫秒、95% 在 0.7 秒内（浮窗限 0.4 秒），85% 在网络的矩阵乘法里，已经是 AVX2（一次算 8 个数的处理器指令）、处理器上限的一半。换成 8 位整数会改变答案。所以两边都没有几倍的余地。
+- Positions are not saved to disk, so fields can be changed freely.
+- **Record positions by id, not by index**: once the hand frees a slot, a waiting card comes in and may triple on the spot, taking two off the board; indices recorded before are then wrong (a Magnetic minion's host: found by random play).
+- **Each random player has habits** (`invariants::play_on`): some hardly play cards, some hardly sell, which is what reaches positions such as a full hand or cards waiting for room; a few thousand games of uniform random play do not get there either. `examples/fuzz.rs` starts from the beginning, `tools/randomcheck.py` carries on from real positions.
+- The players and card pool in `Game` are copy-on-write (`Shared`): before writing, see whether there is anything to write, since writing an unchanged field also copies the whole player.
+- Start game-playing threads with `guard::spawn`: late-game Deathrattle chains exceed the default stack.
+- Windows build: `cargo build --release --target x86_64-pc-windows-gnu` in `sim/`; the forward pass is about 1.5 times slower than in WSL. `net.rs` uses its own `exp`, because `expf` in mingw (the toolchain of the Windows build) is 15 times slower.
+- **Speed** (two threads, 2026-12-30; four when the machine has many cores): one core simulates a fight in 7.4 microseconds, one win-odds run (ten thousand fights) takes 21 ms at the median and under 150 ms in 95%; the time is spread over event triggering (18%), memory allocation (17%), Deathrattles (8%) and dozens of small places. Play advice without a time limit takes 80 ms at the median and under 0.7 seconds in 95% (the overlay limits it to 0.4 seconds), with 85% in the network's matrix multiplication, which is already AVX2 (processor instructions computing 8 numbers at once), at half the processor's limit. Switching to 8-bit integers would change answers. So neither has a factor of several left.
 
-检查：`tools/check.sh`（[AGENTS.md](../AGENTS.md)）。
+Checks: `tools/check.sh` ([AGENTS.md](../AGENTS.md)).

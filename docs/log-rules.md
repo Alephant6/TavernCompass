@@ -1,148 +1,148 @@
-# 日志和内存里已验证的规律
+# Verified rules of the log and memory
 
-改 `logparse`、`game`、`events`、`memory` 或给模拟的输入前先读这里。每条都有测试锁定（主要在 `tests/test_game.py`），改之前先读对应的测试；发现新规律就写进来，并加测试。“夹具”指 `tests/fixtures/` 里的匿名日志。
+Read this before changing `logparse`, `game`, `events`, `memory` or the input given to the simulation. A test locks in each rule (mostly in `tests/test_game.py`); read the matching test before changing one. Write a newly found rule here and add a test. "Fixtures" are the anonymised logs in `tests/fixtures/`.
 
-## 日志文件
+## Log files
 
-- **只跟名字最大的 `Logs\Hearthstone_<时间>` 目录**，否则会把旧对局当直播重放。客户端退出时 `Power.log` 改名为 `Power_old.log`。
-- **日志设置**：`log.config` 的 `[Power]` 需要 `LogLevel=1`、`FilePrinting=True`、`Verbose=True`；安装目录的 `client.config` 还要有 `[Log]` `FileSizeLimit.Int=-1`（HDT 和 Firestone 都写），否则 `Power.log` 到约 10 MB 就不再写，浮窗停在那一刻。`log.config` 在 `%LOCALAPPDATA%\Blizzard\Hearthstone`，Mac 在 `~/Library/Preferences/Blizzard/Hearthstone`；Mac 的日志格式和目录结构与 Windows 一样。
-- **安装目录**（`logwatch.find_hs_dir`）：玩家在 `config.json` 里写的 `hs_dir`；没写就看正在运行的炉石的进程路径；没开着就看战网写的注册表（`HKLM` 的 32 位 `Uninstall\Hearthstone`，国服也有），Mac 看两个“应用程序”文件夹。
-- **意外中断**：客户端崩溃或退出时日志就停在那里；再启动会新建目录，`Power.log` 要到进了对局才有。新目录一出现就算客户端重启了，没打完的对局标为 `interrupted`；重连回同一局就接着显示（`GameResumed`），进了别的对局，旧的那局不入库（`tests/test_tail.py`）。
-- **重连**（夹具 `bg_reconnect`）：同一 `GAME_SEED` 再来一个 CREATE_GAME，重发全部状态。HDT 把重连时刻记成这局的 StartTime，按开局时间找 HDT 记录时要把重连时刻也算上。重连后 `DebugPrintGame` 列出的本方名字可能和后面各行用的不是同一个（见过一次），所以同一局里本方用过的名字都算本方（`Game.own_names`），否则金币会记到对手的占位玩家头上。
-- **一份日志有多局**：按 CREATE_GAME 分段，本方 PlayerID 每局都会变。`GAME_SEED` 每局唯一，是数据库主键。
-- **换账号不用管**：换号要重开炉石，是一份新日志，本方按 `GameAccountId` 的 `hi` 不是 0 认。只有排位分数跟着账号走，而浮窗不显示分数；战绩按设备记，不分账号（用户决定，2026-12-26）。新号先打的教学（`GT_TUTORIAL`，以及 `GT_VS_AI` 的场景 3539，即酒馆战棋教学）当别的模式。
-- **观战**：`Begin Spectating`（不含“2nd”）到 `End Spectator` 之间开始的对局不入库。行的格式取自 Firestone 的 MIT 转换器，还没在真实日志里见过：第一次观战后核对并做夹具。
+- **Follow only the `Logs\Hearthstone_<time>` directory with the greatest name**, or old games are replayed as live ones. When the client exits, `Power.log` is renamed to `Power_old.log`.
+- **Log settings**: `[Power]` in `log.config` needs `LogLevel=1`, `FilePrinting=True`, `Verbose=True`; `client.config` in the install directory also needs `[Log]` `FileSizeLimit.Int=-1` (HDT and Firestone both write it), or `Power.log` stops being written at about 10 MB and the overlay stays stuck at that moment. `log.config` is in `%LOCALAPPDATA%\Blizzard\Hearthstone`, on a Mac in `~/Library/Preferences/Blizzard/Hearthstone`; the Mac log format and directory layout are the same as on Windows.
+- **Install directory** (`logwatch.find_hs_dir`): the `hs_dir` the player wrote in `config.json`; without one, the process path of a running Hearthstone; with none running, the registry entry Battle.net writes (the 32-bit `Uninstall\Hearthstone` under `HKLM`, present on the CN server too), on a Mac the two "Applications" folders.
+- **Unexpected stop**: when the client crashes or exits, the log just stops there; a restart creates a new directory, and `Power.log` appears only once a game is entered. A new directory means the client restarted, and an unfinished game is marked `interrupted`; reconnecting to the same game carries it on (`GameResumed`), and entering another game leaves the old one out of the database (`tests/test_tail.py`).
+- **Reconnect** (fixture `bg_reconnect`): a second CREATE_GAME with the same `GAME_SEED` resends the whole state. HDT records the reconnect time as the game's StartTime, so looking up the HDT record by start time must count reconnect times too. After a reconnect, the local player's name listed by `DebugPrintGame` may differ from the one later lines use (seen once), so every name the local side has used in the game counts as the local side (`Game.own_names`), or Gold is credited to the opponent's placeholder player.
+- **One log holds several games**: it is split at CREATE_GAME, and the local PlayerID changes each game. `GAME_SEED` is unique per game and is the database's primary key.
+- **Switching accounts needs no handling**: switching restarts Hearthstone, which gives a new log, and the local side is recognised by a `GameAccountId` whose `hi` is not 0. Only the rating follows the account, and the overlay does not show ratings; records are kept per device, not per account (user's decision, 2026-12-26). The tutorial a new account plays first (`GT_TUTORIAL`, and scenario 3539 of `GT_VS_AI`, the Battlegrounds tutorial) counts as another mode.
+- **Spectating**: a game that starts between `Begin Spectating` (without "2nd") and `End Spectator` is not stored. The line format comes from Firestone's MIT converter and has not yet been seen in a real log: check it and make a fixture after the first spectated game.
 
-## 读日志行
+## Reading log lines
 
-- **两条流**：`GameState.*` 是服务器状态，`PowerTaskList.*` 是客户端播放动画时的重复。HDT 和 Firestone 的状态全来自后者，天然与动画同步。我们用 GameState 拿状态（更快），从 PowerTaskList 只读 GameEntity 的 `TURN` 和 `STEP` 当“画面时钟”。
-- **行里带的卡名是旧的**：`Entity=[entityName=… cardId=…]` 写的是客户端当时知道的卡。随从变形（`CHANGE_ENTITY`）以后的行仍带变形前的卡，所以它只用来补还不知道的卡，不覆盖已知的。
-- **操作的对象**在 `BLOCK_START BlockType=PLAY` 行的 `Target=` 里（买和卖时，牌是拖到按钮上的对象）。由此知道现在开着的选择是哪个动作开的（`Tracker._opened_by`），选完后引擎才接得上那个动作剩下的部分。
-- **附加效果的名字不可靠**：名字像某张牌的，要对着数值变化时别的牌的身材或价格核对过再用（`tools/offercheck.py`）。
-- **回合**：`TURN` 奇数是买牌阶段，偶数是战斗。
+- **Two streams**: `GameState.*` is the server's state, `PowerTaskList.*` repeats it as the client plays the animations. HDT and Firestone take all state from the latter, which is in step with the animations by nature. We take state from GameState (faster) and read only the GameEntity's `TURN` and `STEP` from PowerTaskList, as the "screen clock".
+- **The card name carried in a line is stale**: `Entity=[entityName=… cardId=…]` states the card the client knew at that time. Lines after a minion transforms (`CHANGE_ENTITY`) still carry the card from before, so it only fills in cards not yet known and does not overwrite known ones.
+- **The target of an action** is in `Target=` on the `BLOCK_START BlockType=PLAY` line (when buying and selling, the card is the object dragged onto the button). This tells which action opened the choice now open (`Tracker._opened_by`), so that after the pick the engine can carry on with the rest of that action.
+- **Enchantment names are not reliable**: when a name looks like some card's, check it against the stats or prices of other cards at the moment the numbers change before using it (`tools/offercheck.py`).
+- **Turns**: an odd `TURN` is a buy phase, an even one a fight.
 
-## 对局和座位
+## The game and seats
 
-- **种族**：
-  - 完整的 5 个不在日志里，从内存读，选英雄时就有；读到的当作确认的，和卡牌确认的冲突时不收。读不到就只靠见到的牌。
-  - 只带一个 `BACON_SUBSET_<X>` 标签的卡（英雄卡也算）确认种族 X；带两个的不算；满 5 个以后不再加：时空扭曲窃取（`BG34_Treasure_966`）发现的是上一局战队里的随从，自己和对手都可能带来本局没有的种族。不够 5 个时按卡池随从的 `CARDRACE` 计数补足（`BgGame.lobby_races`）。标签拼写：`MECH`、`QUILLBOAR`、`ELEMENTALS`。
-- **座位**：座位号是英雄实体上的 `PLAYER_ID`，不是对局里的 PlayerID。每个座位恰有一个常驻排行榜英雄：SETASIDE 且 CONTROLLER 不是本方，带名次、酒馆等级、三连。每场战斗另建的英雄副本战后移除，不能用来定座位英雄；但 PLAY 区那个带座位号，用来认这场的对手。
-- **下一个对手**看本地玩家实体的 `NEXT_OPPONENT_PLAYER_ID`；第一个对手的这个标签在 CREATE_GAME 的玩家块里，早于 GameType 行。
-- **血量** = `HEALTH` + `ARMOR` − `DAMAGE`，护甲分开显示；降到 0 以下即出局。
-- **幽灵**：只剩奇数个玩家时会和已出局玩家的旧阵容打（英雄 `TB_BaconShop_HERO_KelThuzad`，带那个座位的 `PLAYER_ID`）；幽灵不掉血。饰品、奖励、鲜血宝石的数值和整局的加成照样算，只有英雄技能没有（288 场核对过）。
-- **排行榜重排**：名次同一秒里来回跳几十次，所以全体对手面板每批输入只更新一次（`LobbyChanged`）。买牌阶段中途也会重排（有人加了护甲或掉了血，每局一两次），但**游戏里的排行榜不跟着动**：2026-12-26 的截图里，服务器重排之后，头像顺序和血条都还是旧的。所以悬停卡和全体对手按 `Opponent.drawn` 排，它只在买牌阶段开始的 3 秒内更新。没有验证的：会不会是鼠标停在排行榜上才不动。
-- **自己的酒馆等级**：重开客户端后写在英雄实体的创建里，没有标签变化，所以每次变化都看一眼英雄的 `PLAYER_TECH_LEVEL`。
-- **异常规则**是 `BACON_GLOBAL_ANOMALY_DBID`。
+- **Tribes**:
+  - The full set of 5 is not in the log. It is read from memory and is there at hero selection; what is read counts as confirmed, and a reading that conflicts with what cards have confirmed is rejected. If it cannot be read, only the cards seen are left.
+  - A card with exactly one `BACON_SUBSET_<X>` tag (hero cards count too) confirms tribe X; one with two does not count; nothing is added once there are 5: Timewarped Thief (`BG34_Treasure_966`) discovers a minion from the last opponent's warband, and both you and the opponent may bring a tribe that is not in this game. With fewer than 5, the rest are filled in by counting `CARDRACE` over the pool minions (`BgGame.lobby_races`). Tag spellings: `MECH`, `QUILLBOAR`, `ELEMENTALS`.
+- **Seats**: the seat number is `PLAYER_ID` on the hero entity, not the in-game PlayerID. Each seat has exactly one permanent leaderboard hero: in SETASIDE with a CONTROLLER that is not the local player, carrying place, tavern tier and triples. The hero copies created for each fight are removed after it and cannot be used to determine a seat's hero; but the one in PLAY carries the seat number, which identifies this fight's opponent.
+- **The next opponent** is `NEXT_OPPONENT_PLAYER_ID` on the local player entity; for the first opponent the tag is in the player block of CREATE_GAME, before the GameType line.
+- **Health** = `HEALTH` + `ARMOR` − `DAMAGE`, with armor shown separately; at 0 or below the player is out.
+- **Ghost**: with an odd number of players left, someone fights the old board of a player who is out (hero `TB_BaconShop_HERO_KelThuzad`, carrying that seat's `PLAYER_ID`); the ghost takes no damage. Trinkets, rewards, Blood Gem values and game-long buffs all apply; only the Hero Power does not (checked on 288 fights).
+- **Leaderboard reorders**: places jump back and forth dozens of times within the same second, so the all-opponents panel updates only once per input batch (`LobbyChanged`). Reorders also happen in the middle of a buy phase (someone gains armor or loses health, once or twice a game), but **the in-game leaderboard does not move with them**: screenshots of 2026-12-26 show the portrait order and health bars still old after the server had reordered. So the hover card and the all-opponents panel order by `Opponent.drawn`, which updates only within the first 3 seconds of a buy phase. Not verified: whether it stays still only while the mouse rests on the leaderboard.
+- **Your own tavern tier**: after a client restart it is written in the hero entity's creation, with no tag change, so every change looks at the hero's `PLAYER_TECH_LEVEL`.
+- **The anomaly** is `BACON_GLOBAL_ANOMALY_DBID`.
 
-## 双人
+## Duos
 
-对局类型是 `GT_BATTLEGROUNDS_DUO*`，夹具 `bg_duos_won`、`bg_duos_lost`（出处写在 `tests/test_duos.py`）。
+The game type is `GT_BATTLEGROUNDS_DUO*`; fixtures `bg_duos_won`, `bg_duos_lost` (their source is written in `tests/test_duos.py`).
 
-- **座位**：我们的座位号等于本地玩家的 PlayerID（单人里也是）；队友的在我们玩家实体的 `BACON_DUO_TEAMMATE_PLAYER_ID`；英雄的 `BACON_DUO_TEAM_ID` 是队伍（1–4）。一队的两人名次和血量相同，名次是 1–4。
-- **一场战斗分两三段**：两队各出一人打，输的那边换队友上，接着打对面剩下的。每段布置好时 GameEntity 的 tag 3533 又从 1 变 0 一次。刚上场的一边是完整的阵容，留在场上的只有剩下的随从，所以一个对手的阵容只在他这回合第一次上场时记（`Tracker._later_leg`）。谁先上不一定。
-- **队友在打的时候**，我们玩家实体的 `HERO_ENTITY` 和场上的随从都是队友的：自己的英雄要记住（`_local_hero`），最终阵容用买牌阶段看到的。
-- **出局的队**两个人的旧阵容都还会打（英雄是 `KelThuzad` 和 `Deathwhisper`），先上的可能不是 `NEXT_OPPONENT_PLAYER_ID` 说的那个。
-- **掉血**按前后血量算：`DAMAGE_DEALT_TO_HERO_LAST_TURN` 会把一部分记两遍，一队两个英雄各一遍。
-- 不给模拟和出牌建议任何输入，不做决策轨迹：引擎和网络只会单人的规则。
+- **Seats**: our seat number equals the local player's PlayerID (in solo too); the teammate's is in `BACON_DUO_TEAMMATE_PLAYER_ID` on our player entity; `BACON_DUO_TEAM_ID` on the hero is the team (1–4). The two of a team have the same place and health, and places run 1–4.
+- **A fight runs in two or three legs**: one player of each team fights, the losing side swaps in the teammate, who then fights what is left of the other side. Each time a leg is set up, tag 3533 on the GameEntity goes from 1 to 0 once more. The side that just came in has its full board, and only the remaining minions are left on the other, so an opponent's board is recorded only the first time they come on in the turn (`Tracker._later_leg`). Who goes first varies.
+- **While the teammate is fighting**, `HERO_ENTITY` on our player entity and the minions on the board are the teammate's: your own hero has to be remembered (`_local_hero`), and the final board is the one seen in the buy phase.
+- **An eliminated team**: both players' old boards still get fought (heroes `KelThuzad` and `Deathwhisper`), and the one that goes first may not be the one `NEXT_OPPONENT_PLAYER_ID` names.
+- **Damage taken** is computed from health before and after: `DAMAGE_DEALT_TO_HERO_LAST_TURN` records part of it twice, once on each of the team's two heroes.
+- No input is given to the simulation or the play advice, and no decision trace is made: the engine and the network know only the solo rules.
 
-## 名次
+## Placement
 
-- **赢**：`PLAYSTATE=WON` 先到，`PLAYER_LEADERBOARD_PLACE=1` 后到。最后一个对手的名次标签停在 1，要改成 2。
-- **输**（`CONCEDED` 只做标记，等之后的 LOST）：名次在 `STATE=COMPLETE` 时定（`Tracker._conclude`）。两个候选：LOST 那一刻本方英雄（或另放到 SETASIDE 的副本）的名次，和 LOST 之后写到本方英雄上的名次；取没有对手占着的那个。单独出局时后者是与别人重复的旧值（夹具 `bg_two_games`、`bg_reconnect`）；两人同一轮出局时前者是临时值（夹具 `bg_shared_round`）。
-- **从菜单投降**（夹具 `bg_concede`）：本方玩家实体上 tag 3479 变 1，紧接着本方英雄得到名次，然后客户端离开这局：没有 LOST，也没有 `STATE=COMPLETE`，下一局的 CREATE_GAME 换了种子。所以这一局按那个名次马上结束（`Tracker._left`），不算中断。还活着的对手的名次停在离开那一刻，可能和本方重复。
-- **只剩两人、对方在买牌阶段离开**（夹具 `bg_last_leaves`）：本方名次先变 1，之后还要和对方的旧阵容打一场，输了 `PLAYSTATE`=LOST，名次仍是 1。所以名次只认名次标签。对手全部出局后（`BgGame.won_already`）不再提醒、不再模拟。
-- **终局阵容**：`PLAYSTATE` 那一刻本方在 PLAY 区的随从，与 HDT 的 FinalBoard 逐个攻防一致。
+- **Win**: `PLAYSTATE=WON` arrives first, `PLAYER_LEADERBOARD_PLACE=1` after it. The last opponent's place tag stays at 1 and has to be changed to 2.
+- **Loss** (`CONCEDED` only sets a mark; wait for the LOST that follows): the place is settled at `STATE=COMPLETE` (`Tracker._conclude`). There are two candidates: the place of the local hero (or a copy put aside in SETASIDE) at the moment of LOST, and the place written to the local hero after LOST; take the one no opponent holds. When you are eliminated alone, the latter is a stale value that duplicates someone else's (fixtures `bg_two_games`, `bg_reconnect`); when two are eliminated in the same round, the former is a temporary value (fixture `bg_shared_round`).
+- **Conceding from the menu** (fixture `bg_concede`): tag 3479 on the local player entity turns 1, the local hero gets its place right after, and then the client leaves the game: there is no LOST and no `STATE=COMPLETE`, and the next CREATE_GAME has a new seed. So the game ends at once with that place (`Tracker._left`) and does not count as interrupted. The places of opponents still alive stay as they were at the moment of leaving and may duplicate yours.
+- **Only two left and the other one leaves during the buy phase** (fixture `bg_last_leaves`): your place becomes 1 first, and you still have to fight their old board once; if you lose, `PLAYSTATE`=LOST, and the place is still 1. So the place comes only from the place tag. Once all opponents are out (`BgGame.won_already`), there are no more warnings and no more simulation.
+- **Final board**: the local minions in PLAY at the moment of `PLAYSTATE`; attack and health match HDT's FinalBoard one by one.
 
-## 战斗
+## Combat
 
-- **时间**：服务器在战斗回合开始时就算完，GameState 一秒内结束这场战斗，客户端还要演 12–45 秒。
-- **胜负**：本方玩家实体上 `BACON_WON_LAST_COMBAT`=1 是赢；否则 `DAMAGE_DEALT_TO_HERO_LAST_TURN` 大于 0 是输，都没有是平。战斗中重连过的，这两个标签可能都没有：改看血量加护甲，对手少了是赢，我们少了是输；对手是幽灵就不知道（结果记成空）。比的是开打那一刻和下一回合刚开始：再晚，双方可能已经花血买过牌。
-- **伤害** = 胜方酒馆等级 + 存活随从的酒馆等级，所以按开战阵容算的是估计值。前期上限是 GameEntity 的 `BACON_COMBAT_DAMAGE_CAP`，买牌阶段开始时更新：第 1–3 回合 5，4–7 回合 10，8 回合起 15，之后 `BACON_COMBAT_DAMAGE_CAP_ENABLED`=0 取消。
-- **布置**：GameEntity 的 tag 3533 从 1 变 0 时两边阵容就位，此刻 PLAY 区里不属于本方的随从就是对手阵容。
-- **对手由一个 `BACON_DUMMY_PLAYER` 玩家实体控制**：
-  - 日志里它的标签按当场对手的昵称写，不是开局登记的名字，所以没登记过的玩家名都归它（`Game.dummy_entity_id`），否则对手的血宝石和酒馆法术加成全会丢。
-  - 游戏只写非零的加成，所以 `NEXT_OPPONENT_PLAYER_ID` 变化时要清掉它上面的 `TAVERN_SPELL_*_INCREASE` 和 `BACON_BLOODGEMBUFF*`（HDT 的做法）。
-  - 对手的计数在每场附到它玩家实体上的最新一个 `Bacon_TagTransferPlayerE` 附魔上。
-- **双方的手牌都要传给模拟**：服务器布阵时也把对手战斗要用的手牌随从放进它的 HAND（夹具 `bg_hand_scout`：对手场上空着，只有手牌里的好斗的斥候，开战时召唤复制）。对手是哪一边按它在 PLAY 区的英雄认，不能靠它的随从。
-- **几个英雄技能**：
-  - 塔隆·血魔的技能指着的随从带附魔 `BG25_HERO_103pe`；技能的 `TAG_SCRIPT_DATA_ENT_1` 是一份放在一边的复制，不是装填的随从（`game.AIMED_POWERS`）。
-  - 时空扭曲盗墓贼（`BG37_Giant_825e`）消灭了哪个随从读不出来：附魔的数是那个随从的实体编号，对手的在日志里别处没有出现过，所以它的亡语不算进模拟。116 局里只有一个玩家用过；拿到自己用它的原始日志再看能不能读。
-  - 对手阿卡扎曼扎拉克的奥秘在布阵时放进它的 SECRET 区，不在 PLAY 区（`Game.in_secret`，夹具 `bg_akazamzarak_secret`）。
-  - 对手塔维什（子弹上膛）装填的随从不在日志里（`TAG_SCRIPT_DATA_ENT_1` 指着的实体没出现过）。开战时技能召唤一份复制（`CREATOR` 是技能），用它补进这场的输入（`Tracker._fired_load`，夹具 `bg_tavish_loaded`）。
-- **神明**（大厅有畸变怪时才生效）：大厅的神明是 GameEntity 的 `BACON_GLOBAL_OLD_GOD_DBID`。每个玩家有一个隐藏的 `BG_OldGod`，它的 `BACON_EVOLUTION_CARD_ID` 是哪个神明（战后会被改写，开战时的才对）；对手每场另建一个，建在本方名下、布阵前才交给对手（`Tracker._deity_of` 按当前控制者取最新的）。大小在玩家实体的 `BACON_OLD_GOD_ATTACK`/`HEALTH`，对手的写在假玩家上、战后归 0。模拟必须带上双方神明和回合数（范达尔的技能第 7 回合起才复制），缺一样就会把输的战斗算成必胜（`tests/test_sim.py` 的 `BgsimTest`）。
+- **Timing**: the server finishes computing when the combat turn starts, GameState ends the fight within a second, and the client still takes 12–45 seconds to play it.
+- **Result**: `BACON_WON_LAST_COMBAT`=1 on the local player entity is a win; otherwise `DAMAGE_DEALT_TO_HERO_LAST_TURN` above 0 is a loss, and with neither it is a tie. After a reconnect during the fight both tags may be missing: then compare health plus armor, where the opponent having less means a win and us having less means a loss; against a ghost it is unknown (the result is recorded as empty). The comparison is between the moment the fight begins and the very start of the next turn: any later and both sides may already have spent health buying cards.
+- **Damage** = the winner's tavern tier + the tavern tiers of the surviving minions, so computing it from the board at the start of combat gives an estimate. The early cap is `BACON_COMBAT_DAMAGE_CAP` on the GameEntity, updated when the buy phase starts: 5 on turns 1–3, 10 on turns 4–7, 15 from turn 8, and later removed by `BACON_COMBAT_DAMAGE_CAP_ENABLED`=0.
+- **Setup**: when tag 3533 on the GameEntity goes from 1 to 0, both boards are in place, and the minions in PLAY that are not the local side's at that moment are the opponent's board.
+- **The opponent is controlled by a `BACON_DUMMY_PLAYER` player entity**:
+  - The log writes its tags under the nickname of the current opponent, not the name registered at the start, so any unregistered player name belongs to it (`Game.dummy_entity_id`), or the opponent's Blood Gem and tavern spell buffs are all lost.
+  - The game writes only non-zero buffs, so when `NEXT_OPPONENT_PLAYER_ID` changes, `TAVERN_SPELL_*_INCREASE` and `BACON_BLOODGEMBUFF*` on it must be cleared (what HDT does).
+  - The opponent's counters are on the newest `Bacon_TagTransferPlayerE` enchantment attached to its player entity in each fight.
+- **Both sides' hands go to the simulation**: when the server sets up the board, it also puts into the opponent's HAND the hand minions the opponent uses in the fight (fixture `bg_hand_scout`: the opponent's board is empty and there is only a Flighty Scout in hand, which summons a copy when combat starts). Which side is the opponent's is decided by its hero in PLAY, not by its minions.
+- **Some Hero Powers**:
+  - The minion that Teron Gorefiend's Hero Power points at carries the enchantment `BG25_HERO_103pe`; the power's `TAG_SCRIPT_DATA_ENT_1` is a copy set aside, not the loaded minion (`game.AIMED_POWERS`).
+  - Which minion Timewarped Graverobber (`BG37_Giant_825e`) destroyed cannot be read: the enchantment's number is that minion's entity id, and for the opponent's it appears nowhere else in the log, so its Deathrattle is left out of the simulation. Only one player in 116 games used it; look again whether it can be read once there is a raw log of using it ourselves.
+  - An opposing The Great Akazamzarak's Secret is put into its SECRET zone during setup, not the PLAY zone (`Game.in_secret`, fixture `bg_akazamzarak_secret`).
+  - The minion loaded by an opposing Tavish Stormpike (Lock and Load) is not in the log (the entity `TAG_SCRIPT_DATA_ENT_1` points at never appears). When combat starts the power summons a copy (its `CREATOR` is the power), which is used to add it to this fight's input (`Tracker._fired_load`, fixture `bg_tavish_loaded`).
+- **Deities** (take effect only when the lobby has Aberrations): the lobby's deities are `BACON_GLOBAL_OLD_GOD_DBID` on the GameEntity. Each player has a hidden `BG_OldGod`, whose `BACON_EVOLUTION_CARD_ID` says which deity it is (it is rewritten after the fight; only the value at the start of combat is right); the opponent's is created anew for each fight, under the local side, and handed to the opponent only before setup (`Tracker._deity_of` takes the newest by current controller). The size is in `BACON_OLD_GOD_ATTACK`/`HEALTH` on the player entity; the opponent's is written on the dummy player and reset to 0 after the fight. The simulation must be given both sides' deities and the turn number (Vanndar Stormpike's power only copies from turn 7 on); missing either one turns a lost fight into a certain win (`BgsimTest` in `tests/test_sim.py`).
 
-## 酒馆
+## The tavern
 
-- **商店**是买牌阶段 PLAY 区里不归本方的随从和酒馆法术，法术占最后一格。
-- **按钮**：刷新、冻结、升本是本方的 `BLOCK_START BlockType=PLAY`，实体 `TB_BaconShop_8p_Reroll_Button`、`TB_BaconShopLockAll_Button`、`TB_BaconShopTechUp0N_Button`。
-- **铸币** = 本方玩家实体的 `RESOURCES` + `TEMP_RESOURCES` − `RESOURCES_USED`。
-- **本局的计数**在本方玩家实体上：`NUM_SPELLS_PLAYED_THIS_GAME` 是全部法术，标签 3088 是酒馆法术（哪些算见 [engine/README.md](../engine/README.md)），标签 3873 是触发过的战吼，铜须让它多算一次。
-- **没有做成的操作**：把牌拖起来又放下，或者目标不对，日志里也有这个动作，但前后局面一字不差（`trace.void`，99 局里 13 次）。核对规则和训练都跳过它们。
-- **本回合的计数**：`NUM_MINIONS_PLAYED_THIS_TURN` 使用的随从，标签 430 施放的法术，5088 施放的酒馆法术；使用的元素没有单独的标签，用 2878（本局的）减去回合开始时的值（4809 看着像，对不上）。标签 3927 是上一个施放的酒馆法术（dbf 编号），法术要选的都选完才改；三连奖励和鲜血宝石不算。
-- **战斗送来的牌**：偶数 `TURN`（战斗）里进入本方 HAND 的新实体，记作 `COMBAT_CARDS`，和战后手牌的变化一致。手牌满 10 张时送的牌没有实体，日志里看不出丢了什么。
-- **冻结**：下一回合的牌是新实体，日志里没有和旧牌的对应。它们按原来的次序排在最前面，后面才是补的牌；时空扭曲的回合要等选完才出现。有的效果在回合结束时才冻结，所以看 `MAIN_CLEANUP` 那一刻的 `FROZEN`。认出来的牌记作 `kept`（28 个这样的回合全部对上）。
-- **之后几次刷新带来的饲料**写在玩家的附加效果 `BG35_150pe` 上，三个数是接下来三次各几只。下次时空扭曲多给的时空币是 `BACON_BLACK_MARKET_EXTRA_CHRONUM`。
-- **免费刷新**会留到下一回合。次数写在 `BACON_FREE_REFRESH_COUNT` 上，可能在本方玩家实体、刷新按钮或本方的附加效果 `Bacon_Free_Refresh_Player_Ench` 上，取最大的：时空扭曲进行时本回合的按钮还没写上，只有附加效果上有。
-- **还没走的**：卖掉“朋友的朋友”后，发现没选完以前它在日志里还在场上（别的卖出时发现的随从先离场）；哼鸣蜂鸟上一场给的攻击力（`BG26_805e`）到时空扭曲选完才去掉。两样都不算进场面。
-- **酒馆的加成写两遍**：有的刷新（578 局里 6 次），给酒馆随从的身材在日志里先叠了两份，下一个操作开始时才去掉一份，那一刻的快照偏大。
-- **宣泄怒火用过没有**（亚煞极的英雄技能，下一场战斗开始时生效）：看那张英雄技能的 `BACON_HERO_POWER_ACTIVATED`，双方的都写。
-- **选择分类**：`TB_BaconShop_Triples_01` 是三连奖励，来源为 HERO_POWER 的是英雄技能，其余是发现；饰品和任务按来源卡和选项类型判断。
-  - 日志一次只给一个选择，看不出后面还有没有。快照里的 `nth` 是同一张牌在同一个动作里已经问过几次，引擎把打开它的动作重做一遍，算出还剩几个（金色战吼、“发现两张”、远行计划）；`picked` 是上一次选了什么，重做时照着选。
-  - 饰品选项的 `COST` 是现在的价格：等于原价，和战队合得来的便宜 2 枚（5 次报价都如此）。任务选项的 `TAG_SCRIPT_DATA_ENT_1` 指向它的奖励。
-  - 回合开始时的选择会拦住排在后面的：先是英雄技能和饰品，再是随从从左到右，手风琴机器人的铸币在选完以后才到。
-  - 时间到了还没选，游戏自己选一个，日志里没有这次选择。
-- **时空扭曲**：每局两次（`BACON_TOTAL_TIMEWARPS_FOR_GAME`=2），目前都在第 6、9 回合的买牌阶段开头；来源 `BG34_BlackMarket`。
-  - GameEntity 的 `BACON_TURNS_UNTIL_ALT_TAVERN` 每回合减 2，到 0 那回合来；`BACON_ALT_TAVERN_IN_PROGRESS` 标出那 30–45 秒。英雄技能（比如平行时间线）会多开一次，来源是英雄技能实体，那时它也是 1。
-  - 它排在回合开始之前：“到下回合为止”的效果在挑牌时还在，挑完才消失，铸币和商店也是那时才更新。
-  - 选项归本方、在 SETASIDE，选中的进手牌。没有离开的选项：还有买得起的就一直给选择，买不起了自动结束（109 次都如此）。
-  - 每次给 2 币，带加币效果的牌再加。本方的 `BACON_ALT_TAVERN_COIN` 是整局给过的总数，不减花掉的，所以余额 = 它 − 整局每次选中时那张牌的 `COST`（要在选下时记：牌进手牌后费用会变）。
+- **The shop** is the minions and tavern spells in PLAY during the buy phase that the local side does not own; the spell takes the last slot.
+- **Buttons**: refresh, freeze and level up are the local side's `BLOCK_START BlockType=PLAY`, entities `TB_BaconShop_8p_Reroll_Button`, `TB_BaconShopLockAll_Button`, `TB_BaconShopTechUp0N_Button`.
+- **Gold** = `RESOURCES` + `TEMP_RESOURCES` − `RESOURCES_USED` on the local player entity.
+- **This game's counters** are on the local player entity: `NUM_SPELLS_PLAYED_THIS_GAME` is all spells, tag 3088 is tavern spells (which ones count: [engine/README.md](../engine/README.md)), tag 3873 is Battlecries triggered, where Brann Bronzebeard makes one count once more.
+- **Actions that did not go through**: a card picked up and put back, or a wrong target, also leaves the action in the log, but the position before and after is identical (`trace.void`, 13 times in 99 games). Rule checking and training both skip them.
+- **This turn's counters**: `NUM_MINIONS_PLAYED_THIS_TURN` is minions played, tag 430 spells cast, 5088 tavern spells cast; Elementals played have no tag of their own, so take 2878 (this game's) minus its value at the start of the turn (4809 looks like it but does not match). Tag 3927 is the last tavern spell cast (dbf id), changed only once a spell's choices are all made; triple rewards and Blood Gems do not count.
+- **Cards delivered by combat**: new entities that enter the local HAND during an even `TURN` (combat) are recorded as `COMBAT_CARDS`, matching the change in hand after the fight. With a full hand of 10, a card given has no entity, and the log does not show what was lost.
+- **Freeze**: next turn's cards are new entities, and the log does not link them to the old ones. They come first, in their original order, followed by the cards filled in; on a Timewarp turn they appear only after the picks are done. Some effects freeze only at the end of the turn, so look at `FROZEN` at the moment of `MAIN_CLEANUP`. Cards recognised this way are recorded as `kept` (all 28 such turns matched).
+- **Fodder brought by the next few refreshes** is written on the player enchantment `BG35_150pe`; its three numbers are how many for each of the next three. The extra Chronum the next Timewarp gives is `BACON_BLACK_MARKET_EXTRA_CHRONUM`.
+- **Free refreshes** carry over to the next turn. The count is on `BACON_FREE_REFRESH_COUNT`, which may sit on the local player entity, the refresh button or the local enchantment `Bacon_Free_Refresh_Player_Ench`; take the largest: while a Timewarp is on, this turn's button has not been written yet and only the enchantment has it.
+- **Not gone yet**: after Friend of a Friend is sold, it is still on the board in the log until its Discover is picked (other minions that discover when sold leave the board first); the Attack that Humming Bird gave in the last fight (`BG26_805e`) is removed only after the Timewarp picks are done. Neither counts towards the board.
+- **Tavern buffs written twice**: on some refreshes (6 times in 578 games) the stats given to tavern minions are first stacked twice in the log, and one copy is removed only when the next action starts, so a snapshot at that moment is too big.
+- **Whether Embrace Your Rage has been used** (Y'Shaarj's Hero Power, which takes effect when the next fight starts): look at `BACON_HERO_POWER_ACTIVATED` on that Hero Power card; it is written for both sides.
+- **Classifying choices**: `TB_BaconShop_Triples_01` is a triple reward, one whose source is HERO_POWER is a Hero Power, the rest are Discovers; trinkets and quests are told by the source card and the option type.
+  - The log gives one choice at a time and does not show whether more follow. `nth` in the snapshot is how many times the same card has already asked within the same action, and the engine replays the action that opened it to work out how many remain (golden Battlecries, "Discover two", Expedition Plans); `picked` is what was picked last time, and the replay picks the same.
+  - `COST` on a trinket option is its current price: equal to the base price, or 2 Gold cheaper when it suits the warband (so in all 5 offers). `TAG_SCRIPT_DATA_ENT_1` on a quest option points to its reward.
+  - A choice at the start of a turn holds back what is queued after it: first Hero Powers and trinkets, then minions from left to right; Accord-o-Tron's Gold arrives only after the choice is made.
+  - If time runs out with no pick, the game picks one, and the log has no record of this choice.
+- **Timewarp**: twice a game (`BACON_TOTAL_TIMEWARPS_FOR_GAME`=2), so far always at the start of the buy phase of turns 6 and 9; source `BG34_BlackMarket`.
+  - `BACON_TURNS_UNTIL_ALT_TAVERN` on the GameEntity drops by 2 each turn, and it comes on the turn it reaches 0; `BACON_ALT_TAVERN_IN_PROGRESS` marks those 30–45 seconds. A Hero Power (Alternate Timeline, for example) opens one more, with the Hero Power entity as the source, and the tag is 1 then too.
+  - It comes before the turn starts: "until next turn" effects are still there while picking and vanish only afterwards, and Gold and the shop are also updated only then.
+  - The options belong to the local side, in SETASIDE, and the pick goes to hand. There is no leave option: as long as something is affordable the choice keeps being offered, and it ends by itself when nothing is (so in all 109).
+  - It gives 2 coins each time, plus more from cards that add coins. `BACON_ALT_TAVERN_COIN` on the local side is the total given over the whole game, without subtracting what was spent, so the balance = it − the `COST` of each card at the time it was picked over the whole game (record it when picked: the cost changes once the card is in hand).
 
-## 随从、手牌和加成
+## Minions, hand and buffs
 
-- **卡面上现在的数**在实体自己的 `TAG_SCRIPT_DATA_NUM_1..4`：
-  - 英雄技能的（厄祖玛特的触手多大），模拟器据此反推计数（`side.rs` 的 `power_counter`）。选过的技能直接换成选中的那张：杜加尔的狮鹫飞行途中是 `BG20_HERO_283p_t1` 到 `_t3`，数是还剩几回合，到了变回 `BG20_HERO_283p`；拥抱元素是 `BG22_HERO_001p_t1` 到 `_t4`。
-    - 第一个数是还剩多少，卡面上的其余数字多半不写（自然的平衡只写 `[17]`）；为了部落！和点亮酒馆是 `[还差几个, 现在给多少]`，战刃飞旋是 `[还差几个, 本回合还能触发几次]`。翠绿魔珠买了几个随从写在 `BACON_VERDANTSPHERES`，热闹非凡集了几张奖券写在 `BACON_COMEONECOMEALL`，酒馆里带奖券的牌有 `DARKMOON_TICKET=1`（`game.POWER_COUNT`）。
-    - 每局一次的技能用掉后 `HERO_POWER_DISABLED=1`，被鲨鱼饵重置就变回 0：别用本局的使用次数推（`power_off`）。
-    - 鼠王的技能每回合换成另一张牌：`TB_BaconShop_HP_041a` 到 `_l` 各是一个种族，从本局有的种族里随机，不会和上回合相同（7 局都如此）。
-    - 有的技能记着哪几张牌，日志里没有列出，由我们自己记（`power_memory`）：战刃飞旋本回合买的随从、扔进汤锅的随从、上一条飞行路线（下次不再给选）。
-  - 随从的强化进度：次序和卡面不一定一样，有的还多写一个强化次数（时空扭曲鱼人画家是 `[9, 9, 8]`）；任务随从写的是还剩多少，0 是已经完成；每回合限 3 次的写 `[剩几次, 3]`，用完是 `[0, 3]`；“每花费 N 枚铸币后”的写 `[还差几枚, 到期几次, N, 0]`（刚好还差 N 枚时也有 0，别读成已经满了），有选择没答完时到期的先记在第二个数上，答完才生效。时空扭曲高级侦查员每回合升 2 级：2、4、6。
-  - 任务奖励和饰品的进度（冶炼室到了几级、还剩几回合）写在它们自己的实体上（`extra_data`，`side.rs` 的 `held_counter`）。
-  - 日志没有标签的累计数（投球手的强化、本回合施放了几个酒馆法术）从看得到的那张牌的数反推，商店里的也算（`side.rs` 的 `counter_for`、`COUNTED`）。
-- **下回合开始就没有的关键词**由这几个附加效果给：神殿守护者 `BG37_312e`（风怒）、`e2`（复生）、`e3`（嘲讽）、`e4`（坚韧）、`e5`（剧毒）、`e6`（圣盾），无面死灵法师 `BG37_512e2`，四张元素祈咒 `BG37_890e` 到 `893e`，复生庇佑 `TB_BaconShop_HP_024e2`（`side.rs` 的 `UNTIL_NEXT_TURN`）。
-- **主动技能**（Activate）本回合还能用时 `INTERACTABLE_OBJECT=1`，用完变 0，下回合恢复。
-- **手牌**：
-  - 新牌排在最右；用掉或弃掉一张，它右边的往左补，其余的先后不变（39 局、4596 次对照）。所以最左的是还在手里的牌里拿得最久的。沃恩的技能复制回合结束时最左的那张，第一个数是还剩几回合。
-  - `LITERALLY_UNPLAYABLE=1` 时本回合打不出（锁链，下回合开始变 0）。锁在手里的牌带附加效果 `TB_BaconShop_HP_068e3`，数值是还剩几回合；锁着的不参加三连。
-  - “用了一张就弃掉其余”的一组牌（游荡摧心怪、无面行动者）：标签 `BACON_LINKED_CARD_IN_HAND_ID` 只说同组的还有没有在手里；哪一组、还能用几张写在牌的附加效果（法术 `BG36_307e`，随从 `BG36_308e`）的 `TAG_SCRIPT_DATA_NUM_2` 和 `_1`。用掉一张，另一张消失（16 次里 16 次）；因别的效果弃掉一张，另一张留下，不再相连。
-  - 惊扰墓穴给的亡灵带附加效果 `BG34_888e`，只在当回合有：这时打出来就死。
-  - 法术牌的 `TAG_SCRIPT_DATA_NUM_1` 已经含全部加成，比“基础 + 酒馆法术加成”多出来的是滑滑给这张牌的。
-- **造物**（普崔塞德教授拼的亡灵）：`CardID` 是第一张牌的，两半在 `MODULAR_ENTITY_PART_1`（第二张）和 `MODULAR_ENTITY_PART_2`（它自己），值是 dbf 编号；两张牌的效果都有。
-- **给属性的酒馆法术**带标签 4254（引擎的 `script::STAT_SPELLS` 照它列）。
-- **磁力**：吸附后的随从变成宿主上的附魔，认 `MAGNETIC=1`，标签 1489 是原卡的 dbf 编号。不要按编号后缀猜：催眠机器人吸附的是 `BG26_146e2`，`BG26_146e3` 是它自己的效果。吸附后那张牌立刻回卡池（官方 27.0 补丁说明）。同一种牌吸附多次并成一个附魔，数值是合计：手风琴机器人写的是一共给几枚铸币，附魔哨卫写的是一共加多少身材，除以卡面的数得到份数。别的写的是合计的身材，吸附前加过身材的就除不出来：每吸附一次（第一次也算）附魔的标签 3676 记一次，数它（手风琴机器人按铸币核对，1667 次里 1635 次一致，其余是铸币数另外被加过）；下一回合的新附魔用 `COPIED_FROM_ENTITY_ID` 接着数。对手的看不到吸附，仍按数值猜。
-- **坚韧**（被攻击时受的伤减半，主动攻击时照常）在日志里的标签是 `KEYWORD_RESILIENT`，不是 `RESILIENT`；多由“时空扭曲故事”给。
-- **回溯伤害**的随从（灵魂回溯者、灰烬腐蚀者、时空扭曲回溯者、时空扭曲阿克蒙德）只在买牌阶段有用：战斗输了的伤害照扣，所以致命提醒不用管它们。
-- **本局累计的加成**挂在玩家实体的附加效果上，数值在 `TAG_SCRIPT_DATA_NUM_1/2`（`game.PLAYER_ENCHANTS`）。战斗里召唤的、刷新出来的和恶魔吞食的随从都带着它们，只看场上的身材会漏。
+- **The current numbers on card text** are in the entity's own `TAG_SCRIPT_DATA_NUM_1..4`:
+  - A Hero Power's (how big Ozumat's Tentacle is), from which the simulator infers the counter backwards (`power_counter` in `side.rs`). A power that has been chosen is replaced by the chosen one: Dungar's Gryphon is `BG20_HERO_283p_t1` to `_t3` while in flight, the number being the turns left, and changes back to `BG20_HERO_283p` on arrival; Embrace the Elements is `BG22_HERO_001p_t1` to `_t4`.
+    - The first number is what remains, and the other numbers on the card text are mostly not written (Natural Balance writes only `[17]`); For the Horde! and Tavern Lighting are `[how many still needed, how much it gives now]`, Glaive Ricochet is `[how many still needed, how many more times it can trigger this turn]`. How many minions Verdant Spheres has seen bought is in `BACON_VERDANTSPHERES`, how many tickets Come One, Come All! has collected is in `BACON_COMEONECOMEALL`, and tavern cards carrying a ticket have `DARKMOON_TICKET=1` (`game.POWER_COUNT`).
+    - A once-per-game power has `HERO_POWER_DISABLED=1` after use, and it goes back to 0 when reset by Sharkbait: do not infer it from the number of uses this game (`power_off`).
+    - The Rat King's power changes into another card each turn: `TB_BaconShop_HP_041a` to `_l` are one tribe each, drawn at random from the tribes in this game, never the same as the previous turn (so in all 7 games).
+    - Some powers remember particular cards that the log does not list, so we record them ourselves (`power_memory`): the minions bought this turn for Glaive Ricochet, the minions thrown into the pot (Stir the Pot), the last flight path (not offered again).
+  - A minion's upgrade progress: the order is not necessarily that of the card text, and some write an extra upgrade count (Timewarped Painter is `[9, 9, 8]`); a quest minion writes what remains, and 0 means done; a "3 times per turn" one writes `[times left, 3]`, and `[0, 3]` when used up; an "after you spend N Gold" one writes `[Gold still needed, times due, N, 0]` (there is also a 0 when exactly N Gold is still needed, so do not read it as already full), and while a choice is unanswered, what falls due is first recorded in the second number and takes effect after the answer. Timewarped Sr. Scout goes up 2 levels per turn: 2, 4, 6.
+  - The progress of quest rewards and trinkets (which level Smelting Chamber has reached, how many turns are left) is on their own entities (`extra_data`, `held_counter` in `side.rs`).
+  - Running totals for which the log has no tag (the Baller minions' growth, how many tavern spells were cast this turn) are inferred backwards from the numbers on the card where it can be seen, shop cards included (`counter_for`, `COUNTED` in `side.rs`).
+- **Keywords that are gone by the start of the next turn** are given by these enchantments: Temple Keeper `BG37_312e` (Windfury), `e2` (Reborn), `e3` (Taunt), `e4` (Resilient), `e5` (Venomous), `e6` (Divine Shield); Faceless Necromancer `BG37_512e2`; the four elemental Invocations `BG37_890e` to `893e`; Reborn Rites `TB_BaconShop_HP_024e2` (`UNTIL_NEXT_TURN` in `side.rs`).
+- **Activate**: while it can still be used this turn, `INTERACTABLE_OBJECT=1`; it becomes 0 once used up and is restored next turn.
+- **Hand**:
+  - A new card goes to the far right; when one is used or discarded, those to its right shift left, and the order of the rest is unchanged (39 games, 4596 comparisons). So the leftmost is the one held longest among the cards still in hand. Rock Master Voone's power copies the leftmost card at the end of the turn; the first number is the turns left.
+  - `LITERALLY_UNPLAYABLE=1` means it cannot be played this turn (chains; 0 at the start of the next turn). A card locked in hand carries the enchantment `TB_BaconShop_HP_068e3`, whose value is the turns left; locked cards do not take part in triples.
+  - A group of cards where "playing one discards the rest" (Wandering Willbreaker, Faceless Operative): the tag `BACON_LINKED_CARD_IN_HAND_ID` only says whether others of the group are still in hand; which group, and how many can still be used, are in `TAG_SCRIPT_DATA_NUM_2` and `_1` of the card's enchantment (spells `BG36_307e`, minions `BG36_308e`). Using one makes the other vanish (16 of 16); when one is discarded by another effect, the other stays and is no longer linked.
+  - The Undead given by Tomb Turning carries the enchantment `BG34_888e`, only during that turn: played then, it dies.
+  - `TAG_SCRIPT_DATA_NUM_1` of a spell card already includes all buffs; what exceeds "base + tavern spell buff" was given to that card by Squirky.
+- **Creations** (the Undead that Professor Putricide puts together): `CardID` is that of the first card, and the two halves are in `MODULAR_ENTITY_PART_1` (the second card) and `MODULAR_ENTITY_PART_2` (itself), as dbf ids; both cards' effects are present.
+- **Tavern spells that give stats** carry tag 4254 (the engine's `script::STAT_SPELLS` is listed from it).
+- **Magnetic**: a minion attached by magnetizing becomes an enchantment on the host; identify it by `MAGNETIC=1`, and tag 1489 is the dbf id of the original card. Do not guess from the id suffix: what Lullabot attaches is `BG26_146e2`, and `BG26_146e3` is its own effect. The card returns to the pool as soon as it is attached (official 27.0 patch notes). Several attachments of the same card merge into one enchantment whose values are totals: Accord-o-Tron writes how much Gold it gives in all, Enchanted Sentinel writes how many stats it adds in all, and dividing by the number on the card gives the count. Others write the total stats, which cannot be divided out if stats were added before attaching: tag 3676 on the enchantment records one for every attachment (the first one too), so count that (Accord-o-Tron, checked against its Gold, agrees 1635 times out of 1667; in the rest the Gold number had been raised separately); the next turn's new enchantment carries the count on through `COPIED_FROM_ENTITY_ID`. The opponent's attachments cannot be seen and are still guessed from the values.
+- **Resilient** (takes half damage when attacked; normal when it attacks) is the tag `KEYWORD_RESILIENT` in the log, not `RESILIENT`; it is mostly given by Timewarped Story.
+- **Minions that rewind damage** (Soul Rewinder, Ashen Corruptor, Timewarped Rewinder, Timewarped Archimonde) work only in the buy phase: damage from a lost fight is still taken, so the lethal warning can ignore them.
+- **Buffs accumulated over the game** hang on the player entity's enchantments, with values in `TAG_SCRIPT_DATA_NUM_1/2` (`game.PLAYER_ENCHANTS`). Minions summoned in combat, brought by refreshes and consumed by Demons all carry them, so looking only at the stats on the board misses them.
 
-  | 附加效果 | 加成给 |
+  | Enchantment | Buffs |
   | --- | --- |
-  | `BG25_011pe` | 亡灵的攻击力 |
-  | `BG34_Giant_362pe` | 野兽（不管哪张牌施放的戈德林的祝福） |
-  | `BG_ShopBuff`、`BG35_152pe` | 酒馆中的随从；其中 3 级或以下的 |
-  | `BG_ShopBuff_Elemental` | 酒馆里的元素 |
-  | `BG31_873pe2` | 本回合的酒馆随从（名字像阿克蒙德，来自灰烬腐蚀者，每回合清零） |
-  | `BG_TTN_401pe` | 召唤过的星元自动机 |
-  | `BG34_854pe` | 每次刷新后，随机一个随从 |
-  | `BG31_816pe`、`BG36_305pe` | 投球手；软泥怪 |
-  | `BG31_330e`、`BG31_HERO_006pe`、`BG37_009e` | 下一张酒馆法术便宜（前两个）、下一张战吼随从便宜。可能挂在英雄实体上，几份相加，买一张全部用掉 |
+  | `BG25_011pe` | Undead Attack |
+  | `BG34_Giant_362pe` | Beasts (whichever card cast Goldrinn's Blessing) |
+  | `BG_ShopBuff`, `BG35_152pe` | minions in the Tavern; those of tier 3 or below among them |
+  | `BG_ShopBuff_Elemental` | Elementals in the Tavern |
+  | `BG31_873pe2` | tavern minions this turn (the name looks like Archimonde's; it comes from Ashen Corruptor and resets every turn) |
+  | `BG_TTN_401pe` | Ancestral Automatons that have been summoned |
+  | `BG34_854pe` | a random minion, after each refresh |
+  | `BG31_816pe`, `BG36_305pe` | the Baller minions; Growing Ooze |
+  | `BG31_330e`, `BG31_HERO_006pe`, `BG37_009e` | the next tavern spell is cheaper (the first two), the next Battlecry minion is cheaper. May hang on the hero entity; several add up, and one purchase uses them all |
 
-  没有数值的（`game.PLAYER_EFFECTS`）有就是生效，比如 `BGS_Treasures_030e` 是本回合战吼多触发一次（布莱恩的好戏）。下回合开始时到期的时间管理 `BG31_881te2` 有数值：每次给多少（给两次），施放时就定了，连着施放几张也只有这一个，数值相加（`TIME_ATK`、`TIME_HP`）。时空扭曲超级赢家留下的 `BG34_Treasure_606pe`，那个数是还剩几回合再给一次。赢家的面包挂在随从身上：`BG36_883e` 的两个数就是打赢后再给多少，施放时已经算进加成。玩家标签 1853 是本局英雄受到的伤害。
-- **等着下一场战斗的**：给下一场战斗用的法术（`game.NEXT_FIGHT`：优势压制、分享关爱、诺兹多姆的子嗣……）打出后留在 `ZONE=SECRET`，双方的都写，战斗打完离开。同一个区里还有奥秘、藏着的神明和任务，所以按卡号认。寄灵龟甲是 `BG33_112t`，几份合成一张，攻击力和生命值的和是 `TAG_SCRIPT_DATA_NUM_1/2`。
-- **任务**：也在 `ZONE=SECRET`，进度是 `QUEST_PROGRESS`、要多少是 `QUEST_PROGRESS_TOTAL`、奖励是 `QUEST_REWARD_DATABASE_ID`。非凡组合的两个数是种族编号（`events.TRIBES`，126 是畸变怪）。
-- **数到几就生效、牌面和自己的标签都不写还差几个的英雄技能**：齐恩瓦拉（每 3 个元素）、伊妮（每 9 个友方随从死亡），由玩家标签里整局的总数取余（2878、`NUM_FRIENDLY_MINIONS_THAT_DIED_THIS_GAME`）；齐恩瓦拉的那局真实对局里，升本正好在总数每逢 3 的倍数时便宜 3 枚。
-- **按种族的酒馆加成**（艾欧娜尔的眷顾，`BG35_912`）：玩家身上的效果只有一个，不写种族和数值，再施放也不变。所以逐次累加：每次施放是一个 `POWER` 块，种族是目标的种族（融合怪算全部种族），数值是法术牌那时的 `TAG_SCRIPT_DATA_NUM_1/2`（`BgGame.tavern_types`）。酒馆里该种族的随从各带一个 `BG_ShopBuff_MultiRace_Ench`，上面是累计的总数（3/3 加三次 3/5 是 12/18），双种族的也只带一个；浮窗中途才启动时从它补上以前的。
+  Those without a value (`game.PLAYER_EFFECTS`) are in effect when present: `BGS_Treasures_030e`, for example, makes Battlecries trigger once more this turn (Big Brann Play). Time Management's `BG31_881te2`, which expires at the start of the next turn, has values: how much it gives each time (it gives twice), fixed when cast; casting several in a row still leaves just this one, with the values added (`TIME_ATK`, `TIME_HP`). For the `BG34_Treasure_606pe` left by Timewarped Big Winner!, the number is how many turns until it gives again. Winner's Bread hangs on a minion: the two numbers of `BG36_883e` are how much more it gives after a win, already counted into the buff when cast. Player tag 1853 is the damage your hero has taken this game.
+- **Waiting for the next fight**: a spell for the next combat (`game.NEXT_FIGHT`: Upper Hand, Sharing is Caring, Brood of Nozdormu, …) stays in `ZONE=SECRET` once played, written for both sides, and leaves after the fight. The same zone also holds Secrets, the hidden deity and quests, so identify them by card id. Haunted Carapace is `BG33_112t`; several merge into one card, and `TAG_SCRIPT_DATA_NUM_1/2` are the sums of Attack and Health.
+- **Quests**: also in `ZONE=SECRET`; progress is `QUEST_PROGRESS`, the amount needed `QUEST_PROGRESS_TOTAL`, the reward `QUEST_REWARD_DATABASE_ID`. The two numbers of Unlikely Duo are tribe ids (`events.TRIBES`; 126 is Aberration).
+- **Hero Powers that take effect at a count, where neither the card text nor their own tags say how many are still needed**: Chenvaala (every 3 Elementals) and Ini Stormcoil (every 9 friendly minion deaths): take the remainder of the whole-game total in the player tags (2878, `NUM_FRIENDLY_MINIONS_THAT_DIED_THIS_GAME`); in the real game with Chenvaala, leveling up got 3 Gold cheaper exactly each time the total reached a multiple of 3.
+- **Tavern buffs by tribe** (Eonar's Favor, `BG35_912`): there is only one effect on the player, which writes neither tribe nor value and does not change on further casts. So accumulate cast by cast: each cast is a `POWER` block, the tribe is the target's (an Amalgam counts as all tribes), and the values are the spell card's `TAG_SCRIPT_DATA_NUM_1/2` at that time (`BgGame.tavern_types`). Each minion of that tribe in the Tavern carries one `BG_ShopBuff_MultiRace_Ench` with the accumulated total on it (3/3 plus three casts of 3/5 is 12/18), and a dual-tribe minion carries only one too; if the overlay starts mid-game, it fills in the earlier ones from it.
 
-## 内存
+## Memory
 
-日志里没有本局的 5 个种族，从内存读：`GameState.s_instance.m_availableRacesInBattlegroundsExcludingAmalgam`（TAG_RACE 编号）。每局（和每次重连）一个新的 `GameState`，`Session._read_memory` 按它第一次出现时的对局认读数属于哪局。
+The log does not have the game's 5 tribes, so they are read from memory: `GameState.s_instance.m_availableRacesInBattlegroundsExcludingAmalgam` (TAG_RACE ids). Each game (and each reconnect) has a new `GameState`, and `Session._read_memory` decides which game a reading belongs to by the game current when it first appears.
 
-各结构里字段的位置随 Unity 的版本变。`memory.OFF` 那组对不上时，`Mono._find_offsets` 按结构应有的样子自己找。拿真的 Mono 6.12（conda-forge 的 `mono`，Linux）试过：12 个位置全和 Unity 的不同，跑一个有 6000 个类的程序，0.1 秒找齐，5 个种族读对。
+Where the fields sit in each structure changes with the Unity version. When the set in `memory.OFF` does not fit, `Mono._find_offsets` finds them itself from what the structures should look like. Tried on a real Mono 6.12 (`mono` from conda-forge, Linux): all 12 positions differ from Unity's; running a program with 6000 classes, it found them all in 0.1 seconds and read the 5 tribes correctly.

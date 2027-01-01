@@ -32,7 +32,7 @@ import torch
 import tcarena
 from .exam import Exams, main_tribe
 from .export import read
-from .lobbies import HUMAN, LIVE_RULES, TACTICS
+from .lobbies import LIVE_RULES, TACTICS, test_set
 from .model import net_of
 from .play import finish, player
 
@@ -65,7 +65,7 @@ def load(path, L, text):
 def play(who, out):
     """Every game of `who` ({name: path, None for chance, "bot"}) that OUT lacks."""
     L, text = tcarena.layout(), np.load("runs/cardtext.npy")
-    exams, held = Exams(str(HUMAN)), {}
+    exams, held = Exams(str(test_set())), {}
     some = next(p for p in who.values() if isinstance(p, Path))  # who plays by no network still needs one's shape to be asked by
 
     def of(name):

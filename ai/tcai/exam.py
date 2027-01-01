@@ -1,8 +1,8 @@
 """How well a network plays: its first choices, one seat among seven that hold real players' boards.
 
-  python -m tcai.exam NET... --human DIR [--kinds fair hard start taken] [--games 2048] [--seeds 32 33 34 35]
+  python -m tcai.exam NET... [--human DIR] [--kinds fair hard start taken] [--games 2048] [--seeds 32 33 34 35]
 
-All opponents and positions are of the lobbies held out (tcai.human), which no training of ours meets.
+All opponents and positions are of a test set (tcai.testset; DIR, or the newest there is), which no training of ours meets.
 - fair: opponents as strong, turn by turn, as those real games met (lobbies.met, bent by tcai.calibrate);
 - hard: as fair, the opponents stronger than the ones met (HARD): first place is one game in five, where fair is
   nearly won;
@@ -41,7 +41,7 @@ import torch.nn.functional as F
 import tcarena
 from taverncompass import cards
 
-from .lobbies import HUMAN, LIVE_RULES, REAL_MIN, TACTICS, bend_of, carried_on, met, on_turns, real_boards
+from .lobbies import LIVE_RULES, REAL_MIN, TACTICS, bend_of, carried_on, met, on_turns, real_boards, test_set
 from .model import net_of
 from .play import finish, finite, player
 
@@ -52,12 +52,17 @@ MARKS = [6, 8, 10, 12, 14]
 RUN_SD = 0.042  # how much trainings from nothing that differ in nothing that matters lie apart after 160 rounds, fair and hard together: four of 2026-12-29 (0.03), three of 2026-12-31 (0.056)
 
 
+def of_kin(human, kin=False):
+    """Whether the opponents hold boards of the lobby's own tribes only: where a test set says so, or asked for."""
+    about = Path(human) / "about.json"
+    return kin or about.exists() and json.loads(about.read_text())["kin"]
+
+
 class Exams:
-    """The exams, from the real boards in `human`."""
+    """The exams, from the real boards held out in `human`."""
 
     def __init__(self, human, strange=0.0, kin=False):
-        self.strange, self.kin = strange, kin
-        self.train, self.held = real_boards(human)
+        self.strange, self.kin, self.held = strange, of_kin(human, kin), real_boards(human)[1]
         bend = bend_of(human, "held")
         self.opponents = {"fair": met(self.held, seed=2, bend=bend), "hard": met(self.held, seed=3, bend=bend, hard=HARD),
                           "start": carried_on(self.held, self.held)}
@@ -119,7 +124,7 @@ class Sat:
 
     def __init__(self, human, args):
         boards = hashlib.sha256((Path(human) / "boards.jsonl").read_bytes()).hexdigest()[:16]
-        self.which = json.dumps({"rules": tcarena.layout()["RULES"], "boards": boards, "games": args.games, "seeds": args.seeds, "strange": args.strange, **({"kin": True} if args.kin else {})})
+        self.which = json.dumps({"rules": tcarena.layout()["RULES"], "boards": boards, "games": args.games, "seeds": args.seeds, "strange": args.strange, **({"kin": True} if of_kin(human, args.kin) else {})})
         self.places, self.tribes = {}, {}
 
     def add(self, name, kind, places, tribes):
@@ -184,7 +189,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("nets", nargs="+", help="checkpoints, networks of a pool, or what --out kept of others")
     ap.add_argument("--out", help="keep the places, game by game, of all of them (.npz)")
-    ap.add_argument("--human", default=str(HUMAN))
+    ap.add_argument("--human", default=str(test_set()))
     ap.add_argument("--text", default="runs/cardtext.npy")
     ap.add_argument("--kinds", nargs="+", default=KINDS, choices=KINDS)
     ap.add_argument("--games", type=int, default=2048)

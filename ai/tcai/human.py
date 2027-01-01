@@ -10,11 +10,11 @@ meets the boards of another version. A game of a version the engine does not kno
 bgsim's `replay` request (sim/src/replay.rs) rebuilds each decision in the engine: the network's observation and
 mask before it and the action's index. A decision is dropped when the engine cannot take the action or, where the
 outcome does not depend on chance, ends somewhere else than the log's next state; summary.json counts why.
-Moves are not decisions here (the network has no move action). Conceded games are left out:
-their placement says when the player left, not how the game went.
+Moves are not decisions here (the network has no move action). Of a conceded game only the boards are taken: its
+placement says when the player left, not how the game went. Of one the player left alone (`left_alone`), nothing.
 
 Each game becomes one .npz, rebuilt when its trace or bgsim changes: floats f16, cards i16, masks, action, and
-of the game place (1-8) and held. Three lobbies in ten are held out (`held`): training meets nothing of them, and every exam (tcai.exam) is made of
+of the game place (1-8) and held. Three lobbies in ten are held out (`held`): training meets nothing of them, and the test sets (tcai.testset) are made of
 them alone. boards.jsonl gets both boards of every combat (not ghosts),
 {"turn", "place", "side": sim.side_input, "who": the player (a hash of lobby and hero), "held":
 its lobby held out}: the arena's evaluation against real boards, and its seats that follow real
@@ -45,6 +45,17 @@ def player(lobby: str, hero: str | None) -> str:
 
 def held_out(lobby: str) -> bool:
     return int(lobby[:8], 16) % 10 < 3
+
+
+def left_alone(t: dict, turns=2) -> bool:
+    """Whether the player was away: turns with Gold for a minion on which they did nothing at all. One such turn happens to
+    anybody; `turns` of them were 6 games of 545, each with a place that says nothing of its boards (2027-01-02)."""
+    gold, did = {}, set()
+    for s, d in zip(trace.states(t), t["decisions"]):
+        gold.setdefault(s["turn"], s["gold"])
+        if d["a"]["k"] not in ("end", "move") and not d["a"].get("auto"):
+            did.add(s["turn"])
+    return sum(g >= 3 and turn not in did for turn, g in gold.items()) >= turns
 
 
 def replay_game(sim: Simulator, t: dict) -> tuple[dict, Counter]:
@@ -78,12 +89,12 @@ def replay_game(sim: Simulator, t: dict) -> tuple[dict, Counter]:
 
 
 def boards(t: dict) -> list[dict]:
-    """Both sides of the trace's combats against living players."""
-    out = []
+    """Both sides of the trace's combats against living players. Who conceded has no place."""
+    out, ours = [], None if t["conceded"] else t["place"]
     for c in t["combats"]:
         if c["ghost"] or len(c["sides"]) != 2:
             continue
-        for side, place in ((c["sides"][0], t["place"]), (c["sides"][1], c["place"])):
+        for side, place in ((c["sides"][0], ours), (c["sides"][1], c["place"])):
             if side.get("minions"):
                 out.append({"turn": c["t"], "place": place, "side": side})
     return out
@@ -135,6 +146,8 @@ def write(found: list[games.Game], rules: str, out: Path, bgsim: Path) -> dict:
     exe, sim = hashlib.sha1(bgsim.read_bytes()).hexdigest()[:12], Simulator(bgsim, rules)
     try:
         for g in found:
+            if g.trace["conceded"]:
+                continue
             who = player(g.lobby, g.trace["hero"])
             key = f"{exe}:{hashlib.sha1(json.dumps(g.trace).encode()).hexdigest()[:12]}"
             if had.get(who, {}).get("key") == key and (out / f"{who}.npz").exists():
@@ -168,6 +181,8 @@ def write(found: list[games.Game], rules: str, out: Path, bgsim: Path) -> dict:
     hard = strengths(found)
     with (out / "positions.jsonl").open("w") as f:
         for g in found:
+            if g.trace["conceded"]:
+                continue
             about = {"who": player(g.lobby, g.trace["hero"]), "place": g.trace["place"], "held": held_out(g.lobby)}
             for s in positions(g.trace):
                 f.write(json.dumps({**about, "hard": hard.get(about["who"]), "turn": s["turn"], "state": json.dumps(s)}) + "\n")
@@ -176,7 +191,7 @@ def write(found: list[games.Game], rules: str, out: Path, bgsim: Path) -> dict:
         total.update({k: n for k, n in v.items() if k != "key"})
     decisions = sum(n for k, n in total.items() if k.endswith((": kept", ": dropped")))
     kept = total["kept, checked"] + total["kept, not checkable"]
-    summary = {"rules": rules, "games": len(found), "with decisions": len(now), "decisions": decisions, "kept": kept, "kept share": round(kept / max(decisions, 1), 3),
+    summary = {"rules": rules, "games": len(found), "conceded": sum(g.trace["conceded"] for g in found), "with decisions": len(now), "decisions": decisions, "kept": kept, "kept share": round(kept / max(decisions, 1), 3),
                "checked against the log": total["kept, checked"], "samples": total["samples"], "moves": total["moves"],
                "games that gave none": sum(not v["samples"] for v in now.values()),
                "dropped": dict(sorted(((k[6:], n) for k, n in total.items() if k.startswith("drop: ")), key=lambda x: -x[1])),
@@ -194,7 +209,7 @@ def main():
     args = ap.parse_args()
     by = defaultdict(list)
     for g in games.load():
-        if g.rules and g.whole and not g.trace["conceded"]:
+        if g.rules and g.whole and not left_alone(g.trace):
             by[g.rules].append(g)
     for rules, found in by.items():
         print(json.dumps(write(found, rules, args.out / rules, args.bgsim), indent=1, ensure_ascii=False))

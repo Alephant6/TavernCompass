@@ -43,7 +43,7 @@ import torch.nn.functional as F
 
 import tcarena
 from .exam import KINDS, Exams, as_players, summary
-from .lobbies import HUMAN, TACTICS, arenas, bend_of, weaned
+from .lobbies import HUMAN, TACTICS, arenas, bend_of, real_boards, test_set, weaned
 from .model import UTILITY, Net, expected_utility, net_of
 from .play import SPENT, Rows, Turns, compiled, finite, player, tick, tokens_for
 from .run import begin, print_to
@@ -157,6 +157,7 @@ def main():
     ap.add_argument("--init", help="begin a new run from this checkpoint, or from this run, whose earlier networks come along")
     ap.add_argument("--size", type=int, nargs=2, metavar=("WIDTH", "LAYERS"), help="begin a new run with a network of this size that knows nothing")
     ap.add_argument("--human", default=str(HUMAN), help="tcai.human's output for one version of the rules")
+    ap.add_argument("--test", default=str(test_set()), help="the test set of the exams on the way (tcai.testset)")
     ap.add_argument("--text", default="runs/cardtext.npy", help="what is written on the cards (tcai.cardtext)")
     ap.add_argument("--about", default="runs/cardabout.npy", help="and that made plain, with their facts (tcai.cardtext --about), for --size")
     ap.add_argument("--strange", type=float, default=0.2, help="share of the cards whose number the networks do not see, others in every game: they are "
@@ -245,8 +246,8 @@ def main():
         o.load_state_dict(s)
 
     UTILITY.copy_(UTILITY * (1 - args.win) + args.win * torch.tensor([1.0] + [-1.0] * 7))  # expected_utility's too
-    exams = Exams(args.human)
-    kinds = arenas(exams.train, bend_of(args.human, "train"), args.games, args.real_games, args.groups, args.gifts,
+    exams = Exams(args.test)
+    kinds = arenas(real_boards(args.human)[0], bend_of(args.human, "train"), args.games, args.real_games, args.groups, args.gifts,
                    args.starts, args.starts_top, args.starts_turns, args.lam, args.value_lam, args.seed + 1000 * it, args.threads, args.players, args.vary, args.hard,
                    args.tribes, args.kin)
     for a in chain(*kinds.values()):
