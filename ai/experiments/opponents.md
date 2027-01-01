@@ -62,6 +62,16 @@ Not passed: say which measure, and change nothing in training or the exams. Pass
 
 Not in the bar and still off on turns 11–14: opponents have 2.1 to 2.5 more Health than real ones, and 0.15 to 0.21 fewer players are left.
 
+**The two networks that today's code loads, examined with both kinds** (4096 games a cell; place, and in how many games it was first):
+
+| Exam | Round 1920, `--carry` | Round 960, `--carry` | Round 1920, before | Round 960, before |
+| --- | --- | --- | --- | --- |
+| `fair` | 3.064, 23.1% | 3.375, 13.0% | 2.399, 34.2% | 2.776, 18.5% |
+| `hard` | 4.835, 5.1% | 5.163, 1.3% | 3.850, 11.3% | 4.317, 3.3% |
+| `taken` | 3.224, 19.2% | 3.506, 10.8% | 2.502, 33.0% | 2.817, 20.0% |
+
+Places ± 0.02–0.03. The order is the same and the gap as large (0.28–0.33 ± 0.04 with `--carry`, 0.32–0.47 ± 0.04 before); whether networks closer to each other change places is not known. Opponents who keep their cards are the harder ones, though their stats on each turn are as before; why was not looked into.
+
 **Known weaknesses**: a few hundred recorders are few (they could be learnt by heart: a held-out set shows it), resized stats are not stats a card can really have, and the cards that stand in for others do not work together.
 
 ### The opponents have no type (2026-12-26)
