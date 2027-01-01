@@ -11,6 +11,9 @@ the traces.
 
 The bar for changing the engine: p below 0.01 over all, and a type or hero that is off by a tenth or more of what it should
 have with 3.5 standard deviations or more. Less than that is chance, or too little to matter in training.
+
+2027-01-01, 788 lobbies since 2026-12-01: nothing to change. Types p 0.930, pairs of them 0.828, heroes 0.020; the most uneven heroes, both at
+3.3 standard deviations: Eternus 49 times for 30.8, Kael'thas 13 for 30.8. Look at those two again with more games.
 """
 from __future__ import annotations
 

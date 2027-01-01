@@ -59,7 +59,7 @@ impl Game {
         let d = db();
         let n = cfg.num_players;
 
-        // Lobby types: those of the configuration, the rest drawn uniformly (weights unknown).
+        // Lobby types: those of the configuration, the rest drawn uniformly (788 lobbies of this season agree, tools/lobbycheck.py).
         let optional = [
             Races::BEAST,
             Races::DEMON,
