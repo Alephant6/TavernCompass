@@ -43,7 +43,7 @@ import torch.nn.functional as F
 
 import tcarena
 from .exam import KINDS, Exams, as_players, summary
-from .lobbies import HUMAN, TACTICS, arenas, bend_of
+from .lobbies import HUMAN, TACTICS, arenas, bend_of, weaned
 from .model import UTILITY, Net, expected_utility, net_of
 from .play import SPENT, Rows, Turns, compiled, finite, player, tick, tokens_for
 from .run import begin, print_to
@@ -192,6 +192,8 @@ def main():
                     help="how far advantages look: a later decision's surprise counts this times for every decision between of the same turn, and of a next one")
     ap.add_argument("--value-lam", type=float, nargs=2, default=(0.9, 0.9), metavar=("INSIDE", "ACROSS"), help="the same for the value's targets")
     ap.add_argument("--tactics", type=json.loads, default={}, help="other weights for lobbies.TACTICS, as JSON")
+    ap.add_argument("--wean", type=int, nargs=2, metavar=("FIRST", "LAST"), help="the program's preferences (lobbies.PREFERENCES) go from all their "
+                    "weight at round FIRST to none at round LAST: from there on the network alone decides when to go up, refresh, save")
     ap.add_argument("--entropy", type=step, nargs="+", default=[(0, 0.01), (320, 0.005), (480, 0.003), (1440, 0.002)], metavar="ROUND:WEIGHT",
                     help="weight of the entropy bonus, after so many rounds")
     ap.add_argument("--magnet", type=float, default=0.02, help="weight of KL(policy || average network)")
@@ -326,7 +328,12 @@ def main():
         torch.cuda.empty_cache()  # what one phase cached is no use to the next, and --gpu-mem may be tight
     t_start, decisions, opponent = time.time(), state.get("decisions", 0), None
     net.eval()
+    given = dict(TACTICS)
     while not args.iterations or it < args.iterations:
+        if args.wean:
+            TACTICS.update(weaned(given, *args.wean, it))  # the exams' too
+            for a in chain(*kinds.values()):
+                a.set_tactics(**TACTICS)
         if opponent is None or it % 5 == 0:
             old.load_state_dict(load(random.choice(sorted((run / "pool").glob("*.pt")))))
             opponent = old_fn

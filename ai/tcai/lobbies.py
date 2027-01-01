@@ -21,6 +21,14 @@ RULES, LIVE_RULES = (tcarena.layout()[k] for k in ("RULES", "LIVE"))
 HUMAN = DATA / "human" / RULES
 # What the program adds to the logits while a network learns (sim/src/tactics.rs TRAINED): it learns to play with it.
 TACTICS = {"level": 6.0, "refresh": 2.0, "gold": 8.0, "hand": 2.0, "target": 100.0, "save": 3.0, "guess": 30.0}
+# Those of them that are a way to play, not a fact it cannot know (what wins with a buff here or there, whom the next opponent was seen with).
+PREFERENCES = ("level", "refresh", "gold", "hand", "save")
+
+
+def weaned(tactics, first, last, it):
+    """`tactics` with the preferences going from all their weight at round `first` to none at round `last`."""
+    left = min(max((last - it) / (last - first), 0.0), 1.0)
+    return {k: v * left if k in PREFERENCES else v for k, v in tactics.items()}
 
 
 def power(r):
