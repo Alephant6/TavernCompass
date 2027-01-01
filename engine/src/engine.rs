@@ -197,14 +197,20 @@ impl Game {
     pub fn with_recruit<R>(&mut self, p: PlayerId, f: impl FnOnce(&mut Ctx) -> R) -> R {
         let board = std::mem::take(&mut self.players[p].board);
         let mut ctx = Ctx::new(self, [board, Vec::new()], [Some(p), None], false);
-        ctx.bump_player_stat(0, |_| {});
+        ctx.sync_riders(0);
         let r = f(&mut ctx);
         ctx.after_spending(0);
-        ctx.bump_player_stat(0, |_| {});
+        ctx.sync_riders(0);
         ctx.keep_tavern_full(0);
         let board = std::mem::take(&mut ctx.boards[0]);
         drop(ctx);
-        self.players[p].board = board;
+        let pl = &mut *self.players[p];
+        for m in &board {
+            if !pl.came.contains(&m.eid) {
+                pl.came.push(m.eid);
+            }
+        }
+        pl.board = board;
         self.trim_shop(p);
         r
     }
@@ -349,6 +355,8 @@ impl Ctx<'_> {
 pub enum SpaceReq {
     /// A prebuilt minion (tokens...).
     Minion(Minion),
+    /// What a minion on the board does when there is space: nothing once it has died.
+    By(Me, crate::script::Fx),
     /// A minion that comes back where one stood (Teron's copy): left of the minion that was
     /// to its right (so right of what its own Deathrattle summoned there), at the far right
     /// if it had none, else at the index it had.
@@ -380,6 +388,8 @@ pub struct SideState {
     /// The minion whose attack turn is (or was last) running: summons left of it wait for the next
     /// round.
     pub last_attacker: EntityId,
+    /// Its Wingmen have had their turn: the other side attacks first.
+    pub struck: bool,
     /// The awakened Deity on the board this combat (0 = none).
     pub deity_eid: EntityId,
     /// Friendly minions that died this combat, in order.
@@ -501,6 +511,10 @@ pub struct Ctx<'g> {
     pub play_phase: u8,
     /// The next `cast_spell` is a cast the card text has you make (set by `you_cast`).
     pub cast_by_you: bool,
+    /// What a "whenever you cast" does only when the spell has done its work.
+    pub once_cast: Vec<(fn(&mut Ctx, Me), Me)>,
+    /// How much the effect being repeated improves by once it is done (`improve_after`).
+    pub improving: Option<i32>,
     /// The spell being cast was aimed at a living friendly minion when the cast began: "after
     /// you cast a spell on a friendly minion" still knows it when the spell destroyed or moved
     /// its target (Lovely Locket after Butchering).
@@ -531,6 +545,10 @@ pub struct Ctx<'g> {
     pub keep_venom: bool,
     /// Triples wait during a summon effect batch, or until next turn after turn end.
     pub no_triples: bool,
+    /// Start of Combat is going on: what waits for space comes after all of it (`combat::run`).
+    pub opening: bool,
+    /// A triple may have come about while `no_triples` was on.
+    pub triples_due: bool,
     /// Depth of `resolve_deaths` calls in progress: a "when you have space" summon asked for
     /// inside a death batch only joins the queue and is served after the batch.
     pub death_depth: u32,
@@ -541,21 +559,25 @@ pub struct Ctx<'g> {
     pub truncated: bool,
     /// The effect chain in progress reached the depth limit: nothing more follows from it.
     pub chain_cut: bool,
-    /// The eliminated player a ghost side stands for: it has no player-level effects, but permanent
-    /// gains stay on its warband.
-    pub ghost_of: [Option<PlayerId>; 2],
     /// The Played event being dispatched is a Magnetization from hand: listeners that also react to
     /// Magnetized skip it (one trigger per action).
     pub magnet_play: bool,
+    /// The Magnetization under way is that of a minion played from the hand.
+    pub magnet_from_hand: bool,
     /// The pair and the linked group of the hand card being played: what goes with it is discarded once it is on
     /// the board, before anything hears it was summoned (9 of 9 logged plays).
     pub landing: Option<(EntityId, EntityId)>,
-    /// The minions that gained Attack in what is under way (a cast, the end of the turn), and at which of its steps
-    /// (`gain_step`): Timewarped Whelp Smuggler answers once per minion and step (`gather`, `flush`, `answer`).
-    gains: Option<Vec<(EntityId, u32)>>,
-    /// The end of the turn's round now (a Drakkari Enchanter makes a second), and which of the equal enchantments of a
-    /// minion acts.
-    gain_step: u32,
+    /// The minions that gained Attack since the last answer in what is under way (a cast, the end of the turn), and
+    /// from which effect (`gain_step`): Timewarped Whelp Smuggler answers once per minion (`gather`, `flush`, `answer`),
+    /// but each time where the same effect gives to a minion again (`gained`). Two enchantments a minion did not have
+    /// yet are answered each, which is left out: a minion does not say here which it has (7 of 124037 real actions).
+    /// The bool: by an enchantment that is new to the minion.
+    gains: Option<Vec<(EntityId, (u32, u32), bool)>>,
+    /// The gain told now is by an enchantment that is new to the minion.
+    fresh: bool,
+    /// The end of turn effect that acts, and its how manieth time: a Drakkari Enchanter repeats it, and two equal
+    /// enchantments of a minion are one effect.
+    gain_step: (u32, u32),
     /// What is held back is of a "whenever you cast" that gives to all at once.
     whenever: bool,
     /// Whose Attack the player's own bonuses ("your Undead have +N Attack this game", Hammer of Twilight) raised in the
@@ -648,6 +670,8 @@ impl<'g> Ctx<'g> {
             spell_phase: 0,
             play_phase: 0,
             cast_by_you: false,
+            once_cast: vec![],
+            improving: None,
             cast_on_friendly: false,
             queued: None,
             deliver_hid: None,
@@ -655,9 +679,11 @@ impl<'g> Ctx<'g> {
             echo_magnetize: false,
             tentacle_paid: None,
             magnet_play: false,
+            magnet_from_hand: false,
             landing: None,
             gains: None,
-            gain_step: 0,
+            fresh: false,
+            gain_step: (0, 0),
             whenever: false,
             rose: None,
             ooze_shown: None,
@@ -676,9 +702,10 @@ impl<'g> Ctx<'g> {
             chain_cut: false,
             cstats: Default::default(),
             no_triples: false,
+            opening: false,
+            triples_due: false,
             death_depth: 0,
             triggered_battlecries: 0,
-            ghost_of: [None, None],
             gift_start: false,
             hero_hit_by: None,
             storm_offer: false,
@@ -798,6 +825,28 @@ impl<'g> Ctx<'g> {
             .filter(|m| m.alive() && f(m))
             .map(|m| m.eid)
             .collect()
+    }
+    /// Those of `side` that `f` takes, in the order they came and not as they stand: a Blood Gem on each of several
+    /// goes round this way (6 of 6 turns in which it told).
+    pub fn by_arrival(&self, side: Side, f: impl Fn(&Minion) -> bool) -> Vec<EntityId> {
+        let mut all = self.friendly_where(side, f);
+        if let Some(p) = self.player_ref(side).filter(|_| !self.combat) {
+            all.sort_by_key(|e| p.came.iter().position(|x| x == e).unwrap_or(usize::MAX));
+        }
+        all
+    }
+    /// One Blood Gem on each of them, then again, `rounds` times: a Tenacious Thorn-witch done in the third round
+    /// counts for those after it.
+    pub fn gem_rounds(&mut self, side: Side, rounds: i32, f: impl Fn(&Minion) -> bool) {
+        let all = self.by_arrival(side, f);
+        for _ in 0..rounds {
+            for &t in &all {
+                if self.on_board(t) {
+                    self.play_gem(side, t);
+                }
+            }
+            self.flush();
+        }
     }
     pub fn random_friendly(&mut self, side: Side, f: impl Fn(&Minion) -> bool) -> Option<EntityId> {
         let c = self.friendly_where(side, f);
@@ -951,6 +1000,9 @@ impl<'g> Ctx<'g> {
         };
         let is_automaton = db().normal_of(m.card) == crate::cardid!("BG_TTN_401");
         self.boards[side].insert(pos, m);
+        if rider_of(&self.boards[side][pos]) > 0 {
+            self.sync_riders(side);
+        }
         if is_automaton {
             self.bump_player_stat(side, |st| {
                 st.automatons_summoned = st.automatons_summoned.saturating_add(1);
@@ -1119,13 +1171,14 @@ impl<'g> Ctx<'g> {
         } else {
             0
         };
-        let (got_atk, got_hp);
+        let (got_atk, got_hp, fresh);
         if let Some(m) = self.find_any_mut(eid) {
             if script(m.card).is_some_and(|s| s.has_flag(flag::NO_STAT_GAIN)) {
                 return;
             }
             let before = (m.atk, m.max_hp);
             m.add_stats_under_tavern_held(atk, hp, held);
+            fresh = atk > 0 && src.is_some_and(|c| m.gives(c));
             // What the minion really got (nothing past the i32 limit): the listeners hear that (a
             // capped Gem still fed Titanic Guardian).
             got_atk = m.atk.saturating_sub(before.0);
@@ -1152,7 +1205,9 @@ impl<'g> Ctx<'g> {
         if combat && keep && (atk > 0 || hp > 0) {
             self.keep_combat_gain(eid, atk.max(0), hp.max(0), Kw::NONE);
         }
+        self.fresh = fresh;
         self.stats_changed(eid, got_atk, got_hp);
+        self.fresh = false;
     }
 
     /// What follows a change of a minion's stats by `atk`/`hp`: the stat quests, the minions that
@@ -1308,11 +1363,7 @@ impl<'g> Ctx<'g> {
         }
         let murloc = self.boards[s][i].is(Races::MURLOC);
         if atk > 0 {
-            match &mut self.gains {
-                Some(due) if due.contains(&(eid, self.gain_step)) => {}
-                Some(due) => due.push((eid, self.gain_step)),
-                None => self.smuggle(eid),
-            }
+            self.gained(eid);
         }
         if murloc && let Some(p) = self.owner[s] {
             // Hand cards summoned for this combat are not in the hand any more.
@@ -1331,13 +1382,28 @@ impl<'g> Ctx<'g> {
     }
 
     /// Hold back Timewarped Whelp Smuggler's answers to what follows; `answer` gives them.
-    pub fn gather(&mut self) -> Option<Vec<(EntityId, u32)>> {
+    pub fn gather(&mut self) -> Option<Vec<(EntityId, (u32, u32), bool)>> {
         self.gains.replace(vec![])
     }
 
-    pub fn answer(&mut self, outer: Option<Vec<(EntityId, u32)>>) {
+    /// A minion gained Attack: answered now, or held back. Of what is held back for it, the same effect's last time is
+    /// answered first: with three enchantments repeated once each, 4 answers to 6 gains (30 turns' ends).
+    fn gained(&mut self, eid: EntityId) {
+        let (now, fresh) = (self.gain_step, self.fresh);
+        let Some(due) = &mut self.gains else { return self.smuggle(eid) };
+        let again = due.iter().any(|d| d.0 == eid && d.1.0 == now.0 && d.1.1 != now.1);
+        let first = if again { due.extract_if(.., |d| d.0 == eid).collect() } else { vec![] };
+        if fresh || !due.contains(&(eid, now, false)) {
+            due.push((eid, now, fresh));
+        }
+        for eid in of(Some(first)) {
+            self.smuggle(eid);
+        }
+    }
+
+    pub fn answer(&mut self, outer: Option<Vec<(EntityId, (u32, u32), bool)>>) {
         self.whenever = false;
-        for (eid, _) in std::mem::replace(&mut self.gains, outer).unwrap_or_default() {
+        for eid in of(std::mem::replace(&mut self.gains, outer)) {
             self.smuggle(eid);
         }
     }
@@ -1384,7 +1450,7 @@ impl<'g> Ctx<'g> {
         let tavern = crate::content::is_tavern_spell_instance(cast.card, cast.data);
         self.emit(Event::SpellCast { side, card: cast.card, target: cast.target, tavern, data: cast.data, opt: cast.opt });
         self.spell_phase = prev;
-        std::mem::replace(&mut self.gains, outer).unwrap_or_default().iter().map(|x| x.0).collect()
+        of(std::mem::replace(&mut self.gains, outer))
     }
 
     fn smuggles(&self, side: Side) -> bool {
@@ -1401,11 +1467,7 @@ impl<'g> Ctx<'g> {
                 }
                 continue;
             }
-            match &mut self.gains {
-                Some(due) if due.contains(&(eid, self.gain_step)) => {}
-                Some(due) => due.push((eid, self.gain_step)),
-                None => self.smuggle(eid),
-            }
+            self.gained(eid);
         }
     }
 
@@ -1555,19 +1617,13 @@ impl<'g> Ctx<'g> {
         }
     }
 
-    /// The lasting copy of a minion that is fighting on `side`: on its owner's warband, or
-    /// on the ghost's (`last_board` of the dead player: what a ghost gains for good
-    /// stays on its warband). None outside combat and for a minion made in this combat.
+    /// The lasting copy of a minion that is fighting on `side`, on its owner's warband. None outside combat and
+    /// for a minion made in this combat.
     fn warband_minion_mut(&mut self, side: Side, eid: EntityId) -> Option<&mut Minion> {
         if !self.combat {
             return None;
         }
-        let board = match (self.owner[side], self.ghost_of[side]) {
-            (Some(p), _) => &mut self.g.players[p].board,
-            (None, Some(g)) => &mut self.g.players[g].last_board,
-            (None, None) => return None,
-        };
-        board.iter_mut().find(|m| m.eid == eid)
+        self.g.players[self.owner[side]?].board.iter_mut().find(|m| m.eid == eid)
     }
 
     /// Owner label of an entity on a board / in a hand / in a tavern ("p3", "p3 hand"...).
@@ -1728,15 +1784,18 @@ impl<'g> Ctx<'g> {
     }
 
     pub fn give_kw(&mut self, eid: EntityId, k: Kw) {
-        let newly = self.find_any(eid).is_some_and(|m| !m.kw.has(k));
+        // Two Bonus Keywords at once are two gains (Methodical Madness's, with a Voidtouched Geopriestess).
+        let had = self.find_any(eid).map_or(k, |m| m.kw);
         if let Some(m) = self.find_any_mut(eid) {
             m.give(k);
         }
         if self.combat {
             self.keep_combat_gain(eid, 0, 0, k);
         }
-        if newly {
-            self.announce_kw_gain(eid, k, false);
+        for b in Kw::BONUS {
+            if k.has(b) && !had.has(b) {
+                self.announce_kw_gain(eid, b, false);
+            }
         }
     }
 
@@ -1750,6 +1809,7 @@ impl<'g> Ctx<'g> {
         // One in the hand is a friendly minion too (a Timewarped Corpse's got Reborn: two Geopriestesses played).
         let held = |s: &Side| self.player_ref(*s).is_some_and(|p| p.hand.iter().any(|h| h.hid == eid));
         let Some(side) = self.locate(eid).map(|(s, _)| s).or_else(|| (0..2).find(held)) else {
+            crate::content::tavern_kw_gain(self, eid);
             return;
         };
         if self.kw_gain_depth >= 16 {
@@ -1768,15 +1828,6 @@ impl<'g> Ctx<'g> {
 
     pub fn give_kw_perm(&mut self, side: Side, eid: EntityId, k: Kw) {
         self.give_kw(eid, k);
-        if self.combat
-            && let Some(g) = self.ghost_of[side]
-            && let Some(m) = self.g.players[g]
-                .last_board
-                .iter_mut()
-                .find(|m| m.eid == eid)
-        {
-            m.give(k);
-        }
         if self.combat
             && let Some(p) = self.owner[side]
             && let Some(m) = self.g.players[p].board.iter_mut().find(|m| m.eid == eid)
@@ -1866,6 +1917,12 @@ impl<'g> Ctx<'g> {
         } else {
             pl.shop[i].item.as_minion_mut()
         }
+    }
+
+    /// Everything the player's own numbers give (`bump_player_stat`), with what the Ride-or-Dies in play give now.
+    pub fn sync_riders(&mut self, side: Side) {
+        let n = self.boards[side].iter().filter(|m| m.alive()).map(rider_of).sum();
+        self.bump_player_stat(side, |st| st.riders = n);
     }
 
     /// Change a player-level "this game, wherever they are" counter and re-sync every
@@ -2208,6 +2265,9 @@ impl<'g> Ctx<'g> {
                 while i < self.boards[s].len() {
                     if !self.boards[s][i].alive() {
                         let m = self.boards[s].remove(i);
+                        if rider_of(&m) > 0 {
+                            self.sync_riders(s);
+                        }
                         dead.push((s, i, m));
                     } else {
                         i += 1;
@@ -2686,7 +2746,9 @@ impl<'g> Ctx<'g> {
             Some(s) if s.choose_one => return,
             Some(s) if s.battlecry_target == TargetSpec::None => 0,
             Some(s) => {
-                let opts = self.legal_targets(side, s.battlecry_target, eid);
+                // A Young Murk-Eye's Timewarped Slinger made itself Golden too (2 of 4 turns' ends).
+                let but = if matches!(s.battlecry_target, TargetSpec::AnyGildable(_)) { 0 } else { eid };
+                let opts = self.legal_targets(side, s.battlecry_target, but);
                 match self.g.rng.pick(&opts) {
                     Some(&t) => t,
                     None => return,
@@ -2939,13 +3001,10 @@ impl<'g> Ctx<'g> {
         // are powers whose moment has passed (`hero_power_in_time`).
         let tier = self.g.players[p].tier;
         let turn = self.g.turn;
-        let banned: Vec<CardId> = self
-            .g
-            .cfg
-            .hero_power_discover_excluded
-            .iter()
-            .filter_map(|id| db().find(id))
-            .collect();
+        let banned: Vec<CardId> = match turn {
+            0 => vec![],
+            _ => self.g.cfg.hero_power_discover_excluded.iter().filter_map(|id| db().find(id)).collect(),
+        };
         let cands: Vec<CardId> = crate::content::hero_power_pool(self.g)
             .into_iter()
             .filter(|c| !owned.contains(c) && !exclude.contains(c) && !banned.contains(c))
@@ -2954,7 +3013,7 @@ impl<'g> Ctx<'g> {
             .filter(|c| script(*c).is_some() || content == crate::config::ContentMode::AllVanilla)
             .collect();
         let picks = self.g.rng.sample_indices(cands.len(), n);
-        let options: Vec<CardId> = picks.into_iter().map(|i| cands[i]).collect();
+        let options: Vec<CardId> = picks.into_iter().map(|i| crate::content::heroes_active::as_offered(self, cands[i])).collect();
         if options.is_empty() {
             return options;
         }
@@ -3163,6 +3222,9 @@ impl<'g> Ctx<'g> {
 
     /// Serve "when you have space" requests while there is room (first in, first out).
     pub fn flush_waiting(&mut self) {
+        if self.opening {
+            return;
+        }
         for s in [self.first, 1 - self.first] {
             while !self.cs[s].waiting.is_empty() && !self.board_full(s) {
                 let req = self.cs[s].waiting.remove(0);
@@ -3170,6 +3232,11 @@ impl<'g> Ctx<'g> {
                 match req {
                     SpaceReq::Minion(m) => {
                         self.summon(s, pos, m);
+                    }
+                    SpaceReq::By(me, f) => {
+                        if self.minion(me.eid).is_some() {
+                            f(self, me);
+                        }
                     }
                     SpaceReq::InPlace(m, right, index) => {
                         let at = match self.boards[s].iter().position(|x| x.eid == right) {
@@ -3186,16 +3253,7 @@ impl<'g> Ctx<'g> {
                                 self.g.players[p].owed.retain(|x| x.1.eid != eid);
                             }
                             if fire {
-                                let foes: Vec<EntityId> = self.boards[1 - s]
-                                    .iter()
-                                    .filter(|m| m.alive())
-                                    .map(|m| m.eid)
-                                    .collect();
-                                if let Some(&t) = self.g.rng.pick(&foes) {
-                                    crate::combat::do_attack(self, s, e, t);
-                                    // Like `attack_now`: its kills resolve right away.
-                                    self.resolve_deaths();
-                                }
+                                crate::combat::fire(self, s, e);
                             }
                         }
                     }
@@ -3339,6 +3397,9 @@ impl<'g> Ctx<'g> {
         self.queued = None;
         if let Item::Minion(m) = &mut item {
             m.keep_tavern_buffs();
+            if let Some(p) = self.player(side) {
+                p.came.retain(|e| *e != m.eid); // back in the hand: it comes anew when it is played again
+            }
         }
         let Some(p) = self.owner[side] else {
             // No hand (the ghost): the card is lost and its pool copies go back.
@@ -3674,17 +3735,22 @@ impl<'g> Ctx<'g> {
         // ended the turn: a card that reaches the hand then (a queued card finding space, a
         // Discover answered late) triples at the next turn start - the warband for this round's
         // combat is already set.
-        if self.combat || self.no_triples || self.g.ending_turn || self.g.players[p].ended_turn {
+        if self.combat || self.g.ending_turn || self.g.players[p].ended_turn {
             return;
         }
-        // An open Discover does not hold a triple up: a Golden Amalgam's first pick made one before the second
-        // was shown. An open target or Choose One menu does: its source and targets must not be tripled away
-        // by a card arriving meanwhile (`Game::choose` checks again once the menu is answered or cancelled).
-        let pending = &self.g.players[p].pending;
-        if pending
-            .iter()
-            .any(|x| matches!(x, Pending::Target { .. } | Pending::ChooseOne { .. }))
-        {
+        if self.no_triples {
+            self.triples_due = true;
+            return;
+        }
+        // An open choice holds a triple up until it is answered: three Skeletons stood there while a Maw Caster's
+        // Discover was open, three Cord Pullers through a whole visit to the Timewarp (6 of 6). The pick itself makes
+        // one before the next Discover is shown (a Golden Amalgam's first). `Game::choose` checks again.
+        let pl = &self.g.players[p];
+        if pl.pending.iter().any(|x| match x {
+            Pending::Target { .. } | Pending::ChooseOne { .. } | Pending::Timewarp { .. } => true,
+            Pending::Discover { .. } => !pl.picking,
+            _ => false,
+        }) {
             self.g.players[p].triples_held = true;
             return;
         }
@@ -3842,6 +3908,7 @@ impl<'g> Ctx<'g> {
             g.gems = g.gems.saturating_add(m.gems);
             g.gem_atk = g.gem_atk.saturating_add(m.gem_atk);
             g.gem_hp = g.gem_hp.saturating_add(m.gem_hp);
+            g.given |= m.given;
             g.kw.set(Kw(m.kw.0 & !m.temp_kw.0 & !base.kw.0));
             ta = ta.saturating_add(m.temp_atk);
             th = th.saturating_add(m.temp_hp);
@@ -4310,6 +4377,7 @@ impl<'g> Ctx<'g> {
             self.emit(cast.clone());
             self.spell_phase = prev;
         }
+        let once = std::mem::take(&mut self.once_cast);
         if let Some(s) = script(card)
             && let Some(fx) = s.spell
         {
@@ -4326,18 +4394,22 @@ impl<'g> Ctx<'g> {
             fx(self, me, target);
             self.src = prev_src;
         }
+        for (then, me) in once {
+            then(self, me);
+        }
         // What the last "whenever" gave is answered after the choice the spell opened (8 of 8).
-        let late = if counts && outer.is_some() && self.choices_open(side) > open { std::mem::take(&mut self.gains).unwrap_or_default() } else { vec![] };
+        let late = if counts && outer.is_some() && self.choices_open(side) > open { of(std::mem::take(&mut self.gains)) } else { vec![] };
         if let Some(outer) = outer {
             self.answer(outer);
         }
         if counts {
+            // "Spells played" are those from the hand alone (the game's own count).
             self.bump_player_stat(side, |st| {
-                st.spells_cast += 1;
+                st.spells_cast += i32::from(hand);
                 st.spells_cast_turn += 1;
             });
             let hand = hand.then_some((self.cast_src, self.cast_hid));
-            let then = Rest::AfterCast { cast: Cast { card, data, target, opt, hand, aimed: self.cast_aimed }, on_friendly: self.cast_on_friendly, gains: late.iter().map(|x| x.0).collect() };
+            let then = Rest::AfterCast { cast: Cast { card, data, target, opt, hand, aimed: self.cast_aimed }, on_friendly: self.cast_on_friendly, gains: late };
             if !self.wait(side, open, then) {
                 self.count_tavern_spell(side, card, data);
                 self.after_cast(cast);
@@ -4347,10 +4419,11 @@ impl<'g> Ctx<'g> {
         self.resolve_deaths();
     }
 
-    /// An effect casts a copy of the hand card `hid`, with the extra stats it was given.
-    pub fn cast_copy_of(&mut self, side: Side, hid: EntityId, card: CardId, data: i32, target: EntityId, opt: u8) {
+    /// You cast a copy of the hand card `hid` so many times, with the extra stats it was given.
+    #[allow(clippy::too_many_arguments)]
+    pub fn you_cast_copy_of(&mut self, side: Side, hid: EntityId, card: CardId, data: i32, target: EntityId, opt: u8, times: u32) {
         let prev = std::mem::replace(&mut self.cast_hid, hid);
-        self.cast_spell(side, card, data, target, opt);
+        self.cast_times(side, Cast { card, data, target, opt, hand: None, aimed: false }, times);
         self.cast_hid = prev;
     }
 
@@ -4415,6 +4488,10 @@ impl<'g> Ctx<'g> {
         }
         for left in (0..times).rev() {
             let open = self.choices_open(side);
+            // A repeat has no target any more once the first has sold it or turned it into another (the one logged).
+            if cast.target != 0 && left + 1 < times && self.find_any(cast.target).is_none() {
+                break;
+            }
             self.cast_by_you = cast.hand.is_none();
             self.cast_spell(side, cast.card, cast.data, cast.target, cast.opt);
             if left > 0 && self.wait(side, open, Rest::Recast { cast, left }) {
@@ -4434,11 +4511,43 @@ impl<'g> Ctx<'g> {
     /// What was kept by `wait`.
     pub fn go_on(&mut self, side: Side, then: Rest) {
         match then {
-            Rest::Recast { cast, left } => self.cast_times(side, cast, left),
+            Rest::Recast { cast, left } => {
+                let gone = cast.target != 0 && self.find_any(cast.target).is_none();
+                self.cast_times(side, cast, if gone { 0 } else { left });
+            }
             Rest::AfterPlay { eid, played } => self.finish_play(side, eid, played),
-            Rest::AfterBattlecry { eid, times } => {
-                (0..times).for_each(|_| self.emit(Event::BattlecryTriggered { side, eid }));
+            Rest::AfterBattlecry { eid } => {
+                self.emit(Event::BattlecryTriggered { side, eid });
                 self.resolve_deaths();
+            }
+            Rest::TurnDue => {
+                let open = self.choices_open(side);
+                while let Some(s) = crate::content::next_due(self, side) {
+                    crate::content::run_scheduled(self, side, s);
+                    if self.wait(side, open, Rest::TurnDue) {
+                        return;
+                    }
+                }
+                crate::content::release_ready_held(self, side, 0);
+                let rest = Rest::TurnCards { cards: self.player_cards(side) };
+                if !self.wait(side, open, rest.clone()) {
+                    self.go_on(side, rest);
+                }
+            }
+            Rest::TurnCards { cards } => {
+                for (i, &card) in cards.iter().enumerate() {
+                    let open = self.choices_open(side);
+                    self.run_card_hook(side, card, |s| s.start_of_turn, 1, "start of turn");
+                    if self.wait(side, open, Rest::TurnCards { cards: cards[i + 1..].to_vec() }) {
+                        return;
+                    }
+                }
+                let open = self.choices_open(side);
+                crate::content::cube_turn_start(self, side);
+                let rest = Rest::TurnStart { eids: self.friendly(side) };
+                if !self.wait(side, open, rest.clone()) {
+                    self.go_on(side, rest);
+                }
             }
             Rest::TurnStart { eids } => {
                 for (i, &eid) in eids.iter().enumerate() {
@@ -4449,7 +4558,8 @@ impl<'g> Ctx<'g> {
                         return;
                     }
                 }
-                crate::content::run_scheduled(self, side);
+                self.run_player_hook(side, |s| s.asks_last, "start of turn");
+                crate::content::power_of_the_storm(self, side);
                 crate::content::hand_start_of_turn(self, side);
                 self.check_triples(side);
                 self.resolve_deaths();
@@ -4458,6 +4568,14 @@ impl<'g> Ctx<'g> {
                 let prev = std::mem::replace(&mut self.play_phase, 2);
                 self.emit(Event::CardPlayed { side, card, eid: hid });
                 self.play_phase = prev;
+            }
+            Rest::Spit { atk, hp, n, gold } => {
+                self.gain_gold(side, gold);
+                let mut others = self.friendly(side);
+                self.g.rng.shuffle(&mut others);
+                for t in others.into_iter().take(n) {
+                    self.buff(t, atk, hp);
+                }
             }
             Rest::AfterSale { card, eid, atk, hp, kw } => self.emit(Event::Sold { side, card, eid, atk, hp, kw }),
             Rest::AfterCast { cast, on_friendly, gains } => {
@@ -4571,7 +4689,8 @@ impl<'g> Ctx<'g> {
         {
             track(m);
         }
-        self.emit(Event::GemPlayed { side, target });
+        let cast = self.src.is_some_and(crate::content::is_blood_gem);
+        self.emit(Event::GemPlayed { side, target, cast });
     }
 
     // ------------------------------------------------------------------ pools & discover
@@ -4640,6 +4759,12 @@ impl<'g> Ctx<'g> {
         }
         let all: Vec<CardId> = cands.into_iter().map(|x| x.0).collect();
         self.g.rng.pick(&all).copied()
+    }
+
+    /// A random Tavern spell for an effect to cast. Never Tumultuous Growth, itself such an effect (37.2.1 notes).
+    pub fn random_cast(&mut self, side: Side) -> Option<CardId> {
+        let tier = self.tier(side);
+        self.random_spell(|d| d.tier <= tier && d.id != "BG37_901")
     }
 
     /// A Tavern spell for a Tavern slot: strictly by copies left (none left = no spell).
@@ -4851,6 +4976,9 @@ impl<'g> Ctx<'g> {
                 })
                 .map(|m| m.eid)
                 .collect(),
+            TargetSpec::AnyGildable(r) => self.any_where(side, |m| {
+                m.eid != source && m.is(r) && !m.golden && db().get(m.card).golden.is_some()
+            }),
             TargetSpec::Tavern => self.tavern_minions(side),
             TargetSpec::TavernCard => self
                 .player_ref(side)
@@ -5046,9 +5174,11 @@ impl<'g> Ctx<'g> {
             .minion(eid)
             .filter(|m| m.card == card)
             .map_or_else(|| db().get(card).is_golden(), |m| m.golden);
-        let times = if s.choose_one { 1 } else { mult };
+        // One that needs a target and has none goes once, Brann or not (a Disguised Graverobber without an Undead).
+        let once = s.choose_one || target == 0 && s.battlecry_target != TargetSpec::None;
+        let times = if once { 1 } else { mult };
         let open = self.choices_open(side);
-        let mut late = 0;
+        let mut late: Vec<usize> = vec![];
         // What it gives and what "after you trigger a Battlecry" gives is answered once (Timewarped Whelp Smuggler).
         let outer = self.gains.is_none().then(|| self.gather());
         for k in 0..times {
@@ -5075,7 +5205,7 @@ impl<'g> Ctx<'g> {
                 st.battlecries_turn += 1;
             });
             if self.choices_open(side) > open {
-                late += 1;
+                late.push(self.choices_open(side));
             } else {
                 self.emit(Event::BattlecryTriggered { side, eid });
             }
@@ -5083,8 +5213,11 @@ impl<'g> Ctx<'g> {
         if let Some(outer) = outer {
             self.answer(outer);
         }
-        if late > 0 {
-            self.wait(side, open, Rest::AfterBattlecry { eid, times: late });
+        // Each waits for its own picks; those of a Primalfin Lookout for the last.
+        let all = self.choices_open(side);
+        for asked in late {
+            let left = if picks_together(card) { open } else { open + all - asked };
+            self.wait(side, left, Rest::AfterBattlecry { eid });
         }
         self.resolve_deaths();
     }
@@ -5171,6 +5304,9 @@ impl<'g> Ctx<'g> {
             return;
         }
         self.guard(crate::guard::Site::Event, e.kind());
+        // Everybody has heard of it before a triple is made: a Crafty Cookfire's Elementals, got for a Bonus Keyword,
+        // took the Desert Duelist away only after it had answered the keyword too; both Elementals came first.
+        let held = std::mem::replace(&mut self.no_triples, true);
         self.depth += 1;
         let bit = e.kind();
         let first = e.side();
@@ -5243,6 +5379,12 @@ impl<'g> Ctx<'g> {
             }
         }
         self.depth -= 1;
+        self.no_triples = held;
+        if !held && std::mem::take(&mut self.triples_due) {
+            for s in 0..2 {
+                self.check_triples(s);
+            }
+        }
     }
 
     /// Whether `collect_listeners` can find anybody: no, for most events, and asking is cheaper
@@ -5357,7 +5499,7 @@ impl<'g> Ctx<'g> {
     }
 
     /// Run a hook on every minion of `side` (host + attached) left to right.
-    /// Run a hook on one board minion (its card, then attached cards).
+    /// Run a hook on one board minion (attached cards, then its own).
     pub fn run_minion_hook(
         &mut self,
         side: Side,
@@ -5368,22 +5510,23 @@ impl<'g> Ctx<'g> {
     ) {
         let Some(m) = self.minion(eid) else { return };
         let golden = m.golden;
-        let cards: Vec<(CardId, bool, i32)> = std::iter::once((m.card, golden, 0))
-            .chain(
-                m.attached
-                    .iter()
-                    .enumerate()
-                    .map(|(i, a)| (*a, db().get(*a).is_golden(), m.attachment_data_at(i))),
-            )
+        let cards: Vec<(CardId, bool, i32)> = m
+            .attached
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (*a, db().get(*a).is_golden(), m.attachment_data_at(i)))
+            .chain(std::iter::once((m.card, golden, 0)))
             .collect();
         for (card, g, data) in cards {
             let Some(fx) = script(card).and_then(pick) else {
                 continue;
             };
-            for _ in 0..times {
+            let outer = self.improving.replace(0);
+            for k in 0..times {
                 if !self.on_board(eid) {
-                    return;
+                    break;
                 }
+                self.gain_step = (card.0 + 1, k);
                 let me = Me {
                     side,
                     eid,
@@ -5399,6 +5542,21 @@ impl<'g> Ctx<'g> {
                 let prev_src = self.src.replace(me.card);
                 fx(self, me);
                 self.src = prev_src;
+                self.gain_step = (0, 0);
+            }
+            if let Some(n @ 1..) = std::mem::replace(&mut self.improving, outer) {
+                self.counter_perm(side, eid, n);
+            }
+        }
+    }
+
+    /// "Improve this" of a turn-end effect: after the last of its repeats (Drakkari Enchanter, Ghastly Mask), each
+    /// of which gives the same (20 of 20 turns' ends with a Void Drake, 10 of 10 with an Eclectic Musician).
+    pub fn improve_after(&mut self, side: Side, eid: EntityId, by: i32) {
+        match &mut self.improving {
+            Some(n) => *n = n.saturating_add(by),
+            None => {
+                self.counter_perm(side, eid, by);
             }
         }
     }
@@ -5410,7 +5568,15 @@ impl<'g> Ctx<'g> {
         times: u32,
         label: &str,
     ) {
-        let snapshot = self.board_hook_snapshot(side, pick);
+        // What was given to the minions acts before their own texts, all of it: a Timewarped Prismscale's spells come
+        // after the Echoing Roar on it, and after the one on a minion to its right (20 turns' ends tell).
+        let (mut given, mut own) = (vec![], vec![]);
+        for of in self.board_hook_snapshot(side, pick).chunk_by(|a, b| a.0 == b.0) {
+            let n = usize::from(self.minion(of[0].0).is_some_and(|m| m.card == of[0].1));
+            own.extend_from_slice(&of[..n]);
+            given.extend_from_slice(&of[n..]);
+        }
+        let snapshot = [given, own].concat();
         self.run_board_hook_on(side, snapshot, pick, times, label);
     }
 
@@ -5448,12 +5614,20 @@ impl<'g> Ctx<'g> {
             let Some(s) = script(card) else { continue };
             let Some(fx) = pick(s) else { continue };
             // A triple of two that each had the same "gain" enchantment has both.
-            let same = snapshot[..i].iter().filter(|x| x.0 == eid && x.1 == card).count() as u32;
+            let same = |x: &&(EntityId, CardId, bool, i32)| x.0 == eid && x.1 == card;
+            let effect = snapshot.iter().position(|x| same(&x)).unwrap_or(i) as u32 + 1;
+            let nth = snapshot[..i].iter().filter(same).count() as u32;
+            // One that became another card since, or Golden, does not act: two Bloodfin Scholars made Golden at the end
+            // of the turn cast nothing.
+            if self.minion(eid).is_some_and(|m| m.card != card && !m.attached.contains(&card)) {
+                continue;
+            }
+            let outer = self.improving.replace(0);
             for k in 0..times {
                 if !self.on_board(eid) {
                     break;
                 }
-                self.gain_step = (k << 8) + same;
+                self.gain_step = (effect, (nth << 8) + k);
                 let me = Me {
                     side,
                     eid,
@@ -5469,7 +5643,10 @@ impl<'g> Ctx<'g> {
                 let prev_src = self.src.replace(me.card);
                 fx(self, me);
                 self.src = prev_src;
-                self.gain_step = 0;
+                self.gain_step = (0, 0);
+            }
+            if let Some(n @ 1..) = std::mem::replace(&mut self.improving, outer) {
+                self.counter_perm(side, eid, n);
             }
         }
     }
@@ -5494,45 +5671,65 @@ impl<'g> Ctx<'g> {
         times: u32,
         label: &str,
     ) {
-        let Some(p) = self.player_ref(side) else {
-            return;
-        };
-        let quests: Vec<CardId> = p.quests.iter().map(|q| q.card).collect();
-        // Trinkets, then Rewards, then Hero Powers.
+        for card in self.player_cards(side) {
+            self.run_card_hook(side, card, pick, times, label);
+        }
+    }
+
+    /// Trinkets, then Rewards, then Hero Powers; lasting effects once per stack.
+    pub fn player_cards(&self, side: Side) -> Vec<CardId> {
+        let Some(p) = self.player_ref(side) else { return vec![] };
         let mut cards: Vec<CardId> = p.trinkets.to_vec();
         cards.extend(p.rewards.iter().copied());
         cards.extend(p.secrets.iter().copied());
         cards.extend(p.quests.iter().map(|q| q.card));
         cards.extend(p.power_cards());
-        // Persistent effects run once per stack.
         for x in &p.effects {
-            for _ in 0..x.stacks.max(0) {
-                cards.push(x.card);
-            }
+            cards.extend(std::iter::repeat_n(x.card, x.stacks.max(0) as usize));
         }
-        for card in cards {
-            let Some(s) = script(card) else { continue };
-            let Some(fx) = pick(s) else { continue };
-            let me = Me {
-                side,
-                eid: 0,
-                card,
-                golden: false,
-                opt: 0,
-                pos: 0,
-                data: 0,
-            };
-            let who = self.who(side);
-            let name = &db().get(card).name;
-            self.g.log(|| format!("{who} {label}: {name}"));
-            let n = if quests.contains(&card) { 1 } else { times };
-            for _ in 0..n {
-                let prev_src = self.src.replace(me.card);
-                fx(self, me);
-                self.src = prev_src;
-            }
+        cards
+    }
+
+    fn run_card_hook(&mut self, side: Side, card: CardId, pick: fn(&Script) -> Option<crate::script::Fx>, times: u32, label: &str) {
+        let Some(fx) = script(card).and_then(pick) else { return };
+        let me = Me { side, eid: 0, card, golden: false, opt: 0, pos: 0, data: 0 };
+        let who = self.who(side);
+        let name = &db().get(card).name;
+        self.g.log(|| format!("{who} {label}: {name}"));
+        let quest = self.player_ref(side).is_some_and(|p| p.quests.iter().any(|q| q.card == card));
+        for k in 0..if quest { 1 } else { times } {
+            self.gain_step = (u32::MAX - card.0, k);
+            let prev_src = self.src.replace(me.card);
+            fx(self, me);
+            self.src = prev_src;
+            self.gain_step = (0, 0);
         }
     }
+}
+
+/// Brann's two Discovers of a Primalfin Lookout are both answered before the first "after you trigger a Battlecry"
+/// (Kalecgos, 2 of 2 logged); after a Reef Explorer's or a Magicfin Apprentice's each comes at once (5 of 5).
+pub fn picks_together(card: CardId) -> bool {
+    db().normal_of(card) == crate::cardid!("BGS_020")
+}
+
+/// What a minion gives your other Undead: a Ride-or-Die, also as one of a Creation's two cards.
+pub fn rider_of(m: &Minion) -> i32 {
+    let rider = crate::cardid!("BG33_115");
+    std::iter::once(&m.card).chain(&m.attached).filter(|c| db().normal_of(**c) == rider).map(|c| db().num(*c, 0)).sum()
+}
+
+/// The minions of these gains, each once, or as often as an enchantment new to it gave it Attack.
+fn of(gains: Option<Vec<(EntityId, (u32, u32), bool)>>) -> Vec<EntityId> {
+    let gains = gains.unwrap_or_default();
+    let mut out: Vec<EntityId> = vec![];
+    for &(eid, ..) in &gains {
+        if !out.contains(&eid) {
+            let new = gains.iter().filter(|d| d.0 == eid && d.2).count();
+            out.extend(std::iter::repeat_n(eid, new.max(1)));
+        }
+    }
+    out
 }
 
 /// (Tentacle of C'Thun, Mishmash, Amalgam): the cards of the stat watchers, resolved once.
@@ -5671,6 +5868,9 @@ fn bonus_of(
     if m.races.intersects(Races::UNDEAD) {
         atk += st.undead_atk as i64;
         hp += st.undead_hp as i64;
+        if st.riders > 0 && place == Place::Board {
+            atk += i64::from(st.riders - rider_of(m));
+        }
     }
     for (r, a, h) in &st.race_bonus {
         if m.races.intersects(Races(*r)) {

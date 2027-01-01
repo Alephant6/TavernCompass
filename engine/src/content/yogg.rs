@@ -121,8 +121,7 @@ pub fn wheel_of_yogg(c: &mut Ctx, side: Side, doubled: bool) {
 
 /// Cast a random Tavern spell (Tier <= yours) on a random legal target.
 pub fn cast_random_spell(c: &mut Ctx, side: Side) {
-    let tier = c.tier(side);
-    let Some(s) = c.random_spell(|d| d.tier <= tier) else {
+    let Some(s) = c.random_cast(side) else {
         return;
     };
     let spec = effect_target_spec(s).unwrap_or(TargetSpec::None);

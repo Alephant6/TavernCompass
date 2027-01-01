@@ -909,7 +909,7 @@ pub fn gifted_options_with(
     let d = db();
     let turn = c.g.turn;
     let lowest = cands.iter().map(|x| d.get(*x).tier).min().unwrap_or(0);
-    // Drawn by copies left, as every Discover (27 of Timewarped Wallow: Tiers 4/5/6 41/28/12).
+    // Drawn by copies left, as every Discover (89 of Timewarped Wallow: Tiers 4/5/6 129/76/62).
     // The Dagger's are copies of friendly minions, not from the pool: as likely as each other.
     let by_copies = cands.iter().map(|x| (*x, if pooled { c.g.pool.get(*x) as u64 } else { 1 })).collect();
     let cands = c.weighted_distinct(by_copies, cands.len());

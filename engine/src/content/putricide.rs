@@ -1,8 +1,8 @@
 //! Professor Putricide's Build-An-Undead: choose a base Undead from pool 1, then a part from pool
 //! 2; the Creation (`BG25_HERO_100pt`, can't triple: no golden form) gets both cards' stats added,
 //! their keywords, and their effects (both cards are attached to it). Pools: hearthstone.wiki.gg's
-//! (2026-12-25; the Creations of 100 logged games come from no other card, but for Patrolling
-//! Gargoyle, which the wiki did not have yet). Each step offers 3 options: one of Tier T or T-1,
+//! (2026-12-25) as the 206 Creations of 578 logged games have them: with Patrolling Gargoyle, which it
+//! did not have, and Museum Mummy as a part, without Drustfallen Butcher. Each step offers 3 options: one of Tier T or T-1,
 //! one of Tier T-2..T, one of any Tier up to T (the same page; T = Tavern Tier). Also used by
 //! Putricide Sticker and Festergut.
 
@@ -13,7 +13,7 @@ pub const CREATION: &str = "BG25_HERO_100pt";
 pub const STEP1: &str = "BG25_HERO_100p";
 pub const STEP2: &str = "BG25_HERO_100pt";
 
-const POOL1: [&str; 26] = [
+const POOL1: [&str; 24] = [
     "BG26_RLK_824",  // Arms Dealer
     "BG26_RLK_833",  // Foul Egg
     "BG28_300",      // Harmless Bonehead
@@ -21,7 +21,6 @@ const POOL1: [&str; 26] = [
     "BG_RLK_957",    // Wailing Banshee
     "BG26_tt_004",   // Flesheating Ghoul
     "BG34_697",      // Ghostly Ymirjar
-    "BG30_850",      // Museum Mummy
     "BG_GIL_681",    // Nightmare Amalgam
     "BG33_115",      // Ride-or-Die
     "BG26_LOOT_534", // Gilded Gargoyle
@@ -33,7 +32,6 @@ const POOL1: [&str; 26] = [
     "BG28_306",      // Steadfast Spirit
     "BG_LOE_012",    // Tomb Pillager
     "BG33_111",      // Carapace Raiser
-    "BG32_324",      // Drustfallen Butcher
     "BG25_009",      // Eternal Summoner
     "BG25_014",      // Hungering Abomination
     "BG28_304",      // Moroes, Steward of Death
@@ -42,8 +40,9 @@ const POOL1: [&str; 26] = [
     "BG26_ICC_027",  // Bone Drake (Dragon lobbies only)
 ];
 
-const POOL2: [&str; 18] = [
+const POOL2: [&str; 19] = [
     "BG_EX1_059",   // Crazed Alchemist
+    "BG30_850",     // Museum Mummy
     "BG_ICC_094",   // Fallen Sun Cleric
     "BG25_001",     // Risen Rider
     "BG26_OG_248",  // Am'gam Rager
@@ -165,9 +164,13 @@ pub fn picked(c: &mut Ctx, side: Side, step1: bool, card: CardId) {
 pub fn creation(c: &mut Ctx, side: Side, base: CardId, part: CardId) -> Minion {
     let (a, b) = (c.new_minion(side, base), c.new_minion(side, part));
     let mut m = c.new_minion(side, cid(CREATION));
+    // What this game gives its types, once: both cards came with it.
+    let (x, y) = (db().get(base), db().get(part));
+    let more = (a.atk - x.atk).max(b.atk - y.atk);
+    let more_hp = (a.max_hp - x.hp).max(b.max_hp - y.hp);
     m.set_stats(
-        a.atk.saturating_add(b.atk),
-        a.max_hp.saturating_add(b.max_hp),
+        (x.atk + y.atk).saturating_add(more),
+        (x.hp + y.hp).saturating_add(more_hp),
     );
     m.give(a.kw);
     m.give(b.kw);
@@ -251,7 +254,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // Their types and keywords only (Ride-or-Die's "Your other Undead have +1 Attack" is left out).
+        // Their types and keywords only; Ride-or-Die's "Your other Undead have +1 Attack": `engine::rider_of`.
         ("BG_GIL_681", E),
         ("BG33_115", E),
         ("BG26_361", E),

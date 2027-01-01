@@ -81,11 +81,13 @@ class TimewarpTest(unittest.TestCase):
             p = Path(d) / "x.xml"
             p.write_text("<CardDefs>" + entity("BG_OUT", (4466, "4466", 1), (1594, "BACON_SUBSET_BEAST", 1))
                          + entity("BG_ANY", (4408, "4408", 1), (1, "BACON_SUBSET_ELEMENTALS", 1), (2, "BACON_SUBSET_MECH", 1), (4462, "4462", 1), (4479, "4479", 100))
+                         + entity("BG_HERO", (380, "HERO_POWER", 5), (1, "BACON_SUBSET_BEAST", 1), (2703, "2703", 126))
                          + entity("BG_FREE", (4408, "4408", 1), (4463, "4463", 1), (4479, "4479", 50), (4539, "4539", 1), (5003, "5003", 1)) + "</CardDefs>")
-            got = patch.timewarp(p)
+            got = patch.tagged(p)
+        self.assertEqual(got.pop("BG_HERO"), {"assoc": ["BEAST"], "banned_with": ["ABERRATION"]})
         self.assertEqual(got, {"BG_ANY": {"tw_offered": True, "tw_types": ["ELEMENTAL", "MECHANICAL"], "tw_any": True},
                                "BG_FREE": {"tw_offered": True, "tw_free": True, "tw_weight": 50, "tw_min_minions": 4, "tw_mixed": True}})
-        new, _ = after([row("BG_ANY", 10, "", pools=[], tw_offered=True, tw_free=True)], card("BG_ANY", 10, isBattlegroundsPoolMinion=False, timewarp=got["BG_ANY"]))
+        new, _ = after([row("BG_ANY", 10, "", pools=[], tw_offered=True, tw_free=True)], card("BG_ANY", 10, isBattlegroundsPoolMinion=False, said=got["BG_ANY"]))
         self.assertEqual((new["BG_ANY"]["pools"], new["BG_ANY"]["tw_any"], "tw_free" in new["BG_ANY"]), (["timewarp"], True, False))
 
 

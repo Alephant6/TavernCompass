@@ -773,6 +773,7 @@ fn triggered_mummifier_cannot_give_reborn_to_an_already_dying_minion() {
     assert_eq!(c.boards[0].len(), 2);
 }
 
+/// What a Timewarp offers depends on the Hero Power and on the board.
 #[test]
 fn timewarp_offers_ask_for_a_battlecry_and_a_power_with_a_buddy() {
     let mut g = game(17055);
@@ -781,16 +782,19 @@ fn timewarp_offers_ask_for_a_battlecry_and_a_power_with_a_buddy() {
         (0..1000).any(|_| hsbg_engine::content::timewarp::offer(c, 0, major).iter().any(|o| o.0.card() == cid(id)))
     };
     g.players[0].powers.clear();
+    set_board(&mut g, 0, &["BG36_345"]); // no type, no Battlecry
     g.with_recruit(0, |c| {
-        assert!(!offered(c, false, "BG34_Giant_602"));
-        assert!(!offered(c, true, "BG34_Giant_318"));
+        assert!(!offered(c, false, "BG34_Giant_602")); // Lei: no Buddy
+        assert!(!offered(c, true, "BG34_Giant_318")); // Murk-Eye
+        assert!(!offered(c, true, "BG37_Giant_233")); // never: banned
     });
-    g.players[0].set_hero_power(0, cid("TB_BaconShop_HP_065t2"));
+    // Aranna's Buddy is of Tier 3, Yogg-Saron's of Tier 5.
+    for (power, lei) in [("TB_BaconShop_HP_065t2", false), ("TB_BaconShop_HP_039t", true)] {
+        g.players[0].set_hero_power(0, cid(power));
+        g.with_recruit(0, |c| assert_eq!(offered(c, false, "BG34_Giant_602"), lei, "{power}"));
+    }
     set_board(&mut g, 0, &["BG31_815"]); // Dune Dweller
-    g.with_recruit(0, |c| {
-        assert!(offered(c, false, "BG34_Giant_602"));
-        assert!(offered(c, true, "BG34_Giant_318"));
-    });
+    g.with_recruit(0, |c| assert!(offered(c, true, "BG34_Giant_318")));
 }
 
 #[test]

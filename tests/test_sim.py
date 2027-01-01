@@ -397,7 +397,7 @@ class BgsimTest(unittest.TestCase):
         c = t.game.combats[4]
         us, them = c["sides"]
         self.assertEqual((them["minions"], [m["card"] for m in them["hand"]], them["powers"]),
-                         ([], ["BG32_330_G"], ["TB_BaconShop_HP_041c"]))
+                         ([], ["BG20_GEM", "BG20_GEM", "BG32_330_G"], ["TB_BaconShop_HP_041c"]))
         self.assertEqual(c["result"], "L")
         teron = {"hero": "BG25_HERO_103", "tier": 1, "health": 30, "armor": 14, "powers": ["BG25_HERO_103p"],
                  "minions": [{"card": "BG29_611", "atk": 1, "hp": 1, "max_hp": 1, "tier": 1,
@@ -831,6 +831,19 @@ class BgsimTest(unittest.TestCase):
         try:
             self.assertEqual(sim.run(us(None), them, 300, 1, False, 9)["loss"], 300)
             self.assertEqual(sim.run(us([9, 0, 8, 0]), them, 300, 1, False, 9)["tie"], 300)
+        finally:
+            sim.close()
+
+    def test_a_rage_let_out(self):
+        """Y'Shaarj's power acts in the fight of the turn it was used on, and only then."""
+        from taverncompass.sim import Simulator
+        sim = Simulator(BGSIM)
+        whelp = {"card": "BG22_001t2", "atk": 1, "hp": 1, "max_hp": 1, "tier": 1}
+        us = {"hero": "TB_BaconShop_HERO_92", "powers": ["TB_BaconShop_HP_103"], "tier": 3, "health": 30, "minions": [whelp]}
+        try:
+            for used, tied in (([1, 0, 0, 0], False), ([0, 0, 0, 0], True)):
+                r = sim.run({**us, "power_data": {"TB_BaconShop_HP_103": used}}, {"hero": "BG21_HERO_030", "tier": 3, "health": 30, "minions": [whelp]}, 300, 1, False, 9)
+                self.assertEqual(r["tie"] == 300, tied)
         finally:
             sim.close()
 

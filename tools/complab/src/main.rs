@@ -16,7 +16,8 @@
 //! A job with an "expert" object is played by a look-ahead pilot instead (expert.rs).
 //! A job {"meet": [{"turn": 13, "side": SIDE, "opps": [SIDE, ...]}, ...], "fights": 4, "threads": 8} plays
 //! no games: each side fights its opponents as they stand, one line each, in order:
-//!   {"share": win share, a tie half, "gains": per minion [[atk, hp, in how many fights it kept that], ...]}
+//!   {"share": win share, a tie half, "gains": per minion [[atk, hp, in how many fights it kept that], ...], as the next
+//!    turn has begun; "deity": its Deity's stats and "held": [cards in hand, Gold] then, counted alike}
 //! `cards` are Chinese card names (the engine's name_zh) or card ids. Writes one JSON line per plan, its games'
 //! stats and fights added up by turn:
 //!   {"plan": 0, "name": "...", "snaps": {"12": {"stats": [812, ...], "win": 230, "tie": 12, "n": 400}}}

@@ -364,6 +364,7 @@ impl Game {
             TargetSpec::FriendlyRaceOther(r) => board(&|m| m.is(r) && other(m)),
             TargetSpec::FriendlyNonGoldenMaxTier(t) => board(&|m| m.tier <= t && gildable(m)),
             TargetSpec::FriendlyGildable(r, t) => board(&|m| other(m) && m.is(r) && m.tier <= t && gildable(m)),
+            TargetSpec::AnyGildable(r) => any(&|m| other(m) && m.is(r) && gildable(m)),
             TargetSpec::Tavern => tavern(&|_| true),
             TargetSpec::TavernCard => pl
                 .shop

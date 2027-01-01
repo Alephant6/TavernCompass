@@ -284,22 +284,28 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         all_friendly(c, me, me.num(0), me.num(1), 1);
                     }
                     if me.opt_b() {
-                        schedule(
-                            c,
-                            me.side,
-                            Scheduled {
-                                turns_left: 1,
-                                script: me.card,
-                                target: 0,
-                                a: 0,
-                                b: 0,
-                                if_won: false,
-                            },
-                        );
+                        // What it gives is settled now, and a second one adds to the first (4 logged: +3/+3 cast,
+                        // +3/+3 given though a Tavern spell would give +4/+4 by then).
+                        let (a, h) = c.spell_stats_extra(me);
+                        let (a, h) = (a.saturating_add(me.num(2)), h.saturating_add(me.num(3)));
+                        let Some(p) = c.player(me.side) else { return };
+                        if let Some(s) = p.scheduled.iter_mut().find(|s| s.script == me.card) {
+                            (s.a, s.b) = (s.a.saturating_add(a), s.b.saturating_add(h));
+                        } else {
+                            let due = Scheduled { turns_left: 1, script: me.card, target: 0, a, b: h, if_won: false };
+                            p.scheduled.push(due);
+                        }
                     }
                 }),
                 choose_one: true,
-                scheduled: Some(|c, me, _| all_friendly(c, me, me.num(2), me.num(3), 2)),
+                scheduled: Some(|c, me, s| {
+                    for _ in 0..2 {
+                        c.one_by_one(c.friendly(me.side), |c, e| {
+                            c.buff(e, s.a, s.b);
+                        });
+                        c.flush();
+                    }
+                }),
                 // "Choose One - Give your minions +2/+2; or At the start of your next turn,
                 // give your minions +2/+2 twice."
                 shown: Some(|c, sh| shown_spell_pairs(c, sh, &[(sh.num(0), sh.num(1)), (sh.num(2), sh.num(3))])),

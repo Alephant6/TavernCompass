@@ -36,7 +36,7 @@
 | `taverncompass/data/bg_cards.json` | 浮窗用的卡名 |
 | `taverncompass/data/rules.json` | 每个版本印着的身材，认版本用 |
 
-数值、文字和卡池来自 HearthstoneJSON（社区整理的卡牌数据）；它没带出来的客户端标签来自 hsdata（同一批人发布的原始卡牌定义，每个版本一份）：时空扭曲里有哪些牌、给什么样的玩家、多大权重，都写在那里（每行的 `tw_*`，标签编号在 `patch.py` 里）。
+数值、文字和卡池来自 HearthstoneJSON（社区整理的卡牌数据）；它没带出来的客户端标签来自 hsdata（同一批人发布的原始卡牌定义，每个版本一份）：时空扭曲里有哪些牌、给什么样的玩家、多大权重，都写在那里（每行的 `tw_*`，标签编号在 `patch.py` 里）；哪个英雄不能遇到它（`banned_with`）、算哪个种族的牌（`assoc`）、能不能带黑暗之赐（`no_gift`）、能不能教给随从（`no_teach`）也是。官方临时禁用的牌（暴雪论坛“Bans - What and Where”一帖）标签里没有，手工写进 `cards.json` 的 `meta.not_offered`。
 
 四个文件都由 `tools/patch.py` 写，不手改（`tests/test_patch.py` 会核对）。引擎按环境变量 `HSBG_RULES` 加载哪一版：不设是现行版，`tested` 是测试的版本，也可以写版本号。
 

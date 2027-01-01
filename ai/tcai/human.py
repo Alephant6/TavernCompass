@@ -2,7 +2,8 @@
 
   PYTHONPATH=.:ai python3 -m tcai.human [--out DIR] [--bgsim PATH]
 
-The games are tcai.games': the logs kept on this machine and what tcai.pull fetched from the community nodes. Each
+The games are the whole ones of tcai.games (the trace lacks nothing: no training and no exam takes another): the logs
+kept on this machine and what tcai.pull fetched from the community nodes. Each
 version of the rules has its own folder in OUT, and its games are replayed under it, so that no training or exam
 meets the boards of another version. A game of a version the engine does not know is left out.
 
@@ -193,7 +194,7 @@ def main():
     args = ap.parse_args()
     by = defaultdict(list)
     for g in games.load():
-        if g.rules and not g.trace["conceded"]:
+        if g.rules and g.whole and not g.trace["conceded"]:
             by[g.rules].append(g)
     for rules, found in by.items():
         print(json.dumps(write(found, rules, args.out / rules, args.bgsim), indent=1, ensure_ascii=False))

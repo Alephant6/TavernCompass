@@ -234,7 +234,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_Giant_105",
             Script {
                 on_event: Some(|c, me, e| {
-                    if let Event::GemPlayed { side, target } = e
+                    if let Event::GemPlayed { side, target, .. } = e
                         && *side == me.side
                         && *target == me.eid
                     {

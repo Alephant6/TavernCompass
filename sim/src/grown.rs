@@ -238,7 +238,7 @@ mod tests {
         assert!(none.iter().all(|&x| x == 0.0));
         let tags = ["UNDEAD_ATK", "BEAST_HP", "4468", "AUTOMATONS", "BALLERS", "3088", "3873", "TAVERN3_ATK", "ELEMENTAL_HP", "SPELL_OFF",
                     "BATTLECRY_OFF", "TURN_TAVERN", "REFRESH_ATK", "BG34_Treasure_900", "BG28_884", "DEMON_TAVERN_ATK",
-                    "430", "5088", "NUM_MINIONS_PLAYED_THIS_TURN", "ELEMENTALS_TURN", "COMBAT_CARDS", "BG31_881"];
+                    "430", "5088", "NUM_MINIONS_PLAYED_THIS_TURN", "ELEMENTALS_TURN", "COMBAT_CARDS", "TIME_ATK"];
         let mut places = std::collections::HashSet::new();
         for t in tags {
             let (_, f) = seen(json!({"tier": 5, "player": {t: 10}}));

@@ -52,10 +52,11 @@
 
 - **在模拟引擎里练**：一半对局和自己、过去的自己同桌，一半和照真实对局阵容走的对手同桌，只按最后的名次学。
 - **在你的局面里想几步**：每次给建议前，在引擎里推演候选动作，挑最好的。只用你看得到的信息，对手的阵容是上次交手时的。
-- **贴着真实的大厅**：开了上传的浮窗，每局结束后把这局的操作记录（每一步的局面和你的操作，匿名）传给社区站；训练用的对手、开局和考试都来自这些真实对局。
+- **贴着真实的大厅**：开了上传的浮窗，每局结束后把这局的操作记录（每一步的局面和你的操作，匿名）传给社区站；训练用的对手、开局和考试都来自这些真实对局，只用记录完整的。
+- **规则和游戏对过**：引擎把真实对局一步步重打一遍，和游戏的结果比。现有 578 局、11 万多步操作里，对不上的只有 12 步，每一步为什么都写在 [`tools/enginecheck.py`](tools/enginecheck.py) 开头。
 - **随自动更新送达**：网络约 35 MB，有新的才下载。右键菜单里可以关掉。
 
-这是第一个带网络的测试版，训练还在继续，后面会换更强的。它不是总对：觉得某一步不对，到 [Issues](https://github.com/lihan3238/TavernCompass/issues) 告诉我们。代码和训练记录在 [`ai/`](ai/README.md)；练出来的网络，包括放弃的路线，都公开在 [Hugging Face](https://huggingface.co/TavernCompass)。各版网络打得怎么样，看 [Top4Bench 排行榜](https://huggingface.co/spaces/TavernCompass/Top4Bench)；你也可以拿自己的 AI 来打榜。
+现在还是测试版，训练还在继续，后面会换更强的。它不是总对：觉得某一步不对，到 [Issues](https://github.com/lihan3238/TavernCompass/issues) 告诉我们。代码和训练记录在 [`ai/`](ai/README.md)；练出来的网络，包括放弃的路线，都公开在 [Hugging Face](https://huggingface.co/TavernCompass)。各版网络打得怎么样，看 [Top4Bench 排行榜](https://huggingface.co/spaces/TavernCompass/Top4Bench)；你也可以拿自己的 AI 来打榜。
 
 ## 社区：没有中心服务器
 

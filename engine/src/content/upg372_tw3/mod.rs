@@ -93,7 +93,7 @@ fn raptor(c: &mut Ctx, me: Me, e: &Event) {
 fn mycologist(c: &mut Ctx, me: Me) {
     for _ in 0..me.g() {
         let tier = c.tier(me.side);
-        c.discover_spell(me.side, me.card, 3, |d| d.tier <= tier);
+        c.discover_spell(me.side, me.card, 3, |d| d.tier <= tier && !d.no_teach);
     }
 }
 
@@ -109,6 +109,7 @@ fn recyclebot(c: &mut Ctx, me: Me) {
         return;
     };
     let card = if me.golden { db().golden_of(cid(SATELLITE)) } else { cid(SATELLITE) };
+    let mut first = None;
     for _ in 0..me.num(0) {
         let mut sat = c.new_minion(me.side, card);
         sat.set_stats(atk, hp);
@@ -117,7 +118,14 @@ fn recyclebot(c: &mut Ctx, me: Me) {
                 sat.give(k);
             }
         }
-        c.add_to_hand(me.side, Item::Minion(sat));
+        let hid = c.add_to_hand(me.side, Item::Minion(sat));
+        first = first.or(hid);
+    }
+    // The first gains them, the others are its copies (two Desert Duelists gave once each for two with Reborn).
+    if let Some(hid) = first {
+        for k in Kw::BONUS.into_iter().filter(|k| kw.has(*k)) {
+            c.announce_kw_gain(hid, k, false);
+        }
     }
 }
 

@@ -5,7 +5,7 @@
 //!  2. every minion is a random Tier 6 minion (any Tavern Tier)
 //!  3. a page of 7: Boom-in-a-Box, Sin'dorei Straight Shot, Brann Bronzebeard, Titus
 //!     Rivendare, Drakkari Enchanter, Leeroy the Reckless, Balinda Stonehearth
-//!  4. every Tavern minion gets Divine Shield and +5/+5    (half weight)
+//!  4. every Tavern minion gets Divine Shield and +6/+6    (half weight; 7 of 7 logged)
 //!  5. a random Tavern minion becomes Golden
 //!  6. the minions are plain copies of your warband
 //!  7. a page of 7 copies of one card                      (half weight)
@@ -193,7 +193,7 @@ pub fn apply(c: &mut Ctx, side: Side, outcome: u8) {
         4 => {
             for e in c.tavern_minions(side) {
                 c.give_kw(e, Kw::DIVINE_SHIELD);
-                c.buff(e, 5, 5);
+                c.buff(e, 6, 6);
             }
         }
         5 => {
@@ -303,4 +303,10 @@ pub fn fixup(c: &mut Ctx, side: Side) {
     let who = c.who(side);
     c.g.log(|| format!("{who}: helpful Refresh (outcome {outcome})"));
     apply(c, side, outcome);
+    // A page that replaces the whole Tavern leaves no room for the Fodder of this Refresh, which is lost (the one
+    // logged: seven Soul Rewinders, a Tichondrius that ate nothing).
+    if matches!(outcome, 3 | 7 | 10 | 11) {
+        let page: Vec<_> = c.player_ref(side).into_iter().flat_map(|p| p.shop.iter().map(|s| s.sid)).collect();
+        c.shop_priority.extend(page);
+    }
 }

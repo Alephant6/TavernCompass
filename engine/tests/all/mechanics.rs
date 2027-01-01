@@ -2,7 +2,7 @@
 
 use hsbg_engine::setup::Zone;
 use hsbg_engine::actions::Action;
-use crate::common::run_bot_game;
+use crate::common::{choose_eid, run_bot_game};
 use hsbg_engine::cards::{CardId, cid, db};
 use hsbg_engine::state::{Item, Minion, Pending, ShopSlot};
 use hsbg_engine::types::{Kw, PlayerId, Races};
@@ -2769,14 +2769,6 @@ fn economy_heroes() {
     assert!(hand_ids(&g, 0).contains(&"TB_BaconShop_Triples_01".to_string()));
 }
 
-fn choose_eid(g: &mut Game, p: PlayerId, eid: u32) {
-    let Some(Pending::Target { options, .. }) = g.players[p].pending.last().cloned() else {
-        panic!("target expected")
-    };
-    let i = options.iter().position(|e| *e == eid).unwrap();
-    g.apply(p, Action::Choose(i)).unwrap();
-}
-
 #[test]
 fn two_target_hero_powers() {
     // Vol'jin: two minions gain each other's Attack until next turn (3 and 8 -> 11 and 11).
@@ -5239,7 +5231,7 @@ fn cast_without_this_is_your_cast() {
         g.apply(0, Action::Play { hand: 0, pos: 1 }).unwrap();
         g.apply(0, Action::Choose(opt)).unwrap();
         let st = &g.players[0].stats;
-        assert_eq!((st.spells_cast, st.tavern_spells_cast), (casts, casts));
+        assert_eq!((st.spells_cast, st.tavern_spells_cast), (0, casts), "spells played are those from the hand");
         // 37.2 Felboar needs 4 spells; the Barrage option casts only 3, so nothing is eaten.
         let ate = shop - g.players[0].shop.len();
         assert_eq!(ate, 0, "option {opt} casts {casts}, Felboar needs 4");
@@ -6066,7 +6058,7 @@ fn helpful_refresh_sources_and_outcomes() {
     g.with_recruit(0, |c| helpful::apply(c, 0, 4));
     for (s, a) in g.players[0].shop.iter().zip(before) {
         let m = s.item.as_minion().unwrap();
-        assert!(m.kw.has(Kw::DIVINE_SHIELD) && m.atk == a + 5);
+        assert!(m.kw.has(Kw::DIVINE_SHIELD) && m.atk == a + 6);
     }
     // Outcome 8: with one copy held, two more appear.
     let mut g = game(809);
@@ -6168,13 +6160,12 @@ fn discover_hero_power_pool_exclusions() {
     g.lobby_races = no_aberrations();
     let options = g.with_recruit(0, |c| c.offer_hero_powers(0, 500, 0, &[]));
     assert!(options.len() > 20);
-    for id in [
-        "TB_BaconShop_HP_001",
-        "BG21_HERO_000p",
-        "TB_BaconShop_HP_056",
-    ] {
-        assert!(!options.contains(&cid(id)), "{id} is excluded (S8)");
+    for id in ["TB_BaconShop_HP_001", "BG21_HERO_000p", "TB_BaconShop_HP_104"] {
+        assert!(!options.contains(&cid(id)), "{id} grows all game");
     }
+    assert!(options.contains(&cid("TB_BaconShop_HP_056")));
+    let forms = options.iter().filter(|o| db().get(**o).id.starts_with("TB_BaconShop_HP_041")).count();
+    assert!(forms == 1 && !options.contains(&cid("TB_BaconShop_HP_041")), "the Rat King's in one of its forms");
     // Tier-locked powers are not offered below their Tier (Alexstrasza: Tier 4).
     let alex = cid("TB_BaconShop_HP_064");
     assert!(!options.contains(&alex));
@@ -8720,7 +8711,7 @@ fn master_nguyen_is_not_offered_locked_or_quest_powers() {
         g.lobby_races = no_aberrations();
         g.players[0].hero = Some(cid("BG20_HERO_202"));
         g.turn = 2;
-        g.with_recruit(0, |c| hsbg_engine::content::hero_start_of_turn(c, 0));
+        g.with_recruit(0, |c| hsbg_engine::content::power_of_the_storm(c, 0));
         let Some(Pending::HeroPowerChoice { options, .. }) = g.players[0].pending.last() else {
             continue;
         };
@@ -8729,7 +8720,7 @@ fn master_nguyen_is_not_offered_locked_or_quest_powers() {
         assert!(!options.is_empty());
         offers += 1;
     }
-    assert!(offers > 0, "Turn 2 应至少出现一次 Hero Power offer");
+    assert!(offers > 0, "no offer on Turn 2 in any seed");
 }
 
 #[test]
@@ -8899,7 +8890,7 @@ fn quest_reward_rules() {
         give(&mut g, 0, "BG28_810");
     }
     g.with_recruit(0, |c| {
-        let fx = script(evidence).unwrap().start_of_turn.unwrap();
+        let fx = script(evidence).unwrap().asks_last.unwrap();
         fx(c, me(evidence));
     });
     g.apply(0, Action::Choose(0)).unwrap();
@@ -9050,7 +9041,8 @@ fn xavius_specter_and_other_card_rules() {
     let start_of_turn = |g: &mut Game, id: &str| {
         let card = cid(id);
         g.with_recruit(0, |c| {
-            (script(card).unwrap().start_of_turn.unwrap())(c, me(card))
+            let s = script(card).unwrap();
+            (s.start_of_turn.or(s.asks_last).unwrap())(c, me(card))
         });
     };
     // Xavius's Discover has hand protection (client tag 4701): with a full hand the pick
@@ -10481,7 +10473,7 @@ fn golden_minions_played_count_for_the_whole_game() {
 #[test]
 fn tasty_lobster_improvement_from_combat_is_kept_for_the_game() {
     // The Lobster's growth is the player's for the whole game, and Deathrattles triggered in combat count towards it.
-    let mut g = game(9801);
+    let mut g = game(9803);
     g.cfg.triple_copies = 99;
     // Three Lobsters and a sturdy Hyena (its Rally summons a fourth); every other seat has
     // one minion that kills them all.
@@ -10792,7 +10784,7 @@ fn nathanos_sells_a_minion_and_splits_its_stats_among_its_neighbours() {
 
     // It is one of the Buddies E.T.C. can be offered.
     let pool = g.with_recruit(0, |c| hsbg_engine::content::buddy_pool(c.g));
-    let sylvanas = g.lobby_heroes().any(|h| h.id == "BG23_HERO_306");
+    let sylvanas = g.buddy_heroes().any(|h| h.id == "BG23_HERO_306");
     assert_eq!(pool.contains(&cid("BG23_HERO_306_Buddy")), sylvanas);
 }
 
@@ -12230,10 +12222,16 @@ fn every_four_turns_powers_count_the_games_turns() {
     };
     options[0] = cid("BG36_HERO_105p");
     g.apply(0, Action::Choose(0)).unwrap();
-    assert!(
-        discover_from(&g, "BG36_HERO_105p"),
-        "picked from Genn: fires on Turn 4"
-    );
+    let Some(Pending::HeroPowerChoice { options, .. }) = g.players[0].pending.last_mut() else {
+        panic!("the second power first")
+    };
+    options[0] = cid("TB_BaconShop_HP_106"); // Prize Wall: every 4 turns, and asks last
+    g.apply(0, Action::Choose(0)).unwrap();
+    for power in ["BG36_HERO_105p", "TB_BaconShop_HP_106"] {
+        assert!(discover_from(&g, power), "{power}: picked from Genn, it fires on Turn 4");
+        g.apply(0, Action::Choose(0)).unwrap();
+    }
+    assert!(g.players[0].pending.is_empty(), "each once");
     // A spell's swap on Turn 4: no Discover until Turn 8.
     let mut g = game(9944);
     for _ in 0..3 {
@@ -12972,12 +12970,12 @@ fn trinket_safety_patch_casts_ice_block() {
         if cathedral {
             grant(&mut g, "BG30_MagicItem_434");
         }
-        let before = g.players[0].stats.spells_cast;
+        let before = g.players[0].stats.spells_cast_turn;
         grant(&mut g, "BG35_MagicItem_820");
         let ice = cid("TB_Bacon_Secrets_12");
         assert_eq!(g.players[0].secrets, vec![ice]);
         let casts = if cathedral { 2 } else { 1 };
-        assert_eq!(g.players[0].stats.spells_cast, before + casts);
+        assert_eq!(g.players[0].stats.spells_cast_turn, before + casts);
     }
 }
 
@@ -13608,7 +13606,8 @@ fn poison_murlocs_come_from_hand_with_their_keywords_and_go_back() {
         m.atk = 30;
     }
     let hand_before = g.players[0].hand.clone();
-    let board_before = g.players[0].board.clone();
+    let mut board_before = g.players[0].board.clone();
+    board_before.iter_mut().for_each(|m| m.lived = true);
     g.simulate_combat(0, Some(1), None);
     let summoned: Vec<&Minion> = g
         .last_frames

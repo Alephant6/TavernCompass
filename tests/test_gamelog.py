@@ -45,7 +45,7 @@ class KeeperTest(unittest.TestCase):
 
     def test_the_oldest_logs_go_first(self):
         with tempfile.TemporaryDirectory() as d:
-            for i, name in enumerate(("oldest.log.gz", "older.log.xz", "newer.log.xz")):
+            for i, name in enumerate(("oldest.log.xz", "older.log.xz", "newer.log.xz")):
                 p = Path(d) / name
                 p.write_bytes(b"x" * 1000)
                 os.utime(p, (i + 1, i + 1))

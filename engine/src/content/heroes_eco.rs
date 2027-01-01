@@ -459,10 +459,22 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "TB_BaconShop_HP_076",
             Script {
-                // "Gain 2 Gold. Increases by 1 each turn. (Once per game.)"
-                shown: Some(|c, sh| vec![sh.num(0) + sh.num(1) * (c.g.turn.max(1) as i32 - 1), sh.num(1)]),
+                // "Gain 2 Gold. Increases by 1 each turn. (Once per game.)" It goes up at the end of the turn, and once more
+                // with a Drakkari Enchanter (9 to 11 in a logged game); one that comes later has gone up since Turn 1.
+                on_attach: Some(|c, me| {
+                    let n = c.g.turn.max(1) as i32 - 1;
+                    if let Some(h) = c.power_mut(me.side, me.card) {
+                        h.counter = n;
+                    }
+                }),
+                end_of_turn: Some(|c, me| {
+                    if let Some(h) = c.power_mut(me.side, me.card) {
+                        h.counter += 1;
+                    }
+                }),
+                shown: Some(|c, sh| vec![sh.num(0) + sh.num(1) * c.power_counter(sh.side, sh.card), sh.num(1)]),
                 ..active(TargetSpec::None, |c, me, _| {
-                    let n = me.num(0) + me.num(1) * (c.g.turn as i32 - 1);
+                    let n = me.num(0) + me.num(1) * c.power_counter(me.side, me.card);
                     c.gain_gold(me.side, n);
                 })
             },
@@ -503,15 +515,20 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "TB_BaconShop_HP_104",
             passive(Script {
                 end_of_turn: Some(|c, me| {
-                    for _ in 0..c.g.turn {
+                    // It improves each time it acts: twice a turn beside a Drakkari Enchanter, the second time
+                    // once more than the first (a real game, turns 9 to 15).
+                    for _ in 0..=c.power_counter(me.side, me.card) {
                         if let Some(t) = c.random_friendly(me.side, |_| true) {
                             c.buff(t, me.num(0), me.num(1));
                         }
                     }
+                    if let Some(h) = c.power_mut(me.side, me.card) {
+                        h.counter += 1;
+                    }
                 }),
                 // "At end of turn, give a friendly minion +1/+1. Repeat 0 times. (Improves each
-                // turn!)": one buff per turn so far, the first is not a repeat.
-                shown: Some(|c, sh| vec![sh.num(0), sh.num(1), c.g.turn.max(1) as i32 - 1]),
+                // turn!)"
+                shown: Some(|c, sh| vec![sh.num(0), sh.num(1), c.power_counter(sh.side, sh.card)]),
                 ..E
             }),
         ),

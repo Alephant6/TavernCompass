@@ -13,8 +13,13 @@ pub use hsbg_engine::{Game, RulesConfig};
 /// heroes' start effects undone; triples are off (`triple_copies = 99`) so that tests can
 /// use several copies of a minion.
 pub fn game(seed: u64) -> Game {
+    game_with(seed, "ABERRATION")
+}
+
+/// The same with this type in the lobby.
+pub fn game_with(seed: u64, race: &str) -> Game {
     let cfg = RulesConfig {
-        lobby_types: vec!["ABERRATION".into()],
+        lobby_types: vec![race.into()],
         ..RulesConfig::default()
     };
     let mut g = Game::new(seed, cfg);
@@ -75,6 +80,15 @@ pub fn cast_on(g: &mut Game, p: PlayerId, board_idx: usize) {
     let eid = g.players[p].board[board_idx].eid;
     let Some(Pending::Target { options, .. }) = g.players[p].pending.last() else {
         panic!("expected a target choice")
+    };
+    let i = options.iter().position(|e| *e == eid).unwrap();
+    g.apply(p, Action::Choose(i)).unwrap();
+}
+
+/// Answer the open menu of targets with this minion.
+pub fn choose_eid(g: &mut Game, p: PlayerId, eid: u32) {
+    let Some(Pending::Target { options, .. }) = g.players[p].pending.last().cloned() else {
+        panic!("target expected")
     };
     let i = options.iter().position(|e| *e == eid).unwrap();
     g.apply(p, Action::Choose(i)).unwrap();

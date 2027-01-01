@@ -366,7 +366,7 @@ const KALECGOS: &str = "BGS_041"; // After you trigger a Battlecry, give your Dr
 #[test]
 fn a_smuggler_answers_a_spells_hooktails_one_by_one() {
     // Strike Oil gives nothing: each Hooktail is answered. Wave of Gold: what it gives first shares the answer of the
-    // last Hooktail, what it gives Golden ones comes after.
+    // last Hooktail, unless both are new to the minion; what it gives Golden ones comes after.
     let mut g = game(521);
     set_board(&mut g, 0, &["BGS_115", SMUGGLER, HOOKTAIL, HOOKTAIL]);
     let was = stats(&g, 0)[0];
@@ -374,38 +374,48 @@ fn a_smuggler_answers_a_spells_hooktails_one_by_one() {
     play_last(&mut g, 0);
     assert_eq!(stats(&g, 0)[0], (was.0 + 2, was.1 + 6));
     set_board(&mut g, 0, &["BGS_115", "TB_BaconUps_156", SMUGGLER, HOOKTAIL]);
-    let was = stats(&g, 0);
-    give(&mut g, 0, "BG34_990");
-    play_last(&mut g, 0);
-    let now = stats(&g, 0);
-    assert_eq!(now[0], (was[0].0 + 1 + 3, was[0].1 + 3 + 3));
-    assert_eq!(now[1], (was[1].0 + 1 + 6, was[1].1 + 6 + 6));
+    for new in [3, 0] {
+        let was = stats(&g, 0);
+        give(&mut g, 0, "BG34_990");
+        play_last(&mut g, 0);
+        let now = stats(&g, 0);
+        assert_eq!(now[0], (was[0].0 + 1 + 3, was[0].1 + 3 + 3 + new));
+        assert_eq!(now[1], (was[1].0 + 1 + 6, was[1].1 + 6 + 6 + new));
+    }
 }
 
 #[test]
 fn a_smuggler_answers_a_battlecry_and_what_follows_it_once() {
-    // Electric Synthesizer: +1/+1 to the other Dragons.
+    // Electric Synthesizer: +1/+1 to the other Dragons. Twice while both are new to the minion.
     let mut g = game(522);
     set_board(&mut g, 0, &["BG33_924", SMUGGLER, KALECGOS]);
-    let was = stats(&g, 0)[0];
-    give(&mut g, 0, "BG26_963");
-    play_last(&mut g, 0);
-    assert_eq!(stats(&g, 0)[0], (was.0 + 4, was.1 + 4 + 3));
+    for new in [3, 0] {
+        let was = stats(&g, 0)[0];
+        give(&mut g, 0, "BG26_963");
+        play_last(&mut g, 0);
+        assert_eq!(stats(&g, 0)[0], (was.0 + 4, was.1 + 4 + 3 + new));
+    }
 }
 
 #[test]
-fn after_a_battlecry_waits_for_its_last_discover() {
-    // Reef Explorer with Brann: two Discovers, then Kalecgos twice.
+fn after_a_battlecry_waits_for_its_own_discover() {
+    // Reef Explorer with Brann: Kalecgos after each of the two Discovers. Primalfin Lookout: both after the last.
     let mut g = game(523);
-    set_board(&mut g, 0, &["BG33_924", KALECGOS, "BG_LOE_077"]);
-    let was = stats(&g, 0)[0];
-    give(&mut g, 0, "BG23_016");
-    play_last(&mut g, 0);
-    for left in [2, 1] {
-        assert_eq!((g.players[0].pending.len(), stats(&g, 0)[0]), (left, was));
-        g.apply(0, Action::Choose(0)).unwrap();
+    g.players[0].tier = 5;
+    g.lobby_races = Races::ALL;
+    g.universe = ["BG23_016", "BGS_020", "BG29_300", "BG25_011"].map(cid).to_vec().into();
+    g.universe.to_vec().into_iter().for_each(|c| g.pool.put(c, 5));
+    set_board(&mut g, 0, &["BG33_924", KALECGOS, "BG_LOE_077", "BG29_300"]);
+    for (card, after) in [("BG23_016", [3, 6]), ("BGS_020", [0, 6])] {
+        let was = stats(&g, 0)[0];
+        give(&mut g, 0, card);
+        play_last(&mut g, 0);
+        for got in after {
+            g.apply(0, Action::Choose(0)).expect(card);
+            assert_eq!(stats(&g, 0)[0], (was.0 + got, was.1 + got), "{card}");
+        }
+        assert_eq!(g.players[0].pending.len(), 0);
     }
-    assert_eq!(stats(&g, 0)[0], (was.0 + 6, was.1 + 6));
 }
 
 #[test]

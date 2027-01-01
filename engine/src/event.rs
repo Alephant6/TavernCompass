@@ -140,8 +140,9 @@ pub enum Event {
         side: Side,
         eid: EntityId,
     },
-    /// A Blood Gem was played on a minion.
+    /// A Blood Gem was played on a minion; `cast`: by the spell itself (its `SpellCast` came before), not by another card.
     GemPlayed {
+        cast: bool,
         side: Side,
         target: EntityId,
     },

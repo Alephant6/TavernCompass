@@ -87,7 +87,8 @@ fn cast_leftmost_tavern_spell(c: &mut Ctx, me: Me) {
         0
     } else {
         let opts = c.legal_targets(me.side, spec, me.eid);
-        if opts.contains(&me.eid) {
+        // Whatever type the spell asks for (an Arcane Absorption, which only Elementals take, in 4 of 4).
+        if opts.contains(&me.eid) || matches!(spec, TargetSpec::FriendlyRace(_) | TargetSpec::AnyRace(_)) {
             me.eid
         } else {
             c.g.rng.pick(&opts).copied().unwrap_or(0)
@@ -98,11 +99,24 @@ fn cast_leftmost_tavern_spell(c: &mut Ctx, me: Me) {
     } else {
         0
     };
-    // "cast a copy": cast by this minion (not a "you cast"). Balinda has it cast twice, and it gives the extra
-    // Squirky gave the card (real games).
-    for _ in 0..me.g() as u32 * c.balinda_times(me.side, target) {
-        c.cast_copy_of(me.side, hid, card, data, target, opt);
-    }
+    // It is your cast: the game counts a Tavern spell each time, and who hears "you cast" does (29 turns' ends).
+    // Balinda has it cast twice, and it gives the extra Squirky gave the card.
+    let times = me.g() as u32 * c.balinda_times(me.side, target);
+    c.you_cast_copy_of(me.side, hid, card, data, target, opt, times);
+}
+
+/// A Prototype Builder in a fight, once there is space: an Ancestral Automaton with the Bonus Keywords it has then.
+fn prototype(c: &mut Ctx, me: Me) {
+    c.when_space(me.side, crate::engine::SpaceReq::By(me, |c, me| {
+        let card = if me.golden { db().golden_of(cid(AUTOMATON)) } else { cid(AUTOMATON) };
+        let mut m = c.new_minion(me.side, card);
+        let has = c.minion(me.eid).map_or(Kw::NONE, |x| x.kw);
+        for k in Kw::BONUS.into_iter().filter(|k| has.has(*k)) {
+            m.give(k);
+        }
+        let pos = c.boards[me.side].len();
+        c.summon(me.side, pos, m);
+    }));
 }
 
 pub fn scripts() -> Vec<(&'static str, Script)> {
@@ -218,31 +232,17 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- BG37_018 Prototype Builder
         // Once you have space each combat, summon an Ancestral Automaton. Give it this minion's
-        // Bonus Keywords.
+        // Bonus Keywords. One that is Reborn does it again (13 of 13 fights).
         (
             "BG37_018",
             Script {
-                start_of_combat: Some(|c, me| {
-                    let card = if me.golden {
-                        db().golden_of(cid(AUTOMATON))
-                    } else {
-                        cid(AUTOMATON)
-                    };
-                    let mut m = c.new_minion(me.side, card);
-                    // Copy this minion's current Bonus Keywords.
-                    if let Some(src) = c.minion(me.eid) {
-                        let mut bonus = Kw::NONE;
-                        for k in Kw::BONUS {
-                            if src.kw.has(k) {
-                                bonus = bonus.union(k);
-                            }
-                        }
-                        if bonus != Kw::NONE {
-                            m.give(bonus);
-                        }
+                start_of_combat: Some(prototype),
+                on_event: Some(|c, me, e| {
+                    if c.combat && matches!(e, Event::Summoned { eid, .. } if *eid == me.eid) {
+                        prototype(c, me);
                     }
-                    c.when_space(me.side, crate::engine::SpaceReq::Minion(m));
                 }),
+                listens: ev::SUMMONED,
                 ..E
             },
         ),
@@ -455,18 +455,23 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_037",
             Script {
+                // "Cast on this", whoever casts: a Blood Gem an effect plays counts too (14 of 14).
                 on_event: Some(|c, me, e| {
-                    if !aimed_at_me(c, me, e) {
-                        return;
-                    }
-                    if c.mission_advance(me.eid, 1) {
-                        let (a, h) = (me.own(1), me.own(2));
-                        gem_bonus(c, me.side, a, h);
+                    let on_me = match e {
+                        Event::GemPlayed { side, target, cast } => *side == me.side && *target == me.eid && !cast,
+                        Event::SpellCast { side, target, .. } => *side == me.side && *target == me.eid,
+                        _ => false,
+                    };
+                    if on_me && c.mission_advance(me.eid, 1) {
+                        // The eighth a Gem another card played: +2/+3, whatever the text says (golden +4/+6; 8 of 8
+                        // logged). One you cast: +2/+2 (5 of 5).
+                        let more = i32::from(matches!(e, Event::GemPlayed { .. })) * me.g();
+                        gem_bonus(c, me.side, me.own(1), me.own(2) + more);
                     }
                 }),
-                listens: ev::SPELL_CAST,
+                listens: ev::SPELL_CAST | ev::GEM_PLAYED,
                 // "Mission: Once 8 spells are cast on this, your Blood Gems give an extra
-                // +2/+3 this game. (8 left!)"
+                // +2/+2 this game. (8 left!)"
                 shown: Some(|c, sh| {
                     vec![
                         c.mission_goal(sh.card),
@@ -535,11 +540,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if !matches!(e, Event::KwGained { side, .. } if *side == me.side) {
                         return;
                     }
-                    for _ in 0..me.num(0) * me.g() {
-                        for t in c.friendly_where(me.side, |m| m.eid != me.eid) {
-                            c.play_gem(me.side, t);
-                        }
-                    }
+                    c.gem_rounds(me.side, me.num(0) * me.g(), |m| m.eid != me.eid);
                 }),
                 listens: ev::KW_GAINED,
                 ..E
@@ -622,7 +623,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     c.counter_perm(me.side, me.eid, 1);
-                    summon_n(c, me, SKELETON, me.g() as usize, false);
+                    // They come when the spell has done its work: what it gives to all they do not have (a Natural
+                    // Blessing cast three times: two of them).
+                    c.once_cast.push((|c, me| summon_n(c, me, SKELETON, me.g() as usize, false), me));
                 }),
                 listens: ev::SPELL_CAST,
                 flags: flag::TURN_USES,
@@ -777,7 +780,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     for (t, _) in one_minion_per_type(c, me.side, |_| true) {
                         c.buff(t, a, h);
                     }
-                    c.counter_perm(me.side, me.eid, me.g());
+                    c.improve_after(me.side, me.eid, me.g());
                 }),
                 flags: flag::IMPROVES,
                 // "At the end of your turn, give a friendly minion of each type +3/+3 and

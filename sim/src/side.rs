@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use hsbg_engine::actions::Action;
 use hsbg_engine::cards::{CardId, CardKind, db};
 use hsbg_engine::content::{carapace, creation, gain_data};
-use hsbg_engine::engine::{Place, apply_bonuses_at};
+use hsbg_engine::engine::{Place, apply_bonuses_at, rider_of};
 use hsbg_engine::script::{Shown, flag, implemented, script};
 use hsbg_engine::state::{DeityState, HandCard, HeroPowerState, Item, Minion, PlayerEffect, PlayerStats, QuestState, Scheduled, SummonDr};
 use hsbg_engine::types::{Kw, Races};
@@ -38,11 +38,9 @@ pub struct MinionIn {
     /// How many Magnetic minions each enchantment stands for, as they were seen to come (0: not seen).
     #[serde(default)]
     pub ench_n: Vec<usize>,
-    /// In hand: the gift it is of, if playing `plays` (0: one) of its cards discards the rest.
+    /// What a Polarizing Beatboxer took over, one enchantment for all: which Magnetic minions they were.
     #[serde(default)]
-    pub linked: u32,
-    #[serde(default)]
-    pub plays: u8,
+    pub echo: Vec<String>,
     /// For a minion loaded into a hero power: that power (Tavish's Lock and Load).
     #[serde(default)]
     pub power: String,
@@ -79,6 +77,9 @@ pub struct SideIn {
     pub armor: i32,
     #[serde(default)]
     pub minions: Vec<MinionIn>,
+    /// When each of them came (the lowest first), where somebody knows: the log says it, the state does not.
+    #[serde(default)]
+    pub came: Vec<u32>,
     #[serde(default)]
     pub player: BTreeMap<String, i32>,
     /// Minions loaded into a hero power, summoned and fired at the start of combat.
@@ -94,10 +95,11 @@ pub struct SideIn {
     /// The numbers its Rewards and trinkets show, by card id.
     #[serde(default)]
     pub extra_data: BTreeMap<String, Vec<i32>>,
-    /// Minions in hand: some act from there at the start of combat (Flighty Scout), others are
-    /// summoned from it (Expert Aviator, Diremuck Forager).
+    /// The cards in hand as a recruit state has them (`recruit::Snapshot::hand`): some minions act from there at
+    /// the start of combat (Flighty Scout), others are summoned from it (Expert Aviator), and any card can be
+    /// discarded in a fight (Timewarped Replicator).
     #[serde(default)]
-    pub hand: Vec<MinionIn>,
+    pub hand: Vec<serde_json::Value>,
 }
 
 fn one() -> u8 {
@@ -133,7 +135,7 @@ pub struct QuestIn {
 /// A game past hero selection, in a lobby of these types (none given: any), whose seats 0 and 1 are blank.
 pub fn blank_game(tribes: &[String], seed: u64) -> Game {
     let lobby_types = tribes.iter().filter(|t| Races::NAMES.contains(&t.as_str())).cloned().collect();
-    let mut g = Game::new(seed, RulesConfig { lobby_types, ..Default::default() });
+    let mut g = Game::new(seed, RulesConfig { lobby_types, ..RulesConfig::live() });
     for p in 0..g.players.len() {
         let _ = g.apply(p, Action::Choose(0));
     }
@@ -220,8 +222,8 @@ fn stacked(card: CardId, n1: i32, n2: i32, seen: usize) -> usize {
 /// Jim Raynor's Battlecruiser carries one enchantment per Upgrade family, its number what the
 /// family does now ("BG31_HERO_801ptce" 3: Yamato Cannon deals 3 at Start of Combat). The engine
 /// attaches each Upgrade card bought, with that card's number: split the number into the family's
-/// cards, largest first. Attack and Health are in the logged stats already; Missile Pod (the
-/// Cannon fires twice) and Ultra-Capacitor (Reborn with everything) change how the rest works.
+/// cards, largest first. Attack and Health are in the logged stats already. Those bought once have no number: Advanced
+/// Construction, Fortified Bunker, Missile Pod and Ultra-Capacitor.
 fn upgrades(ench: &str, total: i32) -> Vec<CardId> {
     const BC: &str = "BG31_HERO_801pt";
     let card = |f: &str, k: usize| db().find(&if k == 1 { format!("{BC}{f}") } else { format!("{BC}{f}{k}") });
@@ -230,7 +232,7 @@ fn upgrades(ench: &str, total: i32) -> Vec<CardId> {
     };
     // The cards' numbers, from their text (31.6)
     let values: &[i32] = match f {
-        "i" | "j" => return card(f, 1).into_iter().collect(),
+        "f" | "h" | "i" | "j" => return card(f, 1).into_iter().collect(),
         "c" => &[3, 6, 9, 18, 24, 30, 40],
         "d" => &[2, 3, 4, 5, 6, 8, 10],
         "e" => &[1, 2, 4, 7, 10, 15, 25],
@@ -272,17 +274,21 @@ pub const SWAP: (&str, &str, &str) = ("BG20_HERO_201p", "BG20_HERO_201p2", "BG20
 /// Hero Powers whose logged numbers (the first is what the power counts, game.POWER_COUNT) say something
 /// else than the count their text shows.
 type Read = fn(&mut hsbg_engine::engine::Ctx, CardId, &[i32]);
-const POWER_DATA: [(&str, Read); 11] = [
+const POWER_DATA: [(&str, Read); 14] = [
     // Broodmother: how big her Whelps are.
     ("BG22_HERO_305p", |c, card, d| with_power(c, card, |h| h.level = (d[0] - 1).max(0))),
     // Saurfang, Rakanishu: [left of 3, what it gives now].
     ("BG20_HERO_102p", improving),
     ("TB_BaconShop_HP_085t", improving),
+    // C'Thun: [repeats, what each gives].
+    ("TB_BaconShop_HP_104", |c, card, d| with_power(c, card, |h| h.counter = d[0].max(0))),
     // Edwin: [left of 4, what it gives now], +2 for every four.
     ("TB_BaconShop_HP_001", |c, card, d| {
         let gives = d.get(1).copied().unwrap_or(0).max(2);
         with_power(c, card, |h| h.counter = (gives / 2 - 1) * 4 + (4 - d[0]).clamp(0, 3))
     }),
+    // Y'Shaarj: whether it was used, for the fight to come.
+    ("TB_BaconShop_HP_103", |c, card, d| with_power(c, card, |h| h.counter = d[0])),
     // Brann: Battlecry minions left of 4, no number before the first (2026-12-25).
     ("TB_BaconShop_HP_048", |c, card, d| with_power(c, card, |h| h.counter = if d[0] > 0 { 4 - d[0] } else { 0 })),
     // Kael'thas's minions bought and Silas's tickets, of 3.
@@ -293,6 +299,11 @@ const POWER_DATA: [(&str, Read); 11] = [
     // Snake Eyes: the turns before it can be used again, on the power's other form.
     ("BG28_HERO_400p", |c, card, d| with_power(c, card, |h| h.cooldown = d[0].clamp(0, 6) as u8)),
     ("BG21_HERO_020p", |_, _, _| {}), // Cookie: its pot is `power_memory`
+    // Queen Wagtoggle: [Gold until the next improvement, _, what it gives now].
+    ("TB_BaconShop_HP_037a", |c, card, d| {
+        let gives = d.get(2).copied().unwrap_or(0).max(1);
+        with_power(c, card, |h| (h.counter, h.uses_game) = ((10 - d[0]).clamp(0, 9), gives as u32 - 1));
+    }),
     // Cariel: [Attack, Health, minions] it gives now; the engine keeps what was added to 1 of each, minions first.
     ("BG21_HERO_000p", |c, card, d| {
         let more = |i: usize| d.get(i).map_or(0, |x| (x - 1).max(0));
@@ -301,7 +312,7 @@ const POWER_DATA: [(&str, Read); 11] = [
 ];
 
 /// Rewards and trinkets whose logged numbers are not one count their text shows.
-const HELD_DATA: [(&str, Read); 2] = [
+const HELD_DATA: [(&str, Read); 10] = [
     // Nether Pendant: [how often until the next improvement, what minions in the Tavern have now].
     ("BG30_MagicItem_541", |c, card, d| {
         let level = d.get(1).map_or(0, |n| (n / 2 - 1).max(0));
@@ -310,7 +321,39 @@ const HELD_DATA: [(&str, Read); 2] = [
     }),
     // Weighted Gauntlets: what they give at the end of this turn.
     ("BG36_MagicItem_414", |c, card, d| c.set_card_data(0, card, d[0])),
+    // The minion type it was given.
+    ("BG24_Reward_134", of_type),
+    ("BG30_MagicItem_426", of_type),
+    ("BG30_MagicItem_426t", of_type),
+    ("BG30_MagicItem_973", of_type),
+    ("BG32_MagicItem_901", of_type),
+    // Portable Factory: the minion it makes, by the client's card number.
+    ("BG32_MagicItem_361", made),
+    ("BG32_MagicItem_361t", made),
+    // Worn Treasure Map: the turns until its Gold.
+    ("BG32_MagicItem_428", |c, card, d| {
+        let a = db().num(card, 0);
+        c.g.players[c.owner[0].unwrap()].scheduled.push(Scheduled { turns_left: d[0].max(1) as u32, script: card, target: 0, a, b: 0, if_won: false });
+    }),
 ];
+
+/// The log's numbers of the minion types.
+const TYPES: [(i32, &str); 11] = [
+    (11, "UNDEAD"), (14, "MURLOC"), (15, "DEMON"), (17, "MECHANICAL"), (18, "ELEMENTAL"), (20, "BEAST"),
+    (23, "PIRATE"), (24, "DRAGON"), (43, "QUILBOAR"), (92, "NAGA"), (126, "ABERRATION"),
+];
+
+fn of_type(c: &mut hsbg_engine::engine::Ctx, card: CardId, d: &[i32]) {
+    if let Some((_, t)) = TYPES.iter().find(|(n, _)| *n == d[0]) {
+        c.set_card_data(0, card, Races::from_name(t).0 as i32);
+    }
+}
+
+fn made(c: &mut hsbg_engine::engine::Ctx, card: CardId, d: &[i32]) {
+    if let Some(m) = db().iter().find(|x| x.dbf as i32 == d[0]) {
+        c.set_card_data(0, card, db().id(&m.id).0 as i32);
+    }
+}
 
 fn with_power(c: &mut hsbg_engine::engine::Ctx, card: CardId, f: impl FnOnce(&mut HeroPowerState)) {
     if let Some(h) = c.power_mut(0, card) {
@@ -332,14 +375,21 @@ const AIMED: [(&str, &str); 1] = [("BG25_HERO_103p", "BG25_HERO_103pe")];
 /// What lasts this game or waits for the next turn without a number of its own (game.PLAYER_EFFECTS).
 pub const LASTING: [&str; 6] =
     ["BG34_689", "BG34_Treasure_608", "BG34_Treasure_609", "BG34_Treasure_620", "BG34_Treasure_900", "BG34_Treasure_917"];
+/// The Darkmoon Prizes that last. The network does not see them: inputs change all at once, with a new line of networks.
+const PRIZES: [&str; 4] = ["BGS_Treasures_022", "BGS_Treasures_023", "BGS_Treasures_029", "BGS_Treasures_033"];
+/// Ethereal Evidence, which the Reward it changed into hides, and Timewarped Big Winner!, which asks again.
+const EVIDENCE: &str = "BG24_Reward_363";
+const WINNER: &str = "BG34_Treasure_606";
 /// The Tavern spells of the next fight ("Start of Combat: ..."), as often as they were cast.
 const NEXT_FIGHT: [&str; 3] = ["BG28_573", "BG31_889", "BG34_889"];
-/// What is due at the start of the next turn: Overconfidence, Time Management.
+/// What is due at the start of the next turn: Overconfidence, as often as it was cast; Time Management, one for all.
 pub const NEXT_TURN: [&str; 2] = ["BG28_884", "BG31_881"];
 /// Big Brann Play: Battlecries trigger that often more this turn.
 const BRANN: &str = "BGS_Treasures_030";
 /// A Timewarped Wisdomball was played this turn.
 const WISDOMBALL: &str = "BG37_Giant_887";
+/// The Refreshes its copy still makes helpful.
+const KNOCKOFF: &str = "BG30_802";
 /// Stone Age Slab: its Activate is on until the next minion is bought.
 const SLAB: &str = "BG34_950";
 /// The mark of a Winner's Bread on its minion, with what a won fight adds.
@@ -360,6 +410,10 @@ const UNTIL_NEXT_TURN: [(&str, Kw); 12] = [
     ("BG37_893e", Kw::WINDFURY),
     ("TB_BaconShop_HP_024e2", Kw::REBORN),
 ];
+/// "The first time you buy a card each turn, get an extra copy": its number, when there is one, says that it was.
+const DOUBLE: &str = "BG28_Reward_506";
+/// The marks of stats a minion has until the next turn: a Soul Swap's (Attack alone), a Haunted Carapace's.
+const LENT: [(&str, bool); 2] = [("BG20_HERO_201p2e2", false), ("BG33_112e", true)];
 
 /// The enchantment of a card locked in hand; its number is the turns left.
 pub const LOCK: &str = "TB_BaconShop_HP_068e3";
@@ -465,11 +519,16 @@ pub fn recheck(g: &mut Game, p: usize, ms: &[MinionIn], unmatched: &mut Vec<Stri
     });
 }
 
-/// How far a Reward or a trinket got: its level or its count, whichever makes the first number it shows that
-/// changes with it the logged one.
-fn held_counter(g: &mut Game, p: usize, card: CardId, logged: i32) {
+/// How far a Reward or a trinket got: its level, its count or its uses this turn, whichever makes the first number
+/// it shows that changes with it the logged one. Nothing logged is none left of this turn's uses.
+fn held_counter(g: &mut Game, p: usize, card: CardId, logged: Option<i32>) {
     let Some(f) = script(card).and_then(|s| s.shown) else { return };
-    let set: [fn(&mut hsbg_engine::engine::Ctx, CardId, i32); 2] = [
+    let set: [fn(&mut hsbg_engine::engine::Ctx, CardId, i32); 3] = [
+        |c, card, k| {
+            let uses = &mut c.g.players[c.owner[0].unwrap()].turn_data;
+            uses.retain(|x| x.0 != card);
+            uses.push((card, k));
+        },
         |c, card, k| {
             let levels = &mut c.g.players[c.owner[0].unwrap()].levels;
             levels.retain(|x| x.0 != card);
@@ -478,14 +537,14 @@ fn held_counter(g: &mut Game, p: usize, card: CardId, logged: i32) {
         |c, card, k| c.set_card_data(0, card, k),
     ];
     g.with_recruit(p, |c| {
-        for set in set {
+        for set in set.into_iter().take(if logged.is_some() { 3 } else { 1 }) {
             let mut show = |k: i32| {
                 set(c, card, k);
                 f(c, &Shown { side: 0, card, golden: false, minion: None, data: 0 })
             };
             let (none, one) = (show(0), show(1));
             if let Some(i) = (0..none.len().min(one.len())).find(|&i| none[i] != one[i])
-                && (0..=60).any(|k| show(k).get(i) == Some(&logged))
+                && (0..=60).any(|k| show(k).get(i) == Some(&logged.unwrap_or(0)))
             {
                 return;
             }
@@ -545,6 +604,14 @@ pub fn shows_uses(g: &mut Game, p: usize, card: CardId) -> bool {
 /// the spell that gives them (2026-12-23: left out, Dragons lost all their end of turn growth).
 pub const GAINS: [(&str, &str); 2] = [("BG37_311e", "BG37_311"), ("BG28_814e", "BG28_814")];
 
+/// The cards whose gift of Attack the enchantment `e` is: its own, and the Chromadrakes that share one. None for the mark
+/// of a gain at the end of turns: what that gave has an enchantment of its own.
+fn givers(e: &str) -> Vec<CardId> {
+    let own = e.trim_end_matches(|c: char| c.is_ascii_digit()).strip_suffix('e').map(|c| c.trim_end_matches('_'));
+    let of = if e == "BG34_637e" { vec!["BG34_636t", "BG34_637t"] } else if GAINS.iter().any(|g| g.0 == e) { vec![] } else { own.into_iter().collect() };
+    of.into_iter().filter_map(|c| db().find(c)).collect()
+}
+
 /// The minion `m` describes, for player `p`'s `place` (Board also for one summoned in combat).
 pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown: &mut Vec<String>, unmatched: &mut Vec<String>) -> Option<Minion> {
     let card = find_whole(&m.card, unknown)?;
@@ -554,7 +621,13 @@ pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown:
         _ => c.new_minion(0, card),
     });
     x.activations = m.used;
+    for c in m.echo.iter().filter_map(|c| db().find(c)) {
+        x.attach(c, 0);
+    }
     for (i, e) in m.ench.iter().enumerate() {
+        for c in givers(e) {
+            x.gives(c);
+        }
         if let Some(a) = attachment(e) {
             let n = (m.ench_data.get(i).copied().unwrap_or(0), m.ench_data2.get(i).copied().unwrap_or(0));
             let copies = if db().get(a).kind == CardKind::DarkGift {
@@ -568,9 +641,21 @@ pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown:
             for _ in 0..copies {
                 x.attach(a, 0);
             }
+            // Replication, Affinity: every 2 turns, and the log says how many are left.
+            if matches!(db().get(a).id.as_str(), "BG36_MidGameEffect_000t18" | "BG36_MidGameEffect_000t82") {
+                x.cycle = u32::from(n.0 == 1);
+            }
             if db().get(a).id == "BG36_MidGameEffect_000t22" {
                 x.races = Races::ALL; // Amalgamation: the log's minion has its card's types only
             }
+            if db().get(a).id == "BG36_MidGameEffect_000t14" {
+                x.triple_reward = false; // Gilding
+            }
+        }
+        // Incubation: the turns until it doubles the minion's stats.
+        if let ("BG36_MidGameEffect_000t4e2", Some(&left @ 1..)) = (e.as_str(), m.ench_data.get(i)) {
+            let script = db().id("BG36_MidGameEffect_000t4");
+            g.players[p].scheduled.push(Scheduled { turns_left: left as u32, script, target: x.eid, a: 0, b: 0, if_won: false });
         }
         for a in upgrades(e, m.ench_data.get(i).copied().unwrap_or(0)) {
             x.attach(a, 0);
@@ -600,6 +685,9 @@ pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown:
         // Magicfin Apprentice: its first number is the spell it was taught, by the client's card number.
         let taught = m.data.first().and_then(|&n| db().iter().find(|d| d.dbf as i32 == n));
         x.counter = taught.map_or(0, |d| db().id(&d.id).0 as i32 + 1);
+    } else if let ("BG35_602" | "BG35_602_G", Some(had)) = (m.card.as_str(), m.data.first()) {
+        // Deep-Diving Behemoth: [what was added so far, what it gives now].
+        x.counter = had / db().num(db().id("BG35_602"), 0).max(1);
     } else if !m.data.is_empty() {
         let progress = |g: &mut Game, x: &mut Minion| {
             let k = counter_for(g, p, x, &m.data, |m, k| m.mission_progress = k)?;
@@ -617,7 +705,18 @@ pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown:
             x.mission_done = if m.card == "BG37_400" { m.ench.iter().any(|e| e.starts_with("BG37_400e")) } else { m.data[0] <= 0 };
         };
         counted(g, p, card, m.golden || x.golden, &m.data);
-        match counter_for(g, p, &x, &m.data, |m, k| m.counter = k) {
+        // A Mission's numbers move with its progress: nothing left is a done one, not one that has all before it.
+        let mission = db().get(x.card).mission && {
+            let mut show = |k: i32| {
+                let mut y = x.clone();
+                y.mission_progress = k;
+                let f = script(y.card).and_then(|s| s.shown);
+                f.map(|f| g.with_recruit(p, |c| f(c, &Shown { side: 0, card: y.card, golden: y.golden, minion: Some(&y), data: 0 })))
+            };
+            show(0) != show(1)
+        };
+        let counter = if mission { None } else { counter_for(g, p, &x, &m.data, |m, k| m.counter = k) };
+        match counter {
             Some(k) => x.counter = k,
             None if db().get(x.card).mission && progress(g, &mut x).is_some() => {}
             None if db().get(x.card).mission => left(g, &mut x),
@@ -648,12 +747,93 @@ pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown:
     }
     x.kw = kw;
     let leaves = UNTIL_NEXT_TURN.iter().filter(|(e, _)| m.ench.iter().any(|x| x == e)).fold(0, |k, (_, f)| k | f.0);
+    let lent = |v: &[i32], hp: bool| {
+        m.ench.iter().zip(v).filter(|(e, _)| LENT.iter().any(|(k, both)| k == e && (*both || !hp))).map(|(_, n)| *n).sum()
+    };
+    (x.temp_atk, x.temp_hp) = (lent(&m.ench_data, false), lent(&m.ench_data2, true));
     x.temp_kw = Kw(leaves & kw.0 & !db().get(x.card).kw.0);
     // The tag counts the hits a Divine Shield still takes (Toreth's Blessing: 3).
     let hits = m.kw.get("DIVINE_SHIELD").map_or(0, |&n| n.clamp(0, 255) as u8);
     x.shield_hits = if kw.0 & Kw::DIVINE_SHIELD.0 != 0 { x.shield_hits.max(hits).max(1) } else { 0 };
     x.shield_max = x.shield_max.max(x.shield_hits);
     Some(x)
+}
+
+/// Tomb Turning's mark: the Undead dies when all of its play is done.
+pub const DOOMED: &str = "BG34_888e";
+
+/// A hand or Tavern card. None: the engine does not have it.
+pub fn item_of(g: &mut Game, p: usize, v: &serde_json::Value, place: Place, unknown: &mut Vec<String>, unmatched: &mut Vec<String>) -> Option<Item> {
+    let card = v["card"].as_str().unwrap_or("");
+    if let Some(c) = no_card(card) {
+        return Some(Item::spell(c));
+    }
+    if v["spell"].as_bool().unwrap_or(false) {
+        let c = find_whole(card, unknown)?;
+        return matches!(db().get(c).kind, CardKind::Spell | CardKind::TavernSpell)
+            .then(|| {
+                // The number a Blood Gem shows is its Attack; the engine's says which keyword one carries.
+                let shows = v["data"].as_i64().unwrap_or(0) as i32;
+                Item::Spell { card: c, data: if db().get(c).id == "BG20_GEM" { 0 } else { shows } }
+            });
+    }
+    let m: MinionIn = serde_json::from_value(v.clone()).ok()?;
+    build_minion(g, p, &m, place, unknown, unmatched).map(Item::Minion)
+}
+
+/// What holds a card in hand: until its Tier is reached (Ambassador Faelin); until that much Gold is spent, its number
+/// (Thorim's minion, what the Eternal Dawn bought at the Timewarp); for its number of turns (Void Energy).
+const HELD_TIER: &str = "BG22_HERO_201pe";
+const HELD_GOLD: &str = "BG27_HERO_801p2e";
+const HELD_TURNS: &str = "BG36_HERO_101pe";
+pub const DAWN: &str = "BG37_HERO_301p";
+
+/// A card in hand, with what holds it there; `power_data`: of its player's powers.
+pub fn held(g: &mut Game, p: usize, v: &serde_json::Value, power_data: &BTreeMap<String, Vec<i32>>, unknown: &mut Vec<String>, unmatched: &mut Vec<String>) -> Option<HandCard> {
+    let item = item_of(g, p, v, Place::Hand, unknown, unmatched)?;
+    let hid = match &item {
+        Item::Minion(m) => m.eid,
+        Item::Spell { .. } => g.alloc_eid(),
+    };
+    let mut h = HandCard {
+        hid, item, locked: 0, link: 0, group: 0, group_left: 0, temporary: false, src: 0, combined: false, held: false, held_gold: 0, evolves: false,
+    };
+    // Chained: for the turns its lock says (Seek Time, Imprison), else until next turn. Not a
+    // card that is never played (Locked Chest): the engine knows those.
+    let never = script(h.item.card()).is_some_and(|s| s.has_flag(flag::UNPLAYABLE));
+    let marked = |id: &str| v["ench"].as_array().and_then(|e| e.iter().position(|x| x == id));
+    let lock = marked(LOCK).map(|i| v["ench_data"][i].as_u64().unwrap_or(1).clamp(1, 9) as u8);
+    h.evolves = marked(EVOLVING).is_some();
+    h.locked = lock.unwrap_or(u8::from(!never && v["locked"].as_u64().unwrap_or(0) > 0));
+    if h.locked > 0 && lock.is_none() {
+        let n = |i: usize| v["ench_data"][i].as_i64().unwrap_or(0) as i32;
+        if let Some(i) = marked(HELD_TURNS) {
+            h.locked = n(i).clamp(1, 9) as u8;
+        } else if marked(HELD_TIER).is_some() {
+            h.held = true;
+        } else if let Some(left) = marked(HELD_GOLD).map(n).or_else(|| power_data.get(DAWN).map(|d| d[0])) {
+            (h.held, h.held_gold) = (true, left.max(1)); // a spell's enchantment is not in the snapshot
+        }
+    }
+    h.group = v["linked"].as_u64().unwrap_or(0) as u32;
+    h.group_left = if h.group == 0 { 0 } else { v["plays"].as_u64().unwrap_or(1) as u8 };
+    // Spellcraft spells are gone by the next turn.
+    h.temporary = db().get(h.item.card()).spellcraft_spell;
+    // Tomb Turning's Undead dies if played this turn.
+    if marked(DOOMED).is_some() && let Item::Minion(m) = &mut h.item {
+        m.doomed_turn = g.turn;
+    }
+    Some(h)
+}
+
+/// What can be chosen but never held: a hero (Friendly Wager, in any skin), a Hero Power, a flightpath, an Element.
+fn no_card(id: &str) -> Option<CardId> {
+    let c = db().find(id.split("_SKIN_").next()?)?;
+    match db().get(c).kind {
+        CardKind::HeroPower if id.starts_with("BG22_HERO_001p_t") => db().find(&format!("{id}_s")),
+        CardKind::Hero | CardKind::HeroPower => Some(c),
+        _ => None,
+    }
 }
 
 pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, unmatched: &mut Vec<String>) {
@@ -695,10 +875,14 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
                 CardKind::QuestReward => g.players[p].rewards.push(c),
                 _ => {}
             }
-            if let Some(d) = s.extra_data.get(x).filter(|d| !d.is_empty()) {
-                match HELD_DATA.iter().find(|(k, _)| k == x) {
-                    Some((_, f)) => g.with_recruit(p, |r| f(r, c, d)),
-                    None => held_counter(g, p, c, d[0]),
+            if x == DOUBLE && s.extra_data.contains_key(x) {
+                g.with_recruit(p, |r| r.set_card_data(0, c, 1));
+            } else {
+                let d = s.extra_data.get(x).filter(|d| !d.is_empty());
+                match (HELD_DATA.iter().find(|(k, _)| k == x), d) {
+                    (Some((_, f)), Some(d)) => g.with_recruit(p, |r| f(r, c, d)),
+                    (Some(_), None) => {}
+                    (None, _) => held_counter(g, p, c, d.map(|d| d[0])),
                 }
             }
         }
@@ -796,6 +980,7 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
     if tag(BRANN) > 0 {
         pl.turn_data.push((db().id(BRANN), tag(BRANN)));
     }
+    pl.counters.extend((tag(KNOCKOFF) > 0).then(|| (db().id(KNOCKOFF), tag(KNOCKOFF))));
     if tag(WISDOMBALL) > 0 {
         pl.counters.push((db().id(WISDOMBALL), g.turn as i32));
     }
@@ -812,19 +997,35 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
             pl.effects.push(PlayerEffect { card, stacks });
         }
     };
-    LASTING.iter().chain(&NEXT_FIGHT).for_each(|id| lasts(id, tag(id)));
+    LASTING.iter().chain(&PRIZES).chain(&NEXT_FIGHT).for_each(|id| lasts(id, tag(id)));
     lasts("BG33_112", tag("CARAPACE_ATK").min(1));
     lasts("BG34_444", i32::from(tag("REFRESH_ATK") > 0)); // Easterly Winds, whose script gives the sum
-    for card in NEXT_TURN {
-        let due = Scheduled { turns_left: 1, script: db().id(card), target: 0, a: 0, b: 0, if_won: false };
-        pl.scheduled.extend((0..tag(card)).map(|_| due.clone()));
+    let due = |id: &str, a, b| Scheduled { turns_left: 1, script: db().id(id), target: 0, a, b, if_won: false };
+    pl.scheduled.extend((0..tag(NEXT_TURN[0])).map(|_| due(NEXT_TURN[0], 0, 0)));
+    // None while it asks, when this turn is not counted yet (`recruit::build`).
+    let again = if tag("WINNER_TURNS") > 0 { tag("WINNER_TURNS") as u32 } else { 4 };
+    pl.scheduled.extend((0..tag(WINNER)).map(|_| Scheduled { turns_left: again, ..due(WINNER, 0, 0) }));
+    let evidence = db().id(EVIDENCE);
+    if tag(EVIDENCE) > 0 && !pl.rewards.contains(&evidence) {
+        let now = pl.rewards.first().map(|r| (evidence, r.0 as i32 + 1));
+        pl.counters.extend(now);
+        pl.rewards.push(evidence);
     }
-    let built: Vec<(&MinionIn, Minion)> = s
+    if tag("TIME_ATK") > 0 || tag("TIME_HP") > 0 {
+        pl.scheduled.push(due(NEXT_TURN[1], tag("TIME_ATK"), tag("TIME_HP"))); // what it gives each of the two times
+    }
+    let mut built: Vec<(&MinionIn, Minion)> = s
         .minions
         .iter()
         .filter_map(|m| build_minion(g, p, m, Place::Board, unknown, unmatched).map(|x| (m, x)))
         .take(7)
         .collect();
+    // What the Ride-or-Dies there give is in the logged Attack.
+    g.players[p].stats.riders = built.iter().map(|(_, x)| rider_of(x)).sum();
+    for (m, x) in built.iter_mut() {
+        apply_bonuses_at(&g.players[p], Place::Board, x);
+        x.atk = m.atk;
+    }
     for (power, mark) in AIMED {
         let target = built.iter().find(|(m, _)| m.ench.iter().any(|e| e == mark)).map(|(_, x)| x.eid);
         if let (Some(c), Some(eid)) = (db().find(power), target) {
@@ -846,7 +1047,13 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
             g.players[p].scheduled.push(Scheduled { turns_left: 1, script: db().id(BREAD.0), target: x.eid, a, b, if_won: true });
         }
     }
-    g.players[p].board = built.into_iter().map(|(_, x)| x).collect();
+    let board: Vec<Minion> = built.into_iter().map(|(_, x)| x).collect();
+    if s.came.len() == board.len() {
+        let mut order: Vec<usize> = (0..board.len()).collect();
+        order.sort_by_key(|&i| s.came[i]);
+        g.players[p].came = order.into_iter().map(|i| board[i].eid).collect();
+    }
+    g.players[p].board = board;
     // "Your Elementals give an extra +3/+3 this game": the log has no mark of it known to us, but each Swirler
     // on the board was played.
     let swirler = db().id("BG34_Giant_686");
@@ -869,25 +1076,12 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
         c.spell_extra(0)
     });
     let st = &mut g.players[p].stats;
-    (st.spell_atk, st.spell_hp) = ((sum.0 - auras.0).max(0), (sum.1 - auras.1).max(0));
+    (st.spell_atk, st.spell_hp) = (sum.0 - auras.0, sum.1 - auras.1); // below 0: a Golden Mech shows its parts' Sentinels too
     recheck(g, p, &s.minions, unmatched);
-    for m in s.hand.iter().take(10) {
-        if let Some(x) = build_minion(g, p, m, Place::Hand, unknown, unmatched) {
-            let lock = m.ench.iter().position(|e| e == LOCK).map(|i| m.ench_data.get(i).copied().unwrap_or(1).clamp(1, 9) as u8);
-            g.players[p].hand.push(HandCard {
-                hid: x.eid,
-                item: Item::Minion(x),
-                locked: lock.unwrap_or(0),
-                link: 0,
-                group: m.linked,
-                group_left: if m.linked == 0 { 0 } else { m.plays.max(1) },
-                temporary: false,
-                src: 0,
-                combined: false,
-                held: false,
-                held_gold: 0,
-                evolves: m.ench.iter().any(|e| e == EVOLVING),
-            });
+    for v in s.hand.iter().take(10) {
+        // (A Spellcraft spell was gone as the turn ended.)
+        if let Some(h) = held(g, p, v, &s.power_data, unknown, unmatched).filter(|h| !h.temporary) {
+            g.players[p].hand.push(h);
         }
     }
     // The engine keeps a loaded minion as "owed" to the power's Start of Combat.
@@ -1020,6 +1214,31 @@ mod tests {
         assert_eq!(g.with_recruit(0, |c| c.card_data(0, db().id("BG36_MagicItem_414"))), 112);
     }
 
+    /// What a trinket was given or has left is the log's, and a power counts to its next improvement.
+    #[test]
+    fn what_trinkets_and_powers_hold() {
+        let egg = json!({"card": "BG25_011", "atk": 9, "hp": 9, "ench": ["BG36_MidGameEffect_000t4e2", "BG36_883e"], "ench_data": [2, 4], "ench_data2": [0, 6]});
+        let s: SideIn = serde_json::from_value(json!({"tier": 6, "minions": [egg], "powers": ["TB_BaconShop_HP_037a"],
+            "power_data": {"TB_BaconShop_HP_037a": [3, 0, 8, 0]},
+            "extras": ["BG30_MagicItem_426t", "BG32_MagicItem_361t", "BG32_MagicItem_428", "BG32_MagicItem_366", "BG36_MagicItem_202"],
+            "extra_data": {"BG30_MagicItem_426t": [126, 0, 0], "BG32_MagicItem_361t": [db().get(db().id("BG37_018")).dbf, 0, 0],
+                           "BG32_MagicItem_428": [1, 0, 0], "BG32_MagicItem_366": [1, 0, 0]}})).unwrap();
+        let mut g = blank_game(&[], 1);
+        set_side(&mut g, 0, &s, &mut vec![], &mut vec![]);
+        let h = &g.players[0].powers[0];
+        assert_eq!((h.uses_game, h.counter), (7, 7)); // gives +8/+8, 3 Gold before the next
+        let due: Vec<_> = g.players[0].scheduled.iter().map(|s| (s.turns_left, s.target, s.a, s.b)).collect();
+        let egg = g.players[0].board[0].eid;
+        assert_eq!(due, [(1, 0, 10, 0), (2, egg, 0, 0), (1, egg, 4, 6)]);
+        g.with_recruit(0, |c| {
+            let id = |k: &str| db().id(k);
+            assert_eq!(Races(c.card_data(0, id("BG30_MagicItem_426t")) as u16), Races::from_name("ABERRATION"));
+            assert_eq!(c.card_data(0, id("BG32_MagicItem_361t")), id("BG37_018").0 as i32);
+            assert_eq!(c.turn_data(0, id("BG32_MagicItem_366")), 1);
+            assert_eq!(c.turn_data(0, id("BG36_MagicItem_202")), 2); // nothing logged: both used
+        });
+    }
+
     /// Two Lullabots on one minion, the second of 5/5: their enchantment says 7/7, which only the count seen explains.
     #[test]
     fn as_many_magnetic_minions_as_were_seen_to_come() {
@@ -1031,9 +1250,21 @@ mod tests {
             build_minion(&mut g, 0, &m, Place::Board, &mut vec![], &mut vec![]).unwrap().attached.len()
         };
         assert_eq!((lone(json!([2])), lone(json!([0]))), (2, 1));
+        // A Polarizing Beatboxer's one enchantment for all it took over: the trace says which they were
+        let mut g = blank_game(&[], 1);
+        let m = json!({"card": "BG26_149", "atk": 9, "hp": 14, "ench": ["BG26_149e"], "ench_data": [4], "echo": ["BG26_146", "BG26_146"]});
+        let m = build_minion(&mut g, 0, &serde_json::from_value(m).unwrap(), Place::Board, &mut vec![], &mut vec![]).unwrap();
+        assert_eq!(m.attached.iter().filter(|a| db().get(**a).id == "BG26_146").count(), 2);
     }
 
-    /// Two hats of one part and one of the other pass on, with another Hero Power by now.
+    /// Whose gift of Attack an enchantment is: the same one again gives a Whelp Smuggler no answer of its own.
+    #[test]
+    fn what_gave_a_minion_attack_is_read_from_its_enchantments() {
+        let ids = |e: &str| givers(e).into_iter().map(|c| db().get(c).id.as_str()).collect::<Vec<_>>();
+        assert_eq!((ids("BG27_005e"), ids("BG34_637e"), ids("BG28_814e"), ids("BG28_814e2")),
+                   (vec!["BG27_005"], vec!["BG34_636t", "BG34_637t"], vec![], vec!["BG28_814"]));
+    }
+
     #[test]
     fn a_hand_card_keeps_its_lock_and_goes_on_changing() {
         let mut g = blank_game(&[], 1);
@@ -1043,8 +1274,15 @@ mod tests {
         let s: SideIn = serde_json::from_value(json!({"hero": "", "tier": 3, "minions": [], "hand": hand})).unwrap();
         set_side(&mut g, 0, &s, &mut vec![], &mut vec![]);
         assert_eq!(g.players[0].hand.iter().map(|h| (h.locked, h.evolves, h.group, h.group_left)).collect::<Vec<_>>(), [(2, false, 0, 0), (0, true, 1, 1), (0, false, 2, 2)]);
+        // Its spells too, in their places: a fight can discard them. (A Spellcraft spell is gone by then.)
+        let s: SideIn = serde_json::from_value(json!({"tier": 3, "minions": [], "hand": [
+            {"card": "BG28_503", "spell": true, "data": 3}, card(&[], &[]), {"card": "BG23_004t", "spell": true}]})).unwrap();
+        let mut g = blank_game(&[], 1);
+        set_side(&mut g, 0, &s, &mut vec![], &mut vec![]);
+        assert_eq!(g.players[0].hand.iter().map(|h| db().get(h.item.card()).id.as_str()).collect::<Vec<_>>(), ["BG28_503", "BG25_011"]);
     }
 
+    /// Two hats of one part and one of the other pass on, with another Hero Power by now.
     #[test]
     fn hats_are_read_from_their_wearers() {
         let mut g = blank_game(&[], 1);

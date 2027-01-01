@@ -135,7 +135,7 @@ class Keeper:
     def _write(self, parts: list[Part], path: Path) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
         write((x for p in parts for x in p.lines()), path)
-        logs = sorted(self.folder.glob("*.log.?z"), key=lambda p: p.stat().st_mtime)
+        logs = sorted(self.folder.glob("*.log.xz"), key=lambda p: p.stat().st_mtime)
         total = sum(p.stat().st_size for p in logs)
         for p in logs[:-1]:
             if total <= self.CAP:

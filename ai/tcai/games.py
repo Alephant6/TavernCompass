@@ -3,7 +3,8 @@ rules it was played by.
 
 `collect` turns the kept logs (DATA/games) into trace files, one a player and game, in DATA/traces, where
 tcai.pull puts those of the community nodes too: a log is read once for each trace format. `load` reads the
-folder: what tcai.human, tools/enginecheck.py and tools/offercheck.py work on.
+folder, every trace in today's format (trace.upgrade): tcai.human takes the whole games alone, for training and
+exams; tools/enginecheck.py and tools/offercheck.py all of them.
 
 The version is told by the game itself (taverncompass/rules.py). A game that fits no version the engine knows was
 played after a patch it has not followed yet (tools/patch.py).
@@ -20,8 +21,7 @@ from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from taverncompass import cards, trace  # noqa: E402
-from taverncompass.game import HUM  # noqa: E402
+from taverncompass import trace  # noqa: E402
 from taverncompass.rules import current, rules_of  # noqa: E402
 
 DATA = Path.home() / ".local/share/taverncompass"
@@ -36,11 +36,9 @@ class Game(NamedTuple):
     path: Path
 
     @property
-    def today(self) -> bool:
-        """Its states hold all that is read now (19: all but how many Magnetic minions, buffed before, one enchantment
-        stands for). Only these check the rules: what others' older traces differ in and was looked at came from what
-        their format did not hold yet (2026-12-25)."""
-        return self.rules is not None and self.trace["v"] >= 19
+    def whole(self) -> bool:
+        """Nothing is missing in it: fit to learn from."""
+        return not self.trace["lacks"]
 
 
 def human() -> Path:
@@ -54,54 +52,6 @@ def read(path: Path) -> list[tuple[str, dict]]:
         return trace.from_log(path)
     x = json.loads(path.read_text(encoding="utf-8"))
     return [(x["lobby"], x["trace"])]
-
-
-def restated(t: dict) -> dict:
-    """A trace as today's format writes it. What the nodes keep stays as it was sent:
-    before 18, `power_games` was the first power's number alone and the Fodders to come had a place of their own;
-    before 20, a minion that was sold stood on the board while the Discover of its sale was open, and a Humming
-    Bird's Attack was still on during a visit to the Timewarp; some have a sixth tribe, of a minion from another lobby."""
-    if len(t["tribes"]) > 5:
-        t = {**t, "tribes": _five(t)}
-    if t["v"] >= 20:
-        return t
-    was, now, out, last = {}, {}, [], None
-    for d in t["decisions"]:
-        was = trace.patch(was, d["s"])
-        new = {k: v for k, v in was.items() if k != "fodder"}
-        if "power_games" in was and t["v"] < 18:
-            new["power_games"] = [was["power_games"]]
-        if was.get("fodder"):
-            new["me"] = {**was["me"], "player": {**was["me"].get("player", {}), "FODDER": was["fodder"]}}
-        board = was.get("me", {}).get("minions", [])
-        sale = (was.get("choice") or {}).get("by", {}).get("k") == "sell" and last is not None and last[0]["k"] == "sell"
-        if sale and last[1] == len(board):
-            new["me"] = {**new["me"], "minions": [m for i, m in enumerate(board) if i != last[0]["i"]]}
-        if any(HUM in m.get("ench", ()) for m in board):
-            new["me"] = {**new["me"], "minions": [_after_combat(m) for m in new["me"]["minions"]]}
-        out.append({**d, "s": trace.delta(now, new)})
-        now, last = new, (d["a"], len(board))
-    return {**t, "decisions": out}
-
-
-def _five(t: dict) -> list[str]:
-    """The tribes the Tavern sold most different minions of."""
-    sold = {x["card"] for s in trace.states(t) for x in s["shop"]}
-    seen = Counter(r[0] for r in (cards.races_of(c) for c in sold) if len(r) == 1)
-    return sorted(sorted(t["tribes"], key=lambda r: -seen[r])[:5])
-
-
-def _after_combat(m: dict) -> dict:
-    """`m` without what the last combat gave it for its own time."""
-    ench = m.get("ench", [])
-    hum = sum(n for e, n in zip(ench, m.get("ench_data", [])) if e == HUM)
-    m = {**m, "atk": m["atk"] - hum}
-    for k in ("ench_data2", "ench_data", "ench"):
-        if k in m:
-            m[k] = [x for e, x in zip(ench, m[k]) if e != HUM]
-            if not any(m[k]):
-                del m[k]
-    return m
 
 
 def logs(folder: Path = DATA / "games") -> list[Path]:
@@ -149,14 +99,18 @@ def collect(folder: Path = DATA / "games", out: Path = TRACES) -> int:
 def _load(path: Path) -> list[Game]:
     out = []
     for lobby, t in read(path):
-        if t["v"] <= trace.VERSION:  # one of a newer overlay: this trace.py may not read it right
+        if (t := trace.upgrade(t)) is not None:
             out.append(Game(lobby, rules_of(trace.states(t)), t, path))
     return out
 
 
+def _rank(g: Game) -> tuple[bool, bool]:
+    return g.whole, g.path.name.endswith("-log.json")
+
+
 def load(sources: list[Path] | None = None, rules: str | None = None) -> list[Game]:
-    """Each game once (a player's own log and a node's copy of it are one: the newer format), those of `rules`
-    only when given; of the collected ones, or of these files."""
+    """Each game once (a player's own log and a node's copy of it are one: a whole one, and rather the log), those of
+    `rules` only when given; of the collected ones, or of these files."""
     if sources is None:
         collect()
         sources = sorted(TRACES.glob("*.json"))
@@ -165,10 +119,10 @@ def load(sources: list[Path] | None = None, rules: str | None = None) -> list[Ga
     best: dict[tuple, Game] = {}
     for g in found:
         key = (g.lobby, g.trace["hero"])
-        if key not in best or g.trace["v"] > best[key].trace["v"]:
+        if key not in best or _rank(g) > _rank(best[key]):
             best[key] = g
     games = [g for g in best.values() if rules in (None, g.rules)]
     say = Counter(g.rules or "a version the engine does not know" for g in best.values())
     print(f"{len(games)} games" + (f" of {rules}" if rules else "") + "; all by version of the rules: "
-          + ", ".join(f"{k} {n}" for k, n in say.most_common()), file=sys.stderr)
+          + ", ".join(f"{k} {n}" for k, n in say.most_common()) + f"; {sum(not g.whole for g in games)} not whole", file=sys.stderr)
     return games

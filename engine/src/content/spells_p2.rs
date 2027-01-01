@@ -266,8 +266,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_888",
             plain(|c, me, _| {
+                // None that is Magnetic, nor the Ghoul that leaves this spell (102 such Discovers logged).
                 discover_where(c, me, |d, t| {
-                    d.races.intersects(Races::UNDEAD) && d.tier <= t
+                    d.races.intersects(Races::UNDEAD) && d.tier <= t && !d.mech.has(Mech::MAGNETIC) && d.id != "BG34_694"
                 })
             }),
         ),
@@ -391,9 +392,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     return;
                 }
                 let (a, h) = (c.boards[side][i].atk, c.boards[side][i].max_hp);
+                // The Tavern spells' bonus is that of before the sale (a Hammer Hero's Light's Grace gave its part).
+                let (da, dh) = c.spell_stats_extra(me);
                 c.sell_minion(side, i);
                 if let Some(x) = c.random_friendly(me.side, |_| true) {
-                    spell_buff(c, me, x, a, h);
+                    c.buff(x, a.saturating_add(da), h.saturating_add(dh));
                 }
             }),
         ),

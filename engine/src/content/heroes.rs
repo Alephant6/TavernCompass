@@ -376,6 +376,7 @@ fn illidan(c: &mut Ctx, me: Me) {
     let (Some(l), Some(r)) = (c.leftmost(me.side), c.rightmost(me.side)) else {
         return;
     };
+    c.cs[me.side].struck = true;
     c.buff(l, me.num(0), me.num(1));
     if r != l {
         c.buff(r, me.num(0), me.num(1));

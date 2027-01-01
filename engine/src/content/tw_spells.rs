@@ -186,6 +186,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     spell_buff(c, me, t, me.num(0), me.num(1));
                     if let Some((a, h)) = c.find_any(t).map(|m| (m.atk, m.hp)) {
                         c.buff(t, a, h);
+                        c.smuggle(t); // the doubling has an answer of its own
                     }
                 })
             },

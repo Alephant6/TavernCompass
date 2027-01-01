@@ -39,6 +39,7 @@ class Entity:
     name: str = ""
     tags: dict = field(default_factory=dict)
     merged: int = 0  # the enchantment of a Magnetic minion of ours: how many of them it stands for (game.py)
+    echo: list = field(default_factory=list)  # the enchantment of a Polarizing Beatboxer's: which ones it took over
 
     def tag(self, name, default=None):
         return self.tags.get(name, default)

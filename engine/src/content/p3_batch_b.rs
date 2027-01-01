@@ -27,14 +27,13 @@ fn get_stat_spells(c: &mut Ctx, side: Side, n: i32) {
 /// Cast `n` random Tavern spells (Tier <= your Tavern Tier). A spell that needs a target
 /// prefers `source` when it is legal ("targets this if possible"), else a random legal one;
 /// a Choose One spell takes a random mode (as Untamed Sorcery does, `content/quests.rs`).
-fn cast_random_tavern_spells(c: &mut Ctx, side: Side, source: EntityId, n: i32) {
-    let tier = c.tier(side);
+pub fn cast_random_tavern_spells(c: &mut Ctx, side: Side, source: EntityId, n: i32) {
     for _ in 0..n {
         // The source may be gone after an earlier cast (Transform / destroy): stop there.
         if source != 0 && c.find_any(source).is_none() {
             break;
         }
-        let Some(s) = c.random_spell(|d| d.tier <= tier) else {
+        let Some(s) = c.random_cast(side) else {
             break;
         };
         let spec = effect_target_spec(s).unwrap_or(TargetSpec::None);

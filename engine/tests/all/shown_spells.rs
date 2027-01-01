@@ -233,7 +233,7 @@ fn prize_wall_counts_the_turns_down() {
     assert_eq!(text(&mut g, "TB_BaconShop_HP_106", 0), None);
     // The Hero Power's own start-of-turn hook.
     let tick = |g: &mut Game| {
-        let f = script(wall).unwrap().start_of_turn.unwrap();
+        let f = script(wall).unwrap().asks_last.unwrap();
         g.with_recruit(0, |c| {
             f(
                 c,

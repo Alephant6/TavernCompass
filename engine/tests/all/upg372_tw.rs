@@ -581,14 +581,14 @@ fn endurer_gives_resilient_until_next_turn_with_a_turn_limit() {
     set_board(&mut g, 0, &["BG37_Giant_811", "BG20_100"]);
     let eid = g.players[0].board[0].eid;
     let target = g.players[0].board[1].eid;
-    g.with_recruit(0, |c| {
-        let s = script(cid("BG37_Giant_811")).unwrap();
-        for _ in 0..4 {
-            let ev = Event::GemPlayed { side: 0, target };
-            (s.on_event.unwrap())(c, me_for(c, 0, eid), &ev);
-        }
-    });
-    assert_eq!(g.players[0].board[0].counter, 3, "only 3 uses per turn");
+    // Those an effect plays do not count, only those you do.
+    g.with_recruit(0, |c| c.play_gem(0, target));
+    assert_eq!((g.players[0].board[0].counter, g.players[0].board[1].has(Kw::RESILIENT)), (0, false));
+    for _ in 0..4 {
+        give(&mut g, 0, "BG20_GEM");
+        cast_on(&mut g, 0, 1);
+    }
+    assert_eq!(g.players[0].board.iter().find(|m| m.eid == eid).unwrap().counter, 3, "only 3 uses per turn");
     assert!(g.players[0].board[1].has(Kw::RESILIENT));
     assert!(g.players[0].board[1].temp_kw.has(Kw::RESILIENT));
 }
@@ -771,7 +771,7 @@ fn outpourer_casts_an_elemental_invocation_on_a_played_elemental() {
     set_board(&mut g, 0, &["BG37_Giant_835", "BG20_100"]);
     let eid = g.players[0].board[0].eid;
     let target = g.players[0].board[1].eid;
-    let before = g.players[0].stats.spells_cast;
+    let before = (g.players[0].stats.tavern_spells_cast, stats(&g, 0)[1]);
     g.with_recruit(0, |c| {
         let s = script(cid("BG37_Giant_835")).unwrap();
         let ev = Event::Played {
@@ -781,7 +781,10 @@ fn outpourer_casts_an_elemental_invocation_on_a_played_elemental() {
         };
         (s.on_event.unwrap())(c, me_for(c, 0, eid), &ev);
     });
-    assert!(g.players[0].stats.spells_cast > before);
+    // One of the Tavern's four: +3/+3 to +6/+6, and it counts as a Tavern spell.
+    let (now, was) = (stats(&g, 0)[1], before.1);
+    assert!((3..=6).contains(&(now.0 - was.0)) && now.0 - was.0 == now.1 - was.1, "{was:?} {now:?}");
+    assert_eq!(g.players[0].stats.tavern_spells_cast, before.0 + 1);
 }
 
 #[test]
@@ -791,9 +794,9 @@ fn cage_gnawer_avenge_casts_goldrinns_blessing() {
     let eid = g.players[0].board[0].eid;
     let f = script(cid("BG37_Giant_303")).unwrap().avenge.unwrap();
     assert_eq!(db().avenge(cid("BG37_Giant_303")), 3);
-    let before = g.players[0].stats.spells_cast;
+    let before = g.players[0].stats.tavern_spells_cast;
     g.with_recruit(0, |c| f(c, me_for(c, 0, eid)));
-    assert_eq!(g.players[0].stats.spells_cast, before + 1);
+    assert_eq!(g.players[0].stats.tavern_spells_cast, before + 1);
 }
 
 #[test]

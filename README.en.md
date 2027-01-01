@@ -51,9 +51,11 @@ The advice comes from a neural network, not from a table:
 
 - It learns by playing full games in a rules engine, against itself, its past versions and boards from players' real games. Only the final place counts.
 - Before each piece of advice it tries the candidate moves a few steps ahead, using only what you can see.
+- The boards, starts and exams it trains on come from players' real games, sent anonymously by overlays that share; only complete records are used.
+- The rules are checked against the game: every step of 578 real games, over 110,000 actions, played again in the engine. 12 come out otherwise, and [`tools/enginecheck.py`](tools/enginecheck.py) says why for each.
 - Each patch has its own version of the rules. The overlay tells from the shop which one your server runs.
 
-This is the first beta with a network. Training goes on and stronger ones will follow by automatic update (about 35 MB, fetched only when there is a new one); the right-click menu turns the advice off. It is not always right: tell us in the [issues](https://github.com/lihan3238/TavernCompass/issues) when a move looks wrong. Code and notes (in Chinese) are in [`ai/`](ai/README.md). The networks, those of the lines we left too, are on [Hugging Face](https://huggingface.co/TavernCompass). The [Top4Bench leaderboard](https://huggingface.co/spaces/TavernCompass/Top4Bench) shows how well each plays, and your own AI can enter it.
+It is still a beta. Training goes on and stronger networks will follow by automatic update (about 35 MB, fetched only when there is a new one); the right-click menu turns the advice off. It is not always right: tell us in the [issues](https://github.com/lihan3238/TavernCompass/issues) when a move looks wrong. Code and notes (in Chinese) are in [`ai/`](ai/README.md). The networks, those of the lines we left too, are on [Hugging Face](https://huggingface.co/TavernCompass). The [Top4Bench leaderboard](https://huggingface.co/spaces/TavernCompass/Top4Bench) shows how well each plays, and your own AI can enter it.
 
 ## Community: no central server
 

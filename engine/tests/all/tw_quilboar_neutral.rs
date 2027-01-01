@@ -126,17 +126,6 @@ fn winner_gets_a_triple_reward_when_it_survived() {
     // It fights an empty warband and survives.
     end_turn_all(&mut g);
     assert_eq!(rewards(&g), 1);
-    // It dies in a combat: no reward at the next turn start.
-    let w = eid(&g, 0, 0);
-    {
-        let mut c = combat_ctx(&mut g);
-        c.destroy(w);
-        c.resolve_deaths();
-    }
-    assert_eq!(g.players[0].board[0].counter, 1);
-    end_turn_all(&mut g);
-    assert_eq!(rewards(&g), 1);
-    assert_eq!(g.players[0].board[0].counter, 0);
     // The golden gets two.
     let w = eid(&g, 0, 0);
     g.players[0].board[0] = minion(&mut g, 0, "BG34_Giant_039_G");

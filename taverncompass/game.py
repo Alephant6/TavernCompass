@@ -55,8 +55,12 @@ def _play_minions(game: Game) -> list:
                   key=lambda e: int(e.tag("ZONE_POSITION", "0") or 0))
 
 
-def _powers(held: list) -> list:
-    return sorted((e for e in held if e.tag("CARDTYPE") == "HERO_POWER"), key=lambda e: (e.card_id, e.id))
+def _powers(game: Game, held: list, ctrl: str) -> list:
+    """A side's Hero Powers; of ours also the one that acts once and is gone after it (56 of 578 games): a Maxwell
+    still gives its Buddy, and the engine keeps it."""
+    spent = [e for e in game.entities.values() if e.card_id in ONCE and e.tag("CONTROLLER") == ctrl
+             and e.id not in game.in_play] if ctrl == str(game.local_player_id) else []
+    return sorted((e for e in [*held, *spent] if e.tag("CARDTYPE") == "HERO_POWER"), key=lambda e: (e.card_id, e.id))
 
 
 def _power_off(e) -> bool:
@@ -66,10 +70,25 @@ def _power_off(e) -> bool:
         e.card_id == BRANN_POWER and e.tag("USE_ALTERNATE_CARD_TEXT") == "1" and not _num(e, SCRIPT_DATA[0])
 
 
+def _card_input(e, enchants: dict) -> dict:
+    """A card in hand, in the Tavern or among a choice's as the simulator takes it; `enchants`: entity id -> its enchantments."""
+    if e.tag("CARDTYPE") == "MINION":
+        return _minion_input(e, enchants.get(str(e.id), ()))
+    hero = e.tag("CARDTYPE") == "HERO"  # Friendly Wager's choices: skins are their hero
+    marks = [x for x in enchants.get(str(e.id), ()) if x.card_id in HAND_MARKS]
+    return {"card": cards.base_hero_id(e.card_id) if hero else e.card_id, "spell": True, "data": _num(e, "TAG_SCRIPT_DATA_NUM_1"),
+            **({"ench": [x.card_id for x in marks], "ench_data": [_num(x, "TAG_SCRIPT_DATA_NUM_1") for x in marks]} if marks else {})}
+
+
+def _hand_input(game: Game, hand: list, enchants: dict) -> list[dict]:
+    return [dict(_card_input(e, enchants), **({"locked": 1} if e.tag("LITERALLY_UNPLAYABLE") == "1" else {}),  # chained until next turn
+                 **gift) for e, gift in zip(hand, _gifts(game, hand))]
+
+
 def _side_input(game: Game, hero, minions, ctrl, tier, deity_ent=None, deity_dbf=None, hand=()) -> dict:
     """One side of a combat as the simulator takes it (taverncompass.sim.side_input). `deity_ent`:
     the side's hidden Deity entity (BG_OldGod), `deity_dbf`: the lobby's, when the side has none.
-    `hand`: its minions in hand (for the opponent, those the game puts there for the combat)."""
+    `hand`: the cards it holds (of the opponent's, those the game shows: minions put there for the combat)."""
     ids = {str(e.id) for e in list(minions) + list(hand)}
     enchants: dict = {}
     for e in game.in_play.values():
@@ -89,7 +108,7 @@ def _side_input(game: Game, hero, minions, ctrl, tier, deity_ent=None, deity_dbf
         elif e.card_id == CARAPACE:
             for name, tag in zip(CARAPACE_STATS, SCRIPT_DATA):
                 player[name] = player.get(name, 0) + _num(e, tag)
-    powers = _powers(held)
+    powers = _powers(game, held, ctrl)
     # A minion loaded into a hero power, summoned at the start of combat (Tavish's Lock and Load:
     # the power's TAG_SCRIPT_DATA_ENT_1 is the minion, set aside; 0 once it has been fired). An
     # opponent's is never shown: Tracker._fired_load reads the copy the power summons.
@@ -117,7 +136,7 @@ def _side_input(game: Game, hero, minions, ctrl, tier, deity_ent=None, deity_dbf
                       for e in waiting if e.tag("QUEST") == "1"],
            "player": player, "minions": [minion(e) for e in minions], "loaded": loaded}
     if hand:
-        out["hand"] = [dict(minion(e), **gift) for e, gift in zip(hand, _gifts(game, hand))]
+        out["hand"] = _hand_input(game, hand, enchants)
     deity = _deity(pe, deity_ent, deity_dbf)
     if deity:
         out["deity"] = deity
@@ -170,6 +189,8 @@ def _minion_input(e, ench=()) -> dict:
             m["ench_data2"] = nums2
         if any(x.merged for x in ench):  # how many Magnetic minions each stands for, 0: none, or not seen to come
             m["ench_n"] = [x.merged for x in ench]
+        if any(x.echo for x in ench):
+            m["echo"] = [c for x in ench for c in x.echo]
     return m
 
 
@@ -225,7 +246,9 @@ PLAYER_ENCHANTS = {"BG_TTN_401pe": ("AUTOMATONS", None), "BG25_011pe": ("UNDEAD_
                    # What the next Tavern spell and the next Battlecry minion bought cost less
                    "BG31_330e": ("SPELL_OFF", None), "BG31_HERO_006pe": ("SPELL_OFF", None),
                    "BG37_009e": ("BATTLECRY_OFF", None),
+                   "BG31_881te2": ("TIME_ATK", "TIME_HP"),  # Time Management, due next turn: one for all that were cast
                    "BG35_150pe": ("FODDER", "FODDER2", "FODDER3"),  # Fodders each of the next three Refreshes brings
+                   "BG34_Treasure_606pe": ("WINNER_TURNS", None),  # turns until a Timewarped Big Winner! asks again
                    # From the client's own names for them, in no kept log yet (2026-12-26): what Beetles have,
                    # and how often Eternal Knights got their bonus (their own deaths, the Greater Eternal Portrait's)
                    "BG31_808pe": ("BEETLE_ATK", "BEETLE_HP"), "BG25_008pe": ("KNIGHTS", None),
@@ -236,8 +259,10 @@ ADDED = {"SPELL_OFF", "BATTLECRY_OFF"}
 TYPE_SPELL, TYPE_BUFF = "BG35_912", "BG_ShopBuff_MultiRace_Ench"
 TYPE_STATS, SCRIPT_DATA = ("TAVERN_ATK", "TAVERN_HP"), ("TAG_SCRIPT_DATA_NUM_1", "TAG_SCRIPT_DATA_NUM_2", "TAG_SCRIPT_DATA_NUM_3")
 # Powers whose progress has a tag of its own, in place of the first number: Kael'thas's minions bought,
-# Silas's tickets.
-POWER_COUNT = {"TB_BaconShop_HP_066": "BACON_VERDANTSPHERES", "TB_BaconShop_HP_101": "BACON_COMEONECOMEALL"}
+# Silas's tickets, and whether Y'Shaarj's was used, which shows in the next fight only.
+RAGE = "TB_BaconShop_HP_103"
+POWER_COUNT = {"TB_BaconShop_HP_066": "BACON_VERDANTSPHERES", "TB_BaconShop_HP_101": "BACON_COMEONECOMEALL",
+               RAGE: "BACON_HERO_POWER_ACTIVATED"}
 BRANN_POWER = "TB_BaconShop_HP_048"  # after 4 Battlecry minions bought, get a Brann, once per game
 # Powers that remember cards the log does not list: Kurtrus's minions bought this turn, Cookie's pot,
 # Galewing's last flightpath, which is not offered again.
@@ -248,14 +273,22 @@ NEXT_FIGHT, CARAPACE = ("BG28_573", "BG31_889", "BG34_889"), "BG33_112t"
 UNLIKELY_DUO = "BG24_Quest_151"  # "Buy 6 Elementals or Aberrations": its two numbers are the tribes
 CARAPACE_STATS = ("CARAPACE_ATK", "CARAPACE_HP")
 WISDOMBALL = "BG37_Giant_887"  # "Your Refreshes this turn will occasionally be helpful": nothing in the log says it is on
+ONCE = {"BG30_HERO_304p", "BG32_HERO_002p", "BG24_HERO_100p"}  # "On Turn 5, choose a Lesser Trinket to buy", a Greater one, a Quest
+ECHO = "BG26_149"  # Polarizing Beatboxer: "Whenever you Magnetize to a different minion, also Magnetize to this"
+DEVOUR = "BG20_HERO_301p"  # "Remove a friendly minion, spit its stats onto another"
+KNOCKOFF, KNOCKOFF_TIMES = "BG30_802", 2  # "Your next 2 Refreshes are helpful": nor how many are left
+DOUBLE = "BG28_Reward_506"  # "The first time you buy a card each turn, get an extra copy": nor that it was
 # Those that are there or not, by the card that gave them: something each turn or at each Refresh, this turn
 # (Big Brann Play), or due
-# at the start of the next turn (Overconfidence, Time Management), or on the next minion bought (Stone Age Slab).
-# The last three are in no kept log yet.
+# at the start of the next turn (Overconfidence), or on the next minion bought (Stone Age Slab).
+# The Darkmoon Prizes', BG34_689e2, BG34_Treasure_620e and BG34_950pe are in no kept log yet.
 PLAYER_EFFECTS = {"BG34_Treasure_609pe": "BG34_Treasure_609", "BG34_Treasure_900e": "BG34_Treasure_900",
                   "BG34_Treasure_917e": "BG34_Treasure_917", "BG34_Treasure_608pe": "BG34_Treasure_608",
-                  "BG28_884e": "BG28_884", "BG31_881te2": "BG31_881", "BGS_Treasures_030e": "BGS_Treasures_030",
-                  "BG34_689e2": "BG34_689", "BG34_Treasure_620e": "BG34_Treasure_620", "BG34_950pe": "BG34_950"}
+                  "BG28_884e": "BG28_884", "BGS_Treasures_030e": "BGS_Treasures_030",
+                  "BG34_689e2": "BG34_689", "BG34_Treasure_620e": "BG34_Treasure_620", "BG34_950pe": "BG34_950",
+                  "BG34_Treasure_606pe": "BG34_Treasure_606", "BG24_Reward_363e": "BG24_Reward_363",
+                  "BGS_Treasures_022pe": "BGS_Treasures_022", "BGS_Treasures_023pe": "BGS_Treasures_023",
+                  "BGS_Treasures_029e": "BGS_Treasures_029", "BGS_Treasures_033e": "BGS_Treasures_033"}
 # Ours alone: minions played, spells cast, Tavern spells cast and Battlecries triggered this turn, extra Chronum at the
 # next Timewarp, our minions that died this game.
 # LAST_SPELL is the last Tavern spell cast (its dbf id), set once the spell is done, a choice it opens included.
@@ -322,6 +355,7 @@ class Tracker:
         # the next Battlegrounds game or client launch: the overlay stays out of the way meanwhile.
         self.other_mode: str | None = None
         self._out: list[ev.Event] = []
+        self._magnet = ""  # the Magnetic minion merged last
         self._used: tuple = (0, "", 0, "", 0)  # our last card, button or power: turn, kind, entity, card, target (_opened_by)
         self._used_offers = 0  # how many choices there had been before it
         self._redrawn = 0  # the log's clock when the game last drew the leaderboard anew: a shop opened, a reconnect
@@ -337,6 +371,8 @@ class Tracker:
         self._minions: dict = {}  # entity id -> minion in PLAY or HAND, Tavern spell for sale, spell in hand
         self._deities: dict = {}  # entity id -> hidden Deity (BG_OldGod): one per player, one more per combat
         self._opp_hp: int | None = None  # the current combat opponent's health when it started
+        self._our_hp: int | None = None
+        self._reconnects = 0  # how many there had been
         self._own_hero: int | None = None  # entity id of our hero, see _local_hero
         # Hero powers holding a minion the log does not show (hero power id -> combat side), and the
         # combat inputs the copies they summon at Start of Combat complete (see _fired_load)
@@ -456,10 +492,15 @@ class Tracker:
                 self._power_uses[e.id] += 1
             elif kind == "refresh":
                 self._frozen = []
+                bg.helpful = max(bg.helpful - 1, 0)
+            elif kind == "buy":
+                bg.buying = bg.turn
             if target and kind == "buy" and game.entity(target).tag("CARDTYPE") == "MINION":
                 bg.bought = (bg.turn, [*(bg.bought[1] if bg.bought[0] == bg.turn else []), game.entity(target).card_id])
             elif e.card_id == WISDOMBALL:
                 bg.wisdom = bg.turn
+            elif e.card_id == KNOCKOFF:
+                bg.helpful += KNOCKOFF_TIMES
             elif target and e.card_id == POT:
                 bg.pot.append(game.entity(target).card_id)
         rec = bg.turns.get(bg.turn)
@@ -616,10 +657,14 @@ class Tracker:
             if self._load_into:
                 self._fired_load(game, e)
             if (was := game.entities.get(int(new))) is not None and was.merged:  # last turn's, or a part's of a triple
-                e.merged = was.merged
+                e.merged, e.echo = was.merged, list(was.echo)
         elif tag == RAISED and new != "0" and e.tag("MAGNETIC") == "1" and e.tag("CARDTYPE") == "ENCHANTMENT" \
                 and e.tag("CONTROLLER") == str(game.local_player_id):
             e.merged += 1
+            if not e.card_id.startswith(ECHO):
+                self._magnet = cards.id_of_dbf(_dbf(e, "1489"))
+            elif self._magnet:  # one enchantment for all: which they were only the host's tells, just before
+                e.echo.append(self._magnet)
         if e.id == game.game_entity_id:
             # They come back next turn as new cards. Some effects freeze when the turn ends.
             if tag == "STEP" and new == "MAIN_CLEANUP" and self._shop_phase(game):
@@ -802,8 +847,8 @@ class Tracker:
                       key=lambda e: int(e.tag("ZONE_POSITION", "0") or 0))
 
     def _hand(self, ctrl) -> list:
-        """The minions `ctrl` holds in hand, left to right."""
-        return sorted((e for e in self._minions.values() if e.tag("ZONE") == "HAND" and e.tag("CARDTYPE") == "MINION"
+        """The cards `ctrl` holds that the log names, left to right."""
+        return sorted((e for e in self._minions.values() if e.tag("ZONE") == "HAND" and e.card_id
                        and ctrl is not None and e.tag("CONTROLLER") == ctrl),
                       key=lambda e: int(e.tag("ZONE_POSITION", "0") or 0))
 
@@ -831,15 +876,9 @@ class Tracker:
                 enchants.setdefault(e.tag("ATTACHED"), []).append(e)
 
         def card(e):
-            if e.tag("CARDTYPE") == "MINION":
-                return _minion_input(e, enchants.get(str(e.id), ()))
-            hero = e.tag("CARDTYPE") == "HERO"  # Friendly Wager's choices: skins are their hero
-            marks = [x for x in enchants.get(str(e.id), ()) if x.card_id in HAND_MARKS]
-            return {"card": cards.base_hero_id(e.card_id) if hero else e.card_id, "spell": True, "data": _num(e, "TAG_SCRIPT_DATA_NUM_1"),
-                    **({"ench": [x.card_id for x in marks], "ench_data": [_num(x, "TAG_SCRIPT_DATA_NUM_1") for x in marks]} if marks else {})}
+            return _card_input(e, enchants)
 
-        pos = lambda e: int(e.tag("ZONE_POSITION", "0") or 0)  # noqa: E731
-        hand = sorted((e for e in self._minions.values() if e.tag("ZONE") == "HAND" and e.tag("CONTROLLER") == pid), key=pos)
+        hand = self._hand(pid)
         shop = self._shop(game)
         if ids is not None:
             ids.update(board=[e.id for e in _play_minions(game) if e.tag("CONTROLLER") == pid],
@@ -856,8 +895,12 @@ class Tracker:
             me["player"].update({f"{race}_{stat}": n for stat, n in zip(TYPE_STATS, both)})
         if bg.wisdom == bg.turn:
             me["player"][WISDOMBALL] = 1
+        if bg.helpful:
+            me["player"][KNOCKOFF] = bg.helpful
+        if bg.buying == bg.turn and DOUBLE in me["extras"]:
+            me["extra_data"][DOUBLE] = [1]
         held = [e for e in game.in_play.values() if e.tag("CONTROLLER") == pid]
-        powers = _powers(held)
+        powers = _powers(game, held, pid)
         bg.flown = next((e.card_id for e in powers if e.card_id.startswith(FLIGHT + "_t")), bg.flown)
         # The last ones, as many as the power says it has of the 3; the path that is over
         gathered = {BUYS: bg.bought[1] if bg.bought[0] == bg.turn else [], POT: bg.pot, FLIGHT: [bg.flown] if bg.flown else []}
@@ -886,8 +929,7 @@ class Tracker:
             me["player"]["COMBAT_CARDS"] = len(self._came)
         spell = cards._table()[1].get(_dbf(pe, LAST_SPELL))
         snap = {"turn": bg.turn, "tribes": bg.lobby_races, "me": me,
-                "hand": [dict(card(e), **({"locked": 1} if e.tag("LITERALLY_UNPLAYABLE") == "1" else {}),  # chained until next turn
-                              **gift) for e, gift in zip(hand, _gifts(game, hand))],
+                "hand": _hand_input(game, hand, enchants),
                 "shop": [dict(card(e), frozen=e.tag("FROZEN") == "1", **({"cost": price[str(e.id)]} if str(e.id) in price else {}),
                               **({"ticket": 1} if e.tag("DARKMOON_TICKET") == "1" else {}),
                               **({"kept": True} if e.id in self._kept else {}))
@@ -908,6 +950,7 @@ class Tracker:
                 "opponents": opponents, "next": bg.next_opponent,
                 "last": last.opponent if last else None, "result": last.result if last else "",
                 "damage": (last.dealt or 0) - last.taken if last else 0,
+                **({"beaten": True} if last and last.result == "T" and bg.beaten() else {}),
                 **({"last_spell": spell[0]} if spell else {})}
         if bg.deity_dbf and "ABERRATION" in bg.lobby_races:
             hit = cards._table()[1].get(bg.deity_dbf)
@@ -926,9 +969,9 @@ class Tracker:
                     snap["choice"]["rewards"] = [game.entity(_num(e, "TAG_SCRIPT_DATA_ENT_1")).card_id for e in opts]
             elif o.category != "timewarp":
                 snap["choice"] = {"kind": "discover", "source": o.source_card, "options": [card(e) for e in opts]}
-                nth = sum(x.source_card == o.source_card for x in bg.offers[self._used_offers:-1] if x.turn == bg.turn)
-                if nth:
-                    snap["choice"]["nth"] = nth
+                before = [x for x in bg.offers[self._used_offers:-1] if x.turn == bg.turn and x.source_card == o.source_card]
+                if before:
+                    snap["choice"] |= {"nth": len(before), **({"picked": before[-1].picked[0][0]} if before[-1].picked else {})}
             elif timewarp:
                 # The tag counts the coins of all visits so far, spent or not.
                 spent = sum(x.spent for x in bg.offers)
@@ -944,16 +987,17 @@ class Tracker:
     def _opened_by(self, game, pid: str, shop: list) -> dict | None:
         """The player's last action this turn, which opened the choice now open: {"k": "play" | "buy" | "sell" |
         "activate" | "power" | "refresh" | "upgrade", "card", "i": where the minion is on the board, "target":
-        {"z": "board" | "shop", "i"}}. None: the turn's start did."""
+        {"z": "board" | "shop", "i"}, "sold": [Attack, Health] of a minion sold}. None: the turn's start did."""
         turn, kind, eid, card, target = self._used
         if turn != self.game.turn:
             return None
         if kind in ("refresh", "upgrade"):
             return {"k": kind, "card": ""}
+        stats = lambda: [_num(game.entity(target), tag) for tag in ("ATK", "HEALTH")]  # noqa: E731
         board = [e.id for e in _play_minions(game) if e.tag("CONTROLLER") == pid]
         if kind in ("buy", "sell"):  # the button; the card is what was dragged onto it
-            return {"k": kind, "card": game.entity(target).card_id} if target else None
-        out = {"k": kind, "card": card}
+            return {"k": kind, "card": game.entity(target).card_id, **({"sold": stats()} if kind == "sell" else {})} if target else None
+        out = {"k": kind, "card": card, **({"sold": stats()} if card == DEVOUR and target else {})}
         if eid in board:
             out["i"] = board.index(eid)
         for zone, ids in (("board", board), ("shop", [e.id for e in shop])):
@@ -1028,6 +1072,7 @@ class Tracker:
         rec.opponent = bg.next_opponent
         o = bg.opponents.get(bg.next_opponent)
         self._opp_hp = o.health if o else None
+        self._our_hp, self._reconnects = self._hp(self._local_hero(game)), len(bg.reconnected_at)
 
     def _combat_ends(self, game: Game, turn: int, final: str | None = None):
         """The server resolves a combat when it starts; read the outcome when the next turn begins
@@ -1042,14 +1087,19 @@ class Tracker:
         now = self._hp(self._local_hero(game))
         if bg.duos and taken and bg.health is not None and now is not None:
             taken = bg.health - now  # the tag counts some of the damage twice, once for each hero of the team
-        rec.result = "W" if won or final == "WON" else "L" if taken > 0 or final == "LOST" else "T"
-        rec.taken = taken if rec.result == "L" else 0
         o = bg.opponents.get(rec.opponent)
-        if rec.result == "W" and o is not None and o.health is not None and self._opp_hp is not None:
-            rec.dealt = self._opp_hp - o.health
+        fell = self._opp_hp - o.health if o is not None and o.health is not None and self._opp_hp is not None else None
+        c = bg.combats.get(turn)
+        rec.result = "W" if won or final == "WON" else "L" if taken > 0 or final == "LOST" else "T"
+        if rec.result == "T":  # after a reconnect the tags can be missing
+            taken = max(0, self._our_hp - now) if self._our_hp is not None and now is not None else 0
+            again = len(bg.reconnected_at) > self._reconnects and c is not None and c["ghost"]
+            rec.result = "W" if (fell or 0) > 0 else "L" if taken else "" if again else "T"
+        rec.taken = taken if rec.result == "L" else 0
+        if rec.result == "W":
+            rec.dealt = fell
         rec.health = bg.health = now
         bg.armor = _num(self._local_hero(game), "ARMOR") if self._local_hero(game) is not None else 0
-        c = bg.combats.get(turn)
         if c is not None:
             c["result"], c["taken"], c["dealt"] = rec.result, rec.taken, rec.dealt
 

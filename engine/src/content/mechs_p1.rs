@@ -52,7 +52,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         _ => mech_played(c, me, e),
                     };
                     if let Some(t) = t {
-                        c.buff(t, me.num(0) * me.g(), me.num(1) * me.g());
+                        // A Prosthetic Hand on an Undead was played and Magnetized (+6/+2 from one, the one logged).
+                        let both = matches!(e, Event::Magnetized { .. })
+                            && c.magnet_from_hand
+                            && c.minion(t).is_some_and(|m| !m.is(Races::MECH));
+                        for _ in 0..=i32::from(both) {
+                            c.buff(t, me.num(0) * me.g(), me.num(1) * me.g());
+                        }
                     }
                 }),
                 listens: ev::PLAYED | ev::MAGNETIZED,

@@ -16,17 +16,6 @@ fn controlled_types(c: &Ctx, side: Side) -> Races {
         .fold(Races::NONE, |a, m| a.union(m.races))
 }
 
-/// Play `times` Blood Gems on each of `side`'s minions except `except`.
-fn gems_on_all(c: &mut Ctx, side: Side, times: i32, except: EntityId) {
-    let targets = c.friendly_where(side, |m| m.eid != except);
-    for _ in 0..times {
-        for &t in &targets {
-            if c.on_board(t) {
-                c.play_gem(side, t);
-            }
-        }
-    }
-}
 
 /// The number of different Bonus Keywords this minion has now (Earthsong Shaman's "repeat for each").
 fn own_bonus_keywords(c: &Ctx, eid: EntityId) -> i32 {
@@ -70,16 +59,28 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG23_016",
             Script {
                 battlecry: Some(|c, me, _| {
-                    let owned = controlled_types(c, me.side);
-                    let missing = Races(Races::ALL.0 & !owned.0);
+                    // With a full hand it does not ask (2 of 2 logged, four of six times each).
+                    if c.player_ref(me.side).is_some_and(|p| p.hand.len() >= c.g.cfg.hand_size) {
+                        return;
+                    }
+                    // All of the lobby's types controlled: 1 Gold instead (1 of 1 logged).
+                    let own = controlled_types(c, me.side);
+                    let missing = Races(c.g.lobby_races.0 & !own.0);
                     if missing.is_none() {
+                        for _ in 0..me.g() {
+                            c.give_card(me.side, cid("BG28_521t"));
+                        }
                         return;
                     }
                     let tier = c.tier(me.side);
                     for _ in 0..me.g() {
-                        c.discover_minion(me.side, me.card, 3, |d| {
-                            d.tier <= tier && d.races.intersects(missing)
-                        });
+                        // Each card as likely as another, however many copies are left; none of two types of which you
+                        // control one, but one of all types (326 such Discovers logged).
+                        let left = |x: &CardId| c.g.pool.get(*x) > 0 && *x != c.generating_minion().unwrap_or(me.card);
+                        let fits = |d: &crate::cards::CardDef| d.tier <= tier && d.races.intersects(missing) && (d.races == Races::ALL || !d.races.intersects(own));
+                        let cands = c.g.universe.iter().copied().filter(|x| left(x) && fits(db().get(*x))).map(|x| (x, 1)).collect();
+                        let options = c.weighted_distinct(cands, 3).into_iter().map(|x| c.new_item(me.side, x)).collect();
+                        c.offer_discover(me.side, me.card, options);
                     }
                 }),
                 ..E
@@ -98,7 +99,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     for e in c.friendly_where(me.side, |m| m.is(Races::DRAGON)) {
                         c.buff(e, me.num(0) * k, me.num(1) * k);
                     }
-                    c.counter_perm(me.side, me.eid, me.g());
+                    c.improve_after(me.side, me.eid, me.g());
                 }),
                 flags: flag::IMPROVES,
                 // "At the end of your turn, give your Dragons +2/+1 and improve this."
@@ -192,15 +193,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG26_867",
             Script {
                 deathrattle: Some(|c, me| {
-                    let quils: Vec<EntityId> =
-                        c.friendly_where(me.side, |m| m.is(Races::QUILBOAR));
-                    for _ in 0..me.num(0) * me.g() {
-                        for &t in &quils {
-                            if c.on_board(t) {
-                                c.play_gem(me.side, t);
-                            }
-                        }
-                    }
+                    c.gem_rounds(me.side, me.num(0) * me.g(), |m| m.is(Races::QUILBOAR));
                 }),
                 ..E
             },
@@ -226,22 +219,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         // ---------------------------------------------------------------- Free Travel Winner
         // Mission: Once this minion survives combat, get a Triple Reward
         // (golden: 2 Triple Rewards).
-        // Survival test: Start of Combat sets counter=1 on the minion itself (`counter_perm` writes the change made in
-        // combat back to the real warband); if the counter is still 1 at the next Start of Turn, it fought and lived (a
-        // dead one is no longer on the board), so the Mission is done and the Triple Reward given.
-        // Timing: the reward is paid at the start of the turn after the combat (the engine has no combat-end event).
+        // In 535 real fights it came in none that was lost or tied, and in a third of those won: the minion
+        // itself is there at the end.
         (
             "BG30_103",
             Script {
-                start_of_combat: Some(|c, me| {
-                    c.counter_perm(me.side, me.eid, 1);
-                }),
                 start_of_turn: Some(|c, me| {
-                    let fought = match c.minion_mut(me.eid) {
-                        Some(m) => std::mem::take(&mut m.counter) > 0,
-                        None => return,
-                    };
-                    if !fought {
+                    if !c.minion_mut(me.eid).is_some_and(|m| std::mem::take(&mut m.lived)) {
                         return;
                     }
                     if c.mission_advance(me.eid, 1) {
@@ -290,8 +274,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if c.minion(t).is_none() {
                         return;
                     }
+                    // Two options at Tier 2 (4 of 4 logged), never one above your Tier in 269.
+                    let top = c.tier(me.side);
                     for _ in 0..me.g() {
-                        offer_targeted_transform(c, me.side, me.card, t, 3, is_magnetic_mech);
+                        offer_targeted_transform(c, me.side, me.card, t, 3, |d| is_magnetic_mech(d) && d.tier <= top);
                     }
                 }),
                 battlecry_target: TargetSpec::FriendlyRace(Races::MECH),
@@ -505,7 +491,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     {
                         return;
                     }
-                    gems_on_all(c, me.side, me.num(0) * me.g(), 0);
+                    c.gem_rounds(me.side, me.num(0) * me.g(), |_| true);
                 }),
                 listens: ev::ATTACKS,
                 ..E
@@ -604,7 +590,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 end_of_turn: Some(|c, me| {
                     let n = 1 + own_bonus_keywords(c, me.eid);
-                    gems_on_all(c, me.side, me.g() * n, me.eid);
+                    c.gem_rounds(me.side, me.g() * n, |m| m.eid != me.eid);
                 }),
                 ..E
             },

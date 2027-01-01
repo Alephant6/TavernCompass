@@ -300,7 +300,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG30_MagicItem_707",
             Script {
                 on_attach: Some(|c, me| super::darkmoon::discover_prize(c, me.side, me.card, me.num(0) as u8)),
-                start_of_turn: Some(|c, me| {
+                asks_last: Some(|c, me| {
                     if c.tick_counter(me.side, me.card, me.num(0)) {
                         super::darkmoon::discover_prize(c, me.side, me.card, me.num(0) as u8);
                     }

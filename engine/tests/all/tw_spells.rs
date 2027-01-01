@@ -211,7 +211,8 @@ fn apples_cast_them_apples_after_each_refresh() {
     assert!(!gains.is_empty());
     assert!(gains.iter().all(|x| *x == (1, 2)), "{gains:?}");
     // "Cast Them Apples" has no "this casts": it is a spell you cast, like Apples itself.
-    assert_eq!(g.players[0].stats.spells_cast, 2);
+    let st = &g.players[0].stats;
+    assert_eq!((st.spells_cast, st.spells_cast_turn), (1, 2));
 }
 
 #[test]

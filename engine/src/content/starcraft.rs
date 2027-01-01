@@ -159,15 +159,19 @@ fn family(id: &str) -> Option<char> {
     id.strip_prefix("BG31_HERO_801pt")?.chars().next()
 }
 
-/// Single-purchase families stay unavailable after Raynor's power is replaced.
+/// Single-purchase families stay unavailable after Raynor's power is replaced; one the ship carries was bought.
+/// Missile Pod, which doubles Yamato Cannon, needs one on the ship (none in 42 Refreshes of a ship without).
 pub fn upgrade_available(c: &Ctx, side: Side, card: CardId) -> bool {
     let Some(f) = family(&db().get(card).id) else {
         return true;
     };
-    let Some(bit) = ONCE_FAMILIES.iter().position(|x| *x == f) else {
-        return true;
-    };
-    c.card_data(side, cid(BATTLECRUISER)) & (1 << bit) == 0
+    let ship = battlecruiser(c, side).and_then(|eid| c.minion(eid));
+    let carries = |f: char| ship.is_some_and(|m| m.attached.iter().any(|a| family(&db().get(*a).id) == Some(f)));
+    let bought = ONCE_FAMILIES
+        .iter()
+        .position(|x| *x == f)
+        .is_some_and(|bit| carries(f) || c.card_data(side, cid(BATTLECRUISER)) & (1 << bit) != 0);
+    !bought && (f != 'i' || carries('c'))
 }
 
 /// Record every real Upgrade purchase, regardless of the current Hero Power.
@@ -266,7 +270,7 @@ pub fn morph(c: &mut Ctx, eid: EntityId, card: CardId) {
 pub fn scripts() -> Vec<(&'static str, Script)> {
     let mut v = vec![
         // Jim Raynor: start with a 2/2 Battlecruiser; each Refresh adds an Upgrade to the
-        // Tavern. Advanced Construction: 1 Upgrade bought each turn is free (`spell_price`).
+        // Tavern while there is one on the board (51 of 51 logged; without one none of 23). Advanced Construction: 1 Upgrade bought each turn is free (`spell_price`).
         (
             "BG31_HERO_801p",
             Script {
@@ -277,7 +281,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 }),
                 on_event: Some(|c, me, e| match e {
                     Event::Refreshed { side, .. } if *side == me.side => {
-                        if let Some(u) = random_upgrade(c, me.side)
+                        if c.boards[me.side].iter().any(|m| m.is_card_id(cid(BATTLECRUISER)))
+                            && let Some(u) = random_upgrade(c, me.side)
                             && let Some(p) = c.owner[me.side]
                         {
                             let sid = c.g.alloc_eid();
@@ -452,7 +457,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     c.summon(me.side, pos, m);
                 }),
                 hero_power: Some(|c, me, _| next_pool(c, me, "BG31_HERO_811p2")),
-                start_of_turn: Some(zerg_turn),
+                asks_last: Some(zerg_turn),
                 ..E
             },
         ),
@@ -460,14 +465,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG31_HERO_811p2",
             Script {
                 hero_power: Some(|c, me, _| next_pool(c, me, "BG31_HERO_811p3")),
-                start_of_turn: Some(zerg_turn),
+                asks_last: Some(zerg_turn),
                 ..E
             },
         ),
         (
             "BG31_HERO_811p3",
             Script {
-                start_of_turn: Some(zerg_turn),
+                asks_last: Some(zerg_turn),
                 flags: flag::PASSIVE,
                 ..E
             },
@@ -630,7 +635,8 @@ fn zerg_turn(c: &mut Ctx, me: Me) {
     let level = zerg_level(c, me.side).max(1);
     let zergs: Vec<(EntityId, CardId)> =
         c.boards[me.side].iter().filter(|m| is_zerg(m.card) && m.counter != super::buddies_b::NO_MORPH).map(|m| (m.eid, m.card)).collect();
-    for (eid, form) in zergs {
+    // The left-most one asks first (4 of 4 logged), so its question goes on top.
+    for (eid, form) in zergs.into_iter().rev() {
         let golden = db().normal_of(form) != form;
         let mut others: Vec<(CardId, u8)> =
             ZERG.iter().map(|z| (cid(z.0), z.1)).filter(|z| z.1 <= level && z.0 != db().normal_of(form)).collect();

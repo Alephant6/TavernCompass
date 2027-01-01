@@ -85,12 +85,16 @@ pub struct Minion {
     pub gems: u16,
     pub gem_atk: i32,
     pub gem_hp: i32,
+    /// The cards that gave it Attack, each as one bit (`giver`): the game keeps one enchantment for each.
+    pub given: u128,
     /// Avenge progress (friendly deaths seen this combat).
     pub avenge: u16,
     /// Attacks made during the current attack turn (Windfury).
     pub attacks: u8,
     /// Dies if played on this turn number (Tomb Turning); 0 = no.
     pub doomed_turn: u32,
+    /// It was still there as its last fight ended (one that is Reborn is another minion).
+    pub lived: bool,
     /// "Every N turns" effects of this minion: the turns counted so far and the last turn
     /// counted (`Ctx::minion_turn_cycle`).
     pub cycle: u32,
@@ -108,6 +112,15 @@ pub struct Minion {
 }
 
 impl Minion {
+    /// `card` gives it Attack: whether it is the first time.
+    pub fn gives(&mut self, card: CardId) -> bool {
+        let card = db().normal_of(card);
+        let bit = 1 << (card.0.wrapping_mul(0x9E37_79B1) >> 25);
+        let new = self.given & bit == 0;
+        self.given |= bit;
+        new
+    }
+
     pub fn new(eid: EntityId, card: CardId) -> Minion {
         let d = db().get(card);
         debug_assert!(d.kind == CardKind::Minion, "{} is not a minion", d.id);
@@ -155,9 +168,11 @@ impl Minion {
             gems: 0,
             gem_atk: 0,
             gem_hp: 0,
+            given: 0,
             avenge: 0,
             attacks: 0,
             doomed_turn: 0,
+            lived: false,
             cycle: 0,
             cycle_turn: 0,
             gained_dr: Vec::new(),
@@ -486,6 +501,8 @@ pub struct PlayerStats {
     /// Health your Undead have this game: only Butchering cast with a Tavern-spell bonus gives any
     /// (the bonus's Health part).
     pub undead_hp: i32,
+    /// Attack the Ride-or-Dies in play now give your other Undead (`Ctx::riders`).
+    pub riders: i32,
     pub beetle_atk: i32,
     pub beetle_hp: i32,
     pub eternal_knight_deaths: i32,
@@ -547,6 +564,8 @@ pub struct PlayerStats {
     pub won_last: bool,
     pub lost_last: bool,
     pub tied_last: bool,
+    /// The last combat that was no tie was lost: what "if you lost your last combat" asks (6 of 6 logged ties).
+    pub beaten: bool,
     /// The last combat: damage dealt to the opponent's hero (> 0: won) or taken (< 0: lost),
     /// after the cap; 0 for a tie. The leaderboard shows everybody's recent results.
     pub last_damage: i32,
@@ -736,15 +755,24 @@ pub enum Rest {
     /// `gains`: whose Attack a "whenever you cast" raised, not answered yet (`Ctx::flush`).
     AfterCast { cast: Cast, on_friendly: bool, gains: Vec<EntityId> },
     AfterPlay { eid: EntityId, played: crate::event::PlayInfo },
-    /// "After you trigger a Battlecry", for one that Discovers: all its `times` after the last pick.
-    AfterBattlecry { eid: EntityId, times: u32 },
+    /// "After you trigger a Battlecry", for one that Discovers.
+    AfterBattlecry { eid: EntityId },
     /// "After you play a card", for a spell.
     AfterCard { card: CardId, hid: EntityId },
     /// "After you sell a minion" (2 logged Patient Scouts: the Discover first).
     AfterSale { card: CardId, eid: EntityId, atk: i32, hp: i32, kw: Kw },
+    /// The Gold of a devoured minion, and its stats spat onto `n` others (2 of 2 logged Patient Scouts: the Discover
+    /// first).
+    Spit { atk: i32, hp: i32, n: usize, gold: i32 },
     /// The turn's start goes on: these minions still act, left to right, then what is due and the hand (logged
     /// 827e87: the Hero Power's Discover first, the Gold of an Accord-o-Tron on the board after the pick).
     TurnStart { eids: Vec<EntityId> },
+    /// Before that, these trinkets, Rewards, Hero Powers and lasting effects, one after another (the card of a second
+    /// Hero Power came after the pick of the first one's trinket, 2 of 2 logged).
+    TurnCards { cards: Vec<CardId> },
+    /// Before that, what came due this turn and has not acted yet (a Winner's Bread and a Time Management had given
+    /// before any choice of a turn's start: 15 of 15 logged).
+    TurnDue,
 }
 
 /// A spell being cast; `hand`: the card played from hand (its creator, its id), None when an effect casts it.
@@ -916,9 +944,11 @@ pub struct Player {
     /// The minions wearing hats (Dancin' Deryl's, Asher the Haberdasher's), one entry per +1/+1 hat: a hat
     /// passes to a friendly minion when its wearer is sold (`Ctx::pass_hats`).
     pub hats: Vec<EntityId>,
-    /// A triple check was held back by an open target / Choose One menu
-    /// (`Ctx::check_triples`): it runs when the menu is answered or cancelled.
+    /// A triple check was held back by an open choice (`Ctx::check_triples`): it runs when that is answered or
+    /// cancelled.
     pub triples_held: bool,
+    /// A Discover is being answered: another still open does not hold a triple up.
+    pub picking: bool,
     pub ended_turn: bool,
     pub last_opponent: Option<PlayerId>,
     /// Opponents of the most recent combats, newest last (None = the ghost); matchmaking avoids
@@ -933,6 +963,8 @@ pub struct Player {
     /// `last_board` already holds this turn's finished board during the recruit phase. Only
     /// the player it fought has seen it: observations go through `Game::known_board`.
     pub seen_board: Vec<Minion>,
+    /// The warband in the order it came: as it stood when the turn began, then what came since (`Ctx::by_arrival`).
+    pub came: Vec<EntityId>,
     /// What this player has seen of the others, by player id (`Game::known_board`).
     pub scouted: Vec<Scouted>,
     pub actions_this_turn: u32,
@@ -1045,6 +1077,7 @@ impl Player {
             buy_lock_until_gold: 0,
             chronum_saved: 0,
             triples_held: false,
+            picking: false,
             ended_turn: false,
             last_opponent: None,
             recent_opponents: Vec::new(),
@@ -1052,6 +1085,7 @@ impl Player {
             next_is_ghost: false,
             last_board: Vec::new(),
             seen_board: Vec::new(),
+            came: Vec::new(),
             scouted: Vec::new(),
             actions_this_turn: 0,
             freezes_this_turn: 0,

@@ -9,7 +9,7 @@
 
 A version of the rules is named after the client build whose cards it has. The data is Blizzard's, published by
 HearthstoneJSON (api.hearthstonejson.com) for every build, and by HearthSim/hsdata with the tags HearthstoneJSON leaves
-out (which cards the Timewarps offer, and to whom). What `update` does:
+out (which cards the Timewarps offer, and to whom; the types a hero is banned with or needs; which minions take no Dark Gift). What `update` does:
 
 - engine/data/cards.json: each card takes the new name, texts, Tier, stats, costs, types, keywords and pools. A CardId
   is a position in the table and the networks were trained on those: new cards are appended, nothing is moved or
@@ -58,10 +58,18 @@ BODY = {"TAUNT", "DIVINE_SHIELD", "REBORN", "WINDFURY", "VENOMOUS", "STEALTH", "
         "DEATHRATTLE", "AVENGE", "BACON_RALLY"}
 SAID = ("name", "name_zh", "tier", "atk", "hp", "armor", "cost", "bg_cost", "races", "keywords", "text", "text_zh", "pools", "golden",
         "normal")
-# The Timewarps by the client's tags (`timewarp`): in the pool; for any player, whatever the lobby's types; also for
+# The Timewarps by the client's tags (`tagged`): in the pool; for any player, whatever the lobby's types; also for
 # players who are not in the type; the weight; needs a warband of four, or of three different types.
 TW_POOL, TW_FREE, TW_ANY, TW_WEIGHT, TW_FOUR, TW_MIXED = "4408", "4463", "4462", "4479", "4539", "5003"
-TW = ("tw_offered", "tw_types", "tw_free", "tw_any", "tw_weight", "tw_min_minions", "tw_mixed")
+# The type whose lobbies a hero is out of, and the types by the client's numbers.
+BANNED_WITH = "2703"
+# Minions no Dark Gift goes on.
+GIFTLESS = {"4785", "4955"}
+# Tavern spells no Discover of one to teach a minion offers.
+UNTAUGHT = "3391"
+NUMBERS = {"11": "UNDEAD", "14": "MURLOC", "15": "DEMON", "17": "MECHANICAL", "18": "ELEMENTAL", "20": "BEAST", "23": "PIRATE",
+           "24": "DRAGON", "43": "QUILBOAR", "92": "NAGA", "126": "ABERRATION"}
+TAGGED = ("tw_offered", "tw_types", "tw_free", "tw_any", "tw_weight", "tw_min_minions", "tw_mixed", "banned_with", "no_gift", "no_teach")
 KEYWORDS = r"(?:(?:Divine Shield|Taunt|Reborn|Windfury|Venomous|Stealth|Resilient|Magnetic)\b[,. ]*)+"
 PLAIN = ("Divine Shield", "Taunt", "Reborn", "Windfury", "Venomous", "Stealth", "Resilient", "Magnetic", ",", ".", " ")
 
@@ -140,7 +148,7 @@ def pools_of(c: dict, kind: str, was: list, never: list) -> list:
     offered = c["id"] not in never and not c.get("isBattlegroundsDuosExclusive")
     say = {"minion": offered and c.get("isBattlegroundsPoolMinion"),
            "spell": offered and c.get("isBattlegroundsPoolSpell"),
-           "timewarp": "timewarp" in c or c.get("battlegroundsTimewarpCard"),
+           "timewarp": c["id"] not in never and ("tw_offered" in c.get("said", {}) or c.get("battlegroundsTimewarpCard")),
            "hero": offered and kind == "hero" and c.get("battlegroundsHero")}
     # Trinkets and Tier 7 cards in play are the live rules' to say: kept as they are.
     return [p for p in was if p not in say or say[p]] + [p for p, on in say.items() if on and p not in was]
@@ -165,7 +173,9 @@ def derive(c: dict, zh: dict, ids: dict, was: dict, never: list) -> dict:
         row["bg_cost"] = int(own[1])
     if row["kind"] == "hero_power":
         row["no_cost"] = bool(c.get("hideCost"))  # the client shows none: it cannot be pressed
-    return row | c.get("timewarp", {})
+    if kind == "hero":
+        row["assoc"] = []
+    return row | {k: v for k, v in c.get("said", {}).items() if k != "tw_offered" or c["id"] not in never}
 
 
 def extra(c: dict, ids: dict, known: dict) -> dict:
@@ -192,10 +202,10 @@ def update(table: list[dict], en: dict, zh: dict, never: list) -> list[dict]:
         if c is None:
             out.append(r | {"pools": []})
             continue
-        new = {k: v for k, v in r.items() if k not in TW} | derive(c, zh[r["id"]], ids, r, never)
+        new = {k: v for k, v in r.items() if k not in TAGGED} | derive(c, zh[r["id"]], ids, r, never)
         if "bg_cost" in r and "This costs (" not in new["text"]:
             del new["bg_cost"]
-        for k in ("races", "keywords", "text", "text_zh"):  # another order, other spaces: no change
+        for k in ("assoc", "races", "keywords", "text", "text_zh"):  # another order, other spaces: no change
             if sorted(new[k]) == sorted(r[k]) if isinstance(new[k], list) else new[k].replace(" ", "") == r[k].replace(" ", ""):
                 new[k] = r[k]
         new["reachable"] = r["reachable"] or bool(new["pools"])
@@ -204,7 +214,7 @@ def update(table: list[dict], en: dict, zh: dict, never: list) -> list[dict]:
         out.append(new)
     for i, c in sorted(en.items(), key=lambda x: x[1]["dbfId"]):
         bg = c.get("set") == "BATTLEGROUNDS" or i.startswith(("BG", "TB_Bacon"))
-        now = c.get("isBattlegroundsPoolMinion") or c.get("isBattlegroundsPoolSpell") or "timewarp" in c or c.get("battlegroundsTimewarpCard")
+        now = c.get("isBattlegroundsPoolMinion") or c.get("isBattlegroundsPoolSpell") or "tw_offered" in c.get("said", {}) or c.get("battlegroundsTimewarpCard")
         if i in have or not bg or "type" not in c or kind_of(c) is None or c.get("battlegroundsSkinParentId") or not (c["dbfId"] > last or now):
             continue
         out.append(derive(c, zh.get(i, {}), ids, {}, never) | extra(c, ids, en))
@@ -292,28 +302,35 @@ def published() -> list[int]:
     return sorted({int(x) for x in re.findall(r"/v1/(\d+)/", fetch(API).decode())})
 
 
-def timewarp(xml: Path) -> dict[str, dict]:
-    """What the client's tags say of each card the Timewarps offer, in the table's terms."""
+def tagged(xml: Path) -> dict[str, dict]:
+    """What the client's tags say of each card the Timewarps offer, of the types a hero needs in the lobby or is banned
+    with, and of the minions without Dark Gifts, in the table's terms."""
     out = {}
     for _, e in ET.iterparse(xml):
         if e.tag != "Entity":
             continue
         tags = {t.get("enumID"): t for t in e.iterfind("Tag")}
+        named = (re.fullmatch("BACON_SUBSET_([A-Z]+?)S?", t.get("name") or "") for t in tags.values())
+        types = sorted({"MECH": "MECHANICAL", "QUILLBOAR": "QUILBOAR"}.get(m[1], m[1]) for m in named if m)
+        row = {}
         if TW_POOL in tags:
-            named = (re.fullmatch("BACON_SUBSET_([A-Z]+?)S?", t.get("name") or "") for t in tags.values())
-            types = sorted({"MECH": "MECHANICAL", "QUILLBOAR": "QUILBOAR"}.get(m[1], m[1]) for m in named if m)
             weight = int(tags[TW_WEIGHT].get("value")) if TW_WEIGHT in tags else 100  # in percent
             row = {"tw_offered": True, "tw_types": types, "tw_free": TW_FREE in tags, "tw_any": TW_ANY in tags, "tw_weight": weight if weight != 100 else 0,
                    "tw_min_minions": 4 * (TW_FOUR in tags), "tw_mixed": TW_MIXED in tags}
+        elif "HERO_POWER" in {t.get("name") for t in tags.values()} and (types or BANNED_WITH in tags):
+            row = {"assoc": types, "banned_with": [NUMBERS[tags[BANNED_WITH].get("value")]] if BANNED_WITH in tags else []}
+        row["no_gift"] = not GIFTLESS.isdisjoint(tags)
+        row["no_teach"] = UNTAUGHT in tags and tags["202"].get("value") == "42"  # a Tavern spell
+        if any(row.values()):
             out[e.get("CardID")] = {k: v for k, v in row.items() if v}
         e.clear()
     return out
 
 
 def client(build: int) -> tuple[dict, dict]:
-    """The English and the Chinese cards of a client build, by id; the English with what `timewarp` says."""
+    """The English and the Chinese cards of a client build, by id; the English with what `tagged` says."""
     def tags() -> dict:
-        p = CACHE / f"{build}.timewarp.json"
+        p = CACHE / f"{build}.tags.json"
         if not p.exists():
             p.parent.mkdir(parents=True, exist_ok=True)
             xml = CACHE / f"{build}.xml"
@@ -325,7 +342,7 @@ def client(build: int) -> tuple[dict, dict]:
                     if k + 1 == len(DEFS) * 3:
                         raise
                     time.sleep(5)
-            p.write_text(json.dumps(timewarp(xml)))
+            p.write_text(json.dumps(tagged(xml)))
             xml.unlink()
         return json.loads(p.read_text())
 
@@ -338,9 +355,10 @@ def client(build: int) -> tuple[dict, dict]:
             p.write_bytes(data)
         return {c["id"]: c for c in json.loads(p.read_text(encoding="utf-8"))}
     with ThreadPoolExecutor() as pool:
-        tw, en, zh = pool.submit(tags), *pool.map(one, ("enUS", "zhCN"))
-    for i, row in tw.result().items():
-        en[i]["timewarp"] = row
+        said, en, zh = pool.submit(tags), *pool.map(one, ("enUS", "zhCN"))
+    for i, row in said.result().items():
+        if i in en:
+            en[i]["said"] = row
     return en, zh
 
 

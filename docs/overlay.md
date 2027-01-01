@@ -81,4 +81,4 @@
 - **只留在本机的**：设置、钥匙、每局的完整记录（`games.sqlite`）、匿名化的日志、没有许可的攻略。**进社区的**：每局的匿名记录和决策轨迹、署了名和许可的攻略、赞（字段见 [protocol.md](protocol.md)）。英雄统计和攻略评级不传，各处用同一批社区对局自己算，浮窗再加上本机打过的对局。
 - 联网只有三处：社区节点（默认 https://bg.lihan3238.com，`config.DEFAULT_NODES`；`nodes` 写了就用它，写空表就不联网）、卡图（`cardart.py`，菜单里可关）、自动更新（`auto_update`）。
 - 用户定的：联网、上传、自动更新只在 `config.json` 里改，不放进右键菜单；上传默认开（`share_enabled`），第一次在空闲面板提示一次；`--share-preview` 打印将要上传的内容。
-- 改了 `trace.from_log` 的输出就加大 `trace.VERSION`：浮窗更新后会用存着的日志重新提取、重新上传。
+- 改了 `trace.from_log` 的输出，就照 [protocol.md](protocol.md) 的“决策轨迹”加一版，旧轨迹自动跟上。

@@ -52,12 +52,12 @@ def side_input(side: dict) -> dict:
             "player": {k: v for k, v in side.get("player", {}).items() if k in PLAYER_TAGS},
             "minions": [{k: m[k] for k in MINION_KEYS if k in m} for m in side.get("minions", [])],
             "loaded": [{k: m[k] for k in MINION_KEYS + ("power",) if k in m} for m in side.get("loaded", [])],
-            "hand": [{k: m[k] for k in MINION_KEYS + ("linked", "plays") if k in m} for m in side.get("hand", [])],
+            "hand": [{k: m[k] for k in MINION_KEYS + ("spell", "linked", "plays", "locked") if k in m} for m in side.get("hand", [])],
             "extras": side.get("extras", []), "secrets": side.get("secrets", []), "quests": side.get("quests", []),
             "deity": side.get("deity")}
 
 
-MINION_KEYS = ("card", "atk", "hp", "max_hp", "golden", "kw", "data", "parts", "ench", "ench_data", "ench_data2", "ench_n", "tier")
+MINION_KEYS = ("card", "atk", "hp", "max_hp", "golden", "kw", "data", "parts", "ench", "ench_data", "ench_data2", "ench_n", "echo", "tier")
 
 
 def spread(hist: list, cap: int | None) -> tuple | None:

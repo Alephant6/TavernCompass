@@ -67,6 +67,8 @@ pub enum TargetSpec {
     FriendlyNonGoldenMaxTier(u8),
     /// A friendly minion with a type, from that Tier or below, that can become Golden; not the source.
     FriendlyGildable(Races, u8),
+    /// A minion with a type that can become Golden, in the Tavern too; not the source.
+    AnyGildable(Races),
     /// A minion in the tavern.
     Tavern,
     /// A friendly minion whose Rally an effect can trigger (Sky-hatch Runaway).
@@ -271,6 +273,9 @@ pub struct Script {
     /// Start of Combat while this card is in hand (`me.eid` = hand id).
     pub hand_start_of_combat: Option<Fx>,
     pub start_of_turn: Option<Fx>,
+    /// The same, of the Hero Powers and the Reward that ask once all the minions have acted (the Gold of those came
+    /// before the question, 11 of 11 logged; a Dagger, a Darkmoon Prize and Timewarped Plaguelands ask first).
+    pub asks_last: Option<Fx>,
     pub end_of_turn: Option<Fx>,
     /// Activate (target, effect); the text says the cost (`CardDb::activate_cost`).
     pub activate: Option<(TargetSpec, FxT)>,
@@ -384,6 +389,7 @@ impl Script {
         on_sell: None,
         hand_start_of_combat: None,
         start_of_turn: None,
+        asks_last: None,
         end_of_turn: None,
         activate: None,
         persistent_event: None,

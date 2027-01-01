@@ -132,10 +132,19 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         }
                         _ => false,
                     };
-                    if hit {
+                    // Magnetized to a minion of all types it counts as played too, and brings what that gave it:
+                    // all twice, the host a third time (2 of 2; once in the other 330).
+                    let on = match e {
+                        Event::Magnetized { host, .. } if c.minion(*host).is_some_and(|m| m.races == Races::ALL) => Some(*host),
+                        _ => None,
+                    };
+                    for _ in 0..i32::from(hit) + i32::from(hit && on.is_some()) {
                         for t in c.friendly_where(me.side, |m| m.is(Races::MECH)) {
                             c.buff(t, me.num(0) * me.g(), me.num(1) * me.g());
                         }
+                    }
+                    if let Some(host) = on.filter(|_| hit) {
+                        c.buff(host, me.num(0) * me.g(), me.num(1) * me.g());
                     }
                 }),
                 listens: ev::PLAYED | ev::MAGNETIZED,
@@ -183,7 +192,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // Timewarped Sensei (37.2): at the end of your turn, cast Repair Job on adjacent Mechs
-        // (golden: twice each). Repair Job gives a minion +4/+8.
+        // (golden: twice each). Repair Job gives a minion +4/+8. You cast it on them: a Surging Sanctifier beside it
+        // casts Sanctify (5 of 5 turns' ends).
         (
             "BG34_Giant_209",
             Script {
@@ -191,7 +201,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     for t in c.neighbors(me.eid) {
                         if c.minion(t).is_some_and(|m| m.is(Races::MECH)) {
                             for _ in 0..me.g() {
-                                c.you_cast(me.side, cid("BG36_624"), 0, t, 0);
+                                c.you_cast_on(me.side, cid("BG36_624"), t);
                             }
                         }
                     }

@@ -37,7 +37,7 @@ fn crew_add(counter: i32, card: CardId) -> i32 {
 
 /// The mark a Ship puts on its Discover options (`Minion::gift_data`; they carry no Dark
 /// Gift) to recognise its pick when it reaches the hand.
-fn crew_mark(ship: EntityId) -> i32 {
+pub fn crew_mark(ship: EntityId) -> i32 {
     -(ship as i32)
 }
 

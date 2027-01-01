@@ -18,35 +18,6 @@ fn tsp(spec: TargetSpec, f: crate::script::FxT) -> Script {
     }
 }
 
-/// "Cast `n` random Tavern spells (targeting `source` if possible)".
-/// The same logic as `content/p3_batch_b.rs::cast_random_tavern_spells` (that function is private, so it is repeated
-/// here; Choose One takes a random mode).
-fn cast_random_tavern_spells(c: &mut Ctx, side: Side, source: EntityId, n: i32) {
-    let tier = c.tier(side);
-    for _ in 0..n.max(0) {
-        if source != 0 && c.find_any(source).is_none() {
-            break;
-        }
-        let Some(s) = c.random_spell(|d| d.tier <= tier) else {
-            break;
-        };
-        let spec = effect_target_spec(s).unwrap_or(TargetSpec::None);
-        let target = if spec == TargetSpec::None {
-            0
-        } else {
-            let opts = c.legal_targets(side, spec, source);
-            if source != 0 && opts.contains(&source) {
-                source
-            } else {
-                c.g.rng.pick(&opts).copied().unwrap_or(0)
-            }
-        };
-        let choose = script(s).is_some_and(|x| x.choose_one);
-        let opt = if choose { c.g.rng.below(2) as u8 } else { 0 };
-        c.you_cast(side, s, 0, target, opt);
-    }
-}
-
 /// "Power of X" Timewarp spell: make the named Hero Power the second one
 /// (`Casts When Bought`). The same as `hero_powers.rs::power_of()` (that function is private).
 fn power_of() -> Script {
@@ -151,7 +122,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG37_901",
             tsp(TargetSpec::FriendlyOrTavern, |c, me, t| {
                 let n = me.own(0);
-                cast_random_tavern_spells(c, me.side, t, n);
+                super::p3_batch_b::cast_random_tavern_spells(c, me.side, t, n);
             }),
         ),
         // Unholy Ritual: give an Undead "Deathrattle: Summon one 1/1 Skeleton." (37.2 server

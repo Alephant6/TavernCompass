@@ -78,21 +78,27 @@ pub(super) fn is_rat_king(card: CardId) -> bool {
 /// is never the one it had (7 logged games, 2026-12-24: a l h d k a h; k g k h d k i d h;
 /// c f a c f c a c; ...).
 fn rat_king_form(c: &mut Ctx, me: Me) {
-    let forms: Vec<CardId> = RAT_KING[1..]
-        .iter()
-        .map(|k| cid(k))
-        .filter(|f| *f != me.card && db().get(*f).assoc.intersects(c.g.lobby_races))
-        .collect();
-    let Some(&form) = c.g.rng.pick(&forms) else { return };
+    let form = another_form(c, me.card);
     if let Some(hp) = c.power_mut(me.side, me.card) {
         hp.card = form;
     }
 }
 
+fn another_form(c: &mut Ctx, now: CardId) -> CardId {
+    let forms: Vec<CardId> =
+        RAT_KING[1..].iter().map(|k| cid(k)).filter(|f| *f != now && db().get(*f).assoc.intersects(c.g.lobby_races)).collect();
+    c.g.rng.pick(&forms).copied().unwrap_or(now)
+}
+
+/// A Hero Power as a Discover shows it: the Rat King's in one of its forms (5 of 5 logged).
+pub fn as_offered(c: &mut Ctx, card: CardId) -> CardId {
+    if card == cid(RAT_KING[0]) { another_form(c, card) } else { card }
+}
+
 /// The Rat King: Discover a minion of the form's type.
-fn rat_king() -> Script {
+fn rat_king(card: &str) -> Script {
     Script {
-        on_attach: Some(rat_king_form),
+        on_attach: (card == RAT_KING[0]).then_some(rat_king_form),
         start_of_turn: Some(rat_king_form),
         ..active(TargetSpec::None, |c, me, _| {
             let (r, tier) = (db().get(me.card).assoc, c.tier(me.side));
@@ -117,7 +123,7 @@ fn two_from_above(c: &mut Ctx, side: Side) {
 }
 
 pub fn scripts() -> Vec<(&'static str, Script)> {
-    let mut v = RAT_KING.map(|k| (k, rat_king())).to_vec();
+    let mut v = RAT_KING.map(|k| (k, rat_king(k))).to_vec();
     v.extend(vec![
         // Xyrella: choose a minion in the Tavern; set its stats to 2 and add it to your hand.
         (
@@ -173,11 +179,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                             0
                         }
                     };
-                    c.sell_minion(side, i);
-                    let mut others = c.friendly(me.side);
-                    c.g.rng.shuffle(&mut others);
-                    for t in others.into_iter().take(1 + extra) {
-                        c.buff(t, a, h);
+                    let open = c.choices_open(side);
+                    c.sell_for(side, i, 0);
+                    let spit = crate::state::Rest::Spit { atk: a, hp: h, n: 1 + extra, gold: c.cfg().sell_value };
+                    if !c.wait(side, open, spit.clone()) {
+                        c.go_on(side, spit);
                     }
                 }),
                 hero_power_target: TargetSpec::Friendly,

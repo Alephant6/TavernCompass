@@ -855,6 +855,19 @@ class LogTest(Stores):
             self.assertEqual({g["id"] for g in me.guides()}, {g["id"] for g in a.guides()})
         self.assertEqual(sum("/items/" in x for x in peer.asks), 1)  # once is enough
 
+    def test_what_was_taken_out_of_a_log_is_not_counted(self):
+        """Games and traces that were wrong leave holes: a node that takes the log counts the others."""
+        def two_gone(path, data):
+            if path.startswith("/items/") and data:
+                return it.pack([it.line_id(x).hex().encode() if x in gone else x for x in it.unpack(data, "game")])
+            return data
+        a, b, all_games = self.store(), self.store(), games(6)
+        a.append("game", all_games)
+        gone, peer = all_games[:2], StorePeer(a)
+        peer.change = two_gone
+        sync.pull(b, peer)
+        self.assertEqual((len(lobbies(b)), b.totals()["games"]), (4, 4))
+
     def test_a_pull_out_of_time_goes_on_the_next_time(self):
         class Slow(StorePeer):
             def spent(self):
@@ -1507,9 +1520,9 @@ class OverlaySyncTest(unittest.TestCase):
             self.assertEqual((games.unshared(), commons.unsent("http://node.test")), ([], {}))
             self.assertEqual({it.read(x)["lobby"] for x in node.lines("trace")}, lobbies(node))  # each with its decision trace
             self.assertEqual(list(share.unshared_traces(games, d / LOGS_DIR, 0)), [])  # the log is done with
-            (d / LOGS_DIR / "older.log.gz").write_bytes(gzip.compress(kept, 1))  # as overlays up to 20261225.0858 kept it
-            (path, found), = share.unshared_traces(games, d / LOGS_DIR, 0)
-            self.assertEqual((path.name, {lobby for lobby, _ in found}), ("older.log.gz", lobbies(node)))
+            with unittest.mock.patch.object(share.trace, "REREAD", share.trace.VERSION + 1):  # until an update reads it better
+                (path, found), = share.unshared_traces(games, d / LOGS_DIR, 0)
+            self.assertEqual((path.name, {lobby for lobby, _ in found}), ("kept.log.xz", lobbies(node)))
             self.assertEqual(list(commons.lines("trace")), [])  # only the trainer's: not kept here too
             self.assertEqual([p.name for p in (d / "社区").glob("*.txt")], [node.guides()[0]["id"] + ".txt"])
             self.assertIn("社区统计 2 局", (d / "community_stats.json").read_text(encoding="utf-8"))

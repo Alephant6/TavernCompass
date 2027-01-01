@@ -358,11 +358,23 @@ impl RulesConfig {
     }
 }
 
+/// What grows all game, or counts up to one prize. None of these in 569 options of 222 logged Discovers, where
+/// each of the others came 7 times on average; Sir Finley, at the start of the game, is offered them.
 fn hero_power_discover_excluded() -> Vec<String> {
     [
-        "TB_BaconShop_HP_001",
-        "BG21_HERO_000p",
-        "TB_BaconShop_HP_056",
+        "TB_BaconShop_HP_001",   // Edwin VanCleef
+        "BG21_HERO_000p",        // Cariel Roame
+        "BG20_HERO_102p",        // Overlord Saurfang
+        "BG22_HERO_305p",        // Onyxia
+        "BG23_HERO_201p",        // Ozumat
+        "BG33_HERO_001p_ALT",    // Loh
+        "TB_BaconShop_HP_037a",  // Queen Wagtoggle
+        "TB_BaconShop_HP_048",   // Dinotamer Brann
+        "TB_BaconShop_HP_065",   // Aranna Starseeker
+        "TB_BaconShop_HP_074",   // Captain Eudora
+        "TB_BaconShop_HP_076",   // Skycap'n Kragg
+        "TB_BaconShop_HP_087",   // Ragnaros
+        "TB_BaconShop_HP_104",   // C'Thun
     ]
     .map(String::from)
     .to_vec()

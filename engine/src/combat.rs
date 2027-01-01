@@ -10,6 +10,7 @@
 use crate::engine::{Ctx, Game};
 use crate::event::Event;
 use crate::script::{Me, flag, script};
+use crate::state::Item;
 use crate::state::Minion;
 use crate::types::{EntityId, Kw, PlayerId, Side};
 
@@ -62,7 +63,9 @@ fn prepare(mut board: Vec<Minion>) -> Vec<Minion> {
 }
 
 impl Game {
-    /// Simulate one combat. `b = None` means a ghost with the given board and tier.
+    /// Simulate one combat. `b = None` means a ghost with the given board and tier: the dead player's
+    /// (`ghost_player`), who fights with all but the Hero Power: trinkets, Rewards, what their Blood Gems, Beasts...
+    /// have for the game (288 real ghost fights: log loss 0.07; without any of it 0.18, five ends never simulated).
     /// Persistent effects (hand cards, permanent buffs, counters) are applied to the real
     /// players; board changes stay in the combat copies.
     pub fn simulate_combat(
@@ -77,20 +80,33 @@ impl Game {
             (None, Some((bd, t))) => (prepare(bd), t),
             (None, None) => (vec![], 1),
         };
-        let mut ctx = Ctx::new(self, [board_a, board_b], [Some(a), b], true);
+        let dead = self.ghost_player.take_if(|_| b.is_none());
+        let powers = dead.map(|g| {
+            let pl = &mut self.players[g];
+            pl.board.clone_from(&board_b); // what it gains for good stays on it
+            std::mem::take(&mut pl.powers)
+        });
+        let mut ctx = Ctx::new(self, [board_a, board_b], [Some(a), b.or(dead)], true);
         ctx.frame();
         ctx.cs[0].tier = ctx.g.players[a].tier;
         ctx.cs[1].tier = match b {
             Some(pb) => ctx.g.players[pb].tier,
             None => ghost_tier,
         };
-        if b.is_none() {
-            ctx.ghost_of[1] = ctx.g.ghost_player.take();
-        }
         ctx.first = first_attacker(&mut ctx);
         let out = run(&mut ctx);
         let frames = std::mem::take(&mut ctx.frames);
         drop(ctx);
+        if let (Some(g), Some(powers)) = (dead, powers) {
+            let pl = &mut self.players[g];
+            pl.powers = powers;
+            pl.last_board = pl.board.clone();
+            for h in std::mem::take(&mut pl.hand) {
+                if let Item::Minion(m) = &h.item {
+                    self.pool.return_minion(m);
+                }
+            }
+        }
         self.last_frames = frames;
         self.log(|| {
             format!(
@@ -118,6 +134,7 @@ impl Game {
             p.stats.won_last = won;
             p.stats.lost_last = lost;
             p.stats.tied_last = !won && !lost;
+            p.stats.beaten = lost || p.stats.beaten && !won;
             p.stats.last_damage = (won as i32 - lost as i32) * dmg;
             p.stats.streak = match (won, lost) {
                 (true, _) => p.stats.streak.max(0) + 1,
@@ -164,12 +181,22 @@ impl Game {
 }
 
 fn run(ctx: &mut Ctx) -> CombatOutcome {
+    // "Once you have space" comes after every Start of Combat effect, the minions' included, though there was space
+    // (Drek'Thar's copy after a Boom Box, Tavish's shot after the other side's Humming Bird).
+    ctx.opening = true;
     start_of_combat(ctx);
+    ctx.opening = false;
     ctx.flush_waiting();
     ctx.frame();
     // Counted again: what Start of Combat summoned or killed decides too. In 1263 real fights the side with
     // fewer minions before it attacked first 32 times, with fewer after it once (a minion we could not see).
-    ctx.first = first_attacker(ctx);
+    // After Illidan's Wingmen it is the other side's turn, whoever has more (12 of 12), and even when they found
+    // nobody to attack.
+    ctx.first = match [ctx.cs[0].struck, ctx.cs[1].struck] {
+        [true, false] => 1,
+        [false, true] => 0,
+        _ => first_attacker(ctx),
+    };
     let mut side = ctx.first;
     let mut attacks = 0u32;
     let mut truncated = false;
@@ -219,6 +246,12 @@ fn run(ctx: &mut Ctx) -> CombatOutcome {
             break;
         }
         side = 1 - side;
+    }
+    for s in 0..2 {
+        if let Some(p) = ctx.owner[s] {
+            let left = &ctx.boards[s];
+            ctx.g.players[p].board.iter_mut().for_each(|m| m.lived = left.iter().any(|x| x.eid == m.eid));
+        }
     }
     // A safety limit cutting resolution short makes the result unreliable.
     truncated |= ctx.truncated;
@@ -460,14 +493,24 @@ fn attack_count(m: &Minion) -> u32 {
     }
 }
 
-/// One attacker's turn: 1 attack, 2 with Windfury, 4 with Mega-Windfury (Windfury gained during the
-/// turn adds its attacks; losing it doesn't remove any; each attack picks a new target). Returns
-/// the number of attacks made.
+/// One attacker's turn.
 fn attack_turn(ctx: &mut Ctx, side: Side, attacker: EntityId) -> u32 {
+    if ctx.minion(attacker).is_some() {
+        ctx.cs[side].last_attacker = attacker;
+    }
+    let made = strikes(ctx, side, attacker, |ctx| pick_target(ctx, 1 - side));
+    if let Some(m) = ctx.minion_mut(attacker) {
+        m.attacked = true;
+    }
+    made
+}
+
+/// 1 attack, 2 with Windfury, 4 with Mega-Windfury (Windfury gained meanwhile adds its attacks; losing it doesn't
+/// remove any; `aim` picks each one's target). Returns the number of attacks made.
+fn strikes(ctx: &mut Ctx, side: Side, attacker: EntityId, aim: impl Fn(&mut Ctx) -> Option<EntityId>) -> u32 {
     let Some(mut n) = ctx.minion(attacker).map(attack_count) else {
         return 0;
     };
-    ctx.cs[side].last_attacker = attacker;
     let mut k = 0;
     let mut made = 0;
     while k < n {
@@ -475,7 +518,7 @@ fn attack_turn(ctx: &mut Ctx, side: Side, attacker: EntityId) -> u32 {
         if !ctx.minion(attacker).is_some_and(|m| m.alive() && m.atk > 0) {
             break;
         }
-        let Some(target) = pick_target(ctx, 1 - side) else {
+        let Some(target) = aim(ctx) else {
             break;
         };
         do_attack(ctx, side, attacker, target);
@@ -488,13 +531,10 @@ fn attack_turn(ctx: &mut Ctx, side: Side, attacker: EntityId) -> u32 {
             n = n.max(attack_count(m));
         }
     }
-    if let Some(m) = ctx.minion_mut(attacker) {
-        m.attacked = true;
-    }
     made
 }
 
-/// "Attack immediately" (Start of Combat effects): a single attack outside the rotation.
+/// "Attack immediately": outside the rotation, twice with Windfury (Illidan's Wingmen, 8 of 8 that lived).
 pub fn attack_now(ctx: &mut Ctx, side: Side, attacker: EntityId) {
     let Some(card) = ctx
         .minion(attacker)
@@ -504,10 +544,15 @@ pub fn attack_now(ctx: &mut Ctx, side: Side, attacker: EntityId) {
         return;
     };
     ctx.guard(crate::guard::Site::AttackNow, u32::from(card.0));
-    if let Some(target) = pick_target(ctx, 1 - side) {
-        do_attack(ctx, side, attacker, target);
-        ctx.resolve_deaths();
-    }
+    strikes(ctx, side, attacker, |ctx| pick_target(ctx, 1 - side));
+}
+
+/// Tavish fires a minion at a random enemy minion, past Taunts.
+pub fn fire(ctx: &mut Ctx, side: Side, attacker: EntityId) {
+    strikes(ctx, side, attacker, |ctx| {
+        let foes: Vec<EntityId> = ctx.boards[1 - side].iter().filter(|m| m.alive()).map(|m| m.eid).collect();
+        ctx.g.rng.pick(&foes).copied()
+    });
 }
 
 /// Resolve one attack: Stealth drops, Rally and "whenever attacks" triggers fire, then both

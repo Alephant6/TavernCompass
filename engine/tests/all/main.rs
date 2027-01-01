@@ -23,6 +23,7 @@ mod p3_systems;
 mod patch_3702;
 mod permanent;
 mod persistence;
+mod real_games;
 mod recruit_batches;
 mod reseed;
 mod s_tier_engines;

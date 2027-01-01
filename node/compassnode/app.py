@@ -314,7 +314,6 @@ def api_announce(request: Request, body: Json):
 
 
 @app.get(update.MIRROR + "{name}")
-@app.get("/api/v2/release/{name}", include_in_schema=False)  # all that overlays up to 20261227.1138 know (docs/release.md)
 def api_release(name: str, request: Request):
     """The overlay's newest release, mirrored (release.py): latest.json and the zips it names (their
     names carry the version, so they never change). An overlay that asks for latest.json says its own

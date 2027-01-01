@@ -175,11 +175,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG36_880",
             Script {
                 spell: Some(|c, me, t| {
-                    for _ in 0..me.num(0) {
-                        if let Some(kw) = c.consume_random(me.side, t, 1) {
-                            c.give_kw(t, bonus_keywords(kw));
-                        }
-                    }
+                    // Both at once: their stats are one gain (a Timewarped Whelp Smuggler answered once).
+                    let kw = c.consume_randoms(me.side, t, me.num(0));
+                    c.give_kw(t, bonus_keywords(kw));
                 }),
                 spell_target: TargetSpec::FriendlyRace(Races::DEMON),
                 flags: flag::NEEDS_TAVERN_MINION,
@@ -211,7 +209,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG28_607",
             Script {
-                spell: Some(|c, me, t| consume_n(c, me.side, t, me.num(0) as usize, 1)),
+                spell: Some(|c, me, t| {
+                    c.consume_randoms(me.side, t, me.num(0));
+                }),
                 spell_target: TargetSpec::FriendlyRace(Races::DEMON),
                 flags: flag::NEEDS_TAVERN_MINION,
                 ..E
@@ -453,20 +453,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
     ]
 }
 
-/// Keywords that transfer as "Bonus Keywords".
+/// The Bonus Keywords among `kw`: what a consumed minion passes on.
 pub fn bonus_keywords(kw: Kw) -> Kw {
-    let mut out = Kw::NONE;
-    for k in [
-        Kw::TAUNT,
-        Kw::DIVINE_SHIELD,
-        Kw::WINDFURY,
-        Kw::REBORN,
-        Kw::VENOMOUS,
-        Kw::STEALTH,
-    ] {
-        if kw.has(k) {
-            out.set(k);
-        }
-    }
-    out
+    Kw::BONUS.into_iter().filter(|k| kw.has(*k)).fold(Kw::NONE, |out, k| Kw(out.0 | k.0))
 }

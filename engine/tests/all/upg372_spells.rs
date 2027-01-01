@@ -225,9 +225,11 @@ fn tumultuous_growth_casts_random_tavern_spells() {
     let target = board(&mut g, &["BGS_115t"])[0];
     let before = g.players[0].stats.tavern_spells_cast;
     cast(&mut g, "BG37_901", target);
-    // 1 for the card itself + the 2 random Tavern spells of its text (at least 1 can draw a Tier<=1 spell).
-    let after = g.players[0].stats.tavern_spells_cast;
-    assert!(after >= before + 2, "own + random casts: {before} -> {after}");
+    // One of them may ask, and has the rest wait.
+    while !g.players[0].pending.is_empty() {
+        g.apply(0, Action::Choose(0)).unwrap();
+    }
+    assert_eq!(g.players[0].stats.tavern_spells_cast, before + 3, "the card itself and the 2 random spells of its text");
 }
 
 #[test]

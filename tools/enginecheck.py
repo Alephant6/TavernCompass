@@ -3,26 +3,35 @@
 
   python3 tools/enginecheck.py [TRACE.json | LOG(.gz) ...] [--rules VERSION]     (default: all of tcai.games)
 Each game is checked under the version of the rules it was played by; one of a version the engine does not
-know (tools/patch.py) or of an old trace format that lacks something is left out.
+know (tools/patch.py) is left out.
 Four things a unit test of one card cannot see:
   fights   how often the likeliest result was right, and how far the damage was off;
-  growth   what a fight left on my warband for good (next turn's stats less this fight's), minion by
-           minion, against the nearest of the engine's 200 fights of the same two boards;
+  growth   what a fight left on my warband for good and what the next turn's start gave it (next turn's stats less
+           this fight's), minion by minion, against the nearest of the engine's 200 fights of the same two boards;
   actions  the stats each buy, play, power or activation added, to the point: where chance has a part, against
            the nearest of 256 outcomes, and more until one is it (a Discover's rest counts with its "choose");
+           not of games whose log does not tell all the player did ("lacks" has "plays");
   life     the hero's Health and Armor each of them cost or gave (cards paid with Health, rewinds).
 Then the fights and the cards that are furthest off. A gap is a lead, not a verdict: fights are random,
-and a trace does not hold everything (what a Timewarped Grave Robber destroyed, say).
-Of 57345 actions of 334 games 99 are not as the engine has it (2026-12-30), looked at and left; more than these is new:
-  29 choices   the trace is of a version that does not say what opened the choice (4a42dbe7, 71e9e8aa, dde03f2b, ...), or the clock
-               ran out and the game chose, with all it did besides (42cee85f, 893d09a5);
-  the ends     a Polarizing Beatboxer's own number holds what it took in by Magnetize (4f8dc71d); not explained: 5cf7d04f turn 10,
-               cbb45dec turn 12, d34e3702 turn 14, 9be487e7 turn 17, 9e4772da turns 5 and 7;
-  chance       a Titanic Growth with Balinda has more outcomes than are drawn;
-  one game     each, not explained: 619d93a7, bbb03555 (Undead), a4f5468c (its Sanctify), ca697a3f turn 9 (a sale).
-Looked at and left, growth: c3ad9394 turn 7, +10/+10 that no fight gave: Incubation doubled its minion as the next turn began; the same
-of what chance gives then: 6f017114 (a Timewarped Acolyte's Wheel of Yogg-Saron), 9cf35f71 turn 13 (Puzzle Box). daa6417a turn 12: a
-Brood of Nozdormu waited for the fight, which that trace does not say. 6ddcfb73 turn 10: a Soul Swap's Attack went.
+and a trace does not hold everything.
+Looked at and left, 2027-01-01, 578 games; whatever is not here is new.
+Of 114013 actions 12:
+  chance       9 Tumultuous Growths, whose spells have more outcomes than are drawn: with Balinda, a Surging Sanctifier or a
+               Gatekeeper Amalgam, which cast again (19cff559, efe040af, d911adb0 twice, 987f57e2, 96257efa, cbb45dec, 7b1ca99c,
+               e65f13b4);
+  not in the state  4b91e384 turn 8: a card that waited for a place in the full hand; 91b56b6e turn 6: whether the Prize Winner
+               lived through its fight (new recordings tell it);
+  the game     c5f1c773 turn 9: an Easterly Winds due while a choice was open never came; two others did.
+Growth of 6439 fights, 7, all chance that 200 fights seldom give: The Last One (5afb0da8 turns 13 and 14), the Crypt Pest (de7cda24
+turn 13), a Puzzle Box's spell (5a766024 turn 11, 3c69316d turn 6), a Wheel of Yogg-Saron (970fcc1c turn 6), a Wild Growth's choice
+as the turn begins (de7cda24 turn 11).
+Of 7028 fights 18 had a result or a damage that none of the engine's 20000 had:
+  12  the opponent had Y'Shaarj's power, and an old trace does not tell whether it was used (new ones do);
+  1   its Choral Mrrrglr takes the stats of a hand we never see (06768f7d turn 5);
+  1   its Timewarped Graverobber gives back a minion we never saw (ea5c3978 turn 6);
+  4   not explained: a loss the engine always wins, the only one against two Stitched Salvagers side by side (f038739a turn 10), and
+      the damage of three losses, one off (0fcb225f turn 4: 3 for 4 or 5; 06768f7d turn 7: 9 for 8 or 10; cdce8782 turn 9: 11 for
+      10 or 13).
 Needs sim/ and tools/complab built (cargo build --release).
 """
 from __future__ import annotations
@@ -44,12 +53,9 @@ from taverncompass import cards, trace  # noqa: E402
 from taverncompass.sim import Simulator  # noqa: E402
 from tcai import games  # noqa: E402
 
+BATCH = 8  # decisions asked for at once: one whose outcome chance hides takes seven seconds, and an answer has a minute
 RESULT = {"W": "win", "L": "loss", "T": "tie"}
-# Given as the next turn starts, not by the fight: Time Management, Winner's Bread, Friendly Bounty, and Peggy
-# Sturdybone for the cards that come then.
-LATER = {"BG31_881te3", "BG36_883e2", "BG31_886te", "BG25_032e"}
 HURT = {"BG37_007": (1, 2), "BG37_007_G": (2, 4)}  # grows by each damage to the hero, the lost fight's too
-DAWN = "BG37_HERO_301p"  # its cards unlock as a turn starts
 
 
 @functools.cache
@@ -66,18 +72,38 @@ def total(board: list[dict]) -> int:
     return sum(m["atk"] + m["hp"] for m in board)
 
 
-def later(m: dict) -> list:
-    """Its enchantments of LATER with their numbers."""
-    each = zip(m.get("ench") or [], m.get("ench_data") or [], m.get("ench_data2") or [])
-    return sorted(x for x in each if x[0] in LATER)
-
-
 def kept(fights: list, real: int) -> tuple[int, int, float]:
     """Of the growth the fights gave, the one nearest the real sum; and the mean sum of all."""
     if not fights:
         return 0, 0, 0
     a, h, _ = min(fights, key=lambda x: abs(x[0] + x[1] - real))
     return a, h, sum((x + y) * n for x, y, n in fights) / sum(n for *_, n in fights)
+
+
+def came(states: list[dict], decisions: list[dict]) -> list[list[int]]:
+    """When each minion came, for every state: as the warband stood when the turn began, then one after another.
+    Blood Gems on all of them go round in this order, which the state does not tell."""
+    out, old, turn, top = [], [], None, 0
+    for k, s in enumerate(states):
+        board = [(m["card"], m["atk"], m["hp"]) for m in s["me"]["minions"]]
+        if s["turn"] != turn:
+            turn, top, ranks = s["turn"], len(board), list(range(len(board)))
+        else:
+            act = decisions[k - 1]["a"]
+            ranks, left = [None] * len(board), list(old)
+            new = act.get("pos") if act["k"] == "play" and len(board) > len(old) else None
+            for same in (lambda x, y: x == y, lambda x, y: x[0] == y[0]):  # itself, or with other stats
+                for i, m in enumerate(board):
+                    hit = ranks[i] is None and i != new and next((x for x in left if same(x[0], m)), None)
+                    if hit:
+                        ranks[i] = hit[1]
+                        left.remove(hit)
+            for i, r in enumerate(ranks):
+                if r is None:
+                    ranks[i], top = top, top + 1
+        old = list(zip(board, ranks))
+        out.append(ranks)
+    return out
 
 
 def check(game: games.Game) -> dict[str, list]:
@@ -101,38 +127,40 @@ def check(game: games.Game) -> dict[str, list]:
             out["fights"].append((r[RESULT[c["result"]]] / r["n"], off))
         after = first.get(turn + 1)
         same = after and [m["card"] for m in mine["minions"]] == [m["card"] for m in after["me"]["minions"]]
-        if same and DAWN not in mine["powers"]:
-            meet.append({"turn": turn, "side": mine, "opps": [theirs]})
+        if same:
+            meet.append({"turn": turn, "tribes": t["tribes"], "side": mine, "opps": [theirs]})
             asked.append((turn, mine["minions"], after["me"]["minions"], c.get("taken") or 0))
     for (turn, a, b, taken), r in zip(asked, complab.send({"meet": meet, "fights": 200, "threads": 1}, rules=rules) if meet else []):
         rows = []
         for x, y, g in zip(a, b, r["gains"]):
-            if later(x) == later(y):
-                atk, hp = (y[k] - x[k] - taken * n for k, n in zip(("atk", "hp"), HURT.get(x["card"], (0, 0))))
-                rows.append((base(x["card"]), atk, hp, *kept(g, atk + hp)))
+            atk, hp = (y[k] - x[k] - taken * n for k, n in zip(("atk", "hp"), HURT.get(x["card"], (0, 0))))
+            rows.append((base(x["card"]), atk, hp, *kept(g, atk + hp)))
         out["growth"].append((lobby, turn, rows))
-    items, meta, real, void = [], [], [], trace.void(t)
+    items, meta, paid, void = [], [], [], trace.void(t)
     fought = {c["t"]: c["sides"][0]["minions"] for c in t["combats"] if c.get("sides")}
+    for s, ranks in zip(states, came(states, t["decisions"])):
+        s["me"] = {**s["me"], "came": ranks}
     for k, (s, d) in enumerate(zip(states, t["decisions"])):
         a, nxt = d["a"], states[k + 1] if k + 1 < len(states) else None
         if a["k"] == "end":
             then = fought.get(s["turn"])
         else:
             then = nxt["me"]["minions"] if nxt and nxt["turn"] == s["turn"] else None
-        if t["conceded"] or a["k"] == "move" or then is None or k in void:
+        if t["conceded"] or "plays" in t["lacks"] or a["k"] == "move" or then is None or k in void:
             continue
         zone = {"play": s["hand"], "activate": s["me"]["minions"]}.get(a["k"], [])
         card = zone[a["i"]].get("card") if a.get("i") is not None and a["i"] < len(zone) else a.get("card")
         items.append({"state": s, "action": a, "size": len(then), "real": total(then)})
-        meta.append((lobby, s["turn"], a["k"], base(card or ""), total(then) - total(s["me"]["minions"])))
-        real.append(life(nxt["me"]) - life(s["me"]) if a["k"] != "end" else None)
-    for m, hurt, i, r in zip(meta, real, items, sim.ask({"replay": items, "seed": 1, "audit": True}) if items else []):
+        meta.append((lobby, s["turn"], a["k"], base(card or "")))
+        paid.append(life(nxt["me"]) - life(s["me"]) if a["k"] != "end" else None)
+    told = [r for k in range(0, len(items), BATCH) for r in sim.ask({"replay": items[k:k + BATCH], "seed": 1, "audit": True})]
+    for m, hurt, i, r in zip(meta, paid, items, told):
         if r["got"]:
-            ends = [g[0] - r["was"] for g in r["got"]]
-            out["actions"].append((*m, min(ends, key=lambda x: abs(x - m[4])), statistics.mean(ends)))
+            real, ends = i["real"] - r["was"], [g[0] - r["was"] for g in r["got"]]
+            out["actions"].append((*m, real, min(ends, key=lambda x: abs(x - real)), statistics.mean(ends)))
             if hurt is not None:
                 had = life(i["state"]["me"])
-                out["life"].append((*m[:4], hurt, min((g[1] - had for g in r["got"]), key=lambda x: abs(x - hurt))))
+                out["life"].append((*m, hurt, min((g[1] - had for g in r["got"]), key=lambda x: abs(x - hurt))))
     sim.close()
     return out
 
@@ -153,11 +181,10 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("sources", nargs="*", type=Path)
     ap.add_argument("--rules", help="only the games of this version")
-    ap.add_argument("--old", action="store_true", help="also games traced before today's format, which lack what is read since")
     ap.add_argument("--jobs", type=int, default=8)
     ap.add_argument("--show", type=int, default=12, help="how many of the worst to print")
     args = ap.parse_args()
-    found = [g for g in games.load(args.sources or None, args.rules) if (g.rules is not None if args.old else g.today)]
+    found = [g for g in games.load(args.sources or None, args.rules) if g.rules is not None]
     with ProcessPoolExecutor(args.jobs) as pool:
         parts = list(pool.map(check, found))
     fights, growth, actions, lives = ([r for p in parts for r in p[k]] for k in ("fights", "growth", "actions", "life"))

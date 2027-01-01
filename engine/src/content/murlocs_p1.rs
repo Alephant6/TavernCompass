@@ -217,14 +217,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // Magicfin Apprentice: Battlecry: cast the taught spell. Played: on the target the
-        // player chooses, never itself. Triggered by an effect: on itself if it can be
-        // targeted, else a random legal target.
+        // player chooses, never itself. Triggered by an effect: on a random legal target each time (a Young
+        // Murk-Eye's with Brann: one Defender's Rites on the Murk-Eye, one in the Tavern).
         (
             APPRENTICE,
             Script {
                 // The player chooses the target when the spell has one (asked for by
                 // `Ctx::battlecry_spec`); a Choose One spell takes a random option. Triggered
-                // by an effect (no chosen target): itself if it can be targeted, else random.
+                // by an effect (no chosen target): random.
                 battlecry: Some(|c, me, t| {
                     let Some(n) = c.minion(me.eid).map(|m| m.counter).filter(|n| *n > 0) else {
                         return;
@@ -242,9 +242,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     } else {
                         let opts = c.legal_targets(me.side, spec, 0);
-                        if opts.contains(&me.eid) {
-                            me.eid
-                        } else if let Some(&t) = c.g.rng.pick(&opts) {
+                        if let Some(&t) = c.g.rng.pick(&opts) {
                             t
                         } else {
                             return;

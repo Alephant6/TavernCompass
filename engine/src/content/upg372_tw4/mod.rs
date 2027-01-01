@@ -49,6 +49,8 @@ pub fn scrolls(c: &mut Ctx, side: Side) {
                 h.hid = m.eid;
             }
             (h.item, h.evolves) = (item, true);
+            let hid = h.hid;
+            c.emit(Event::CardAdded { side, hid }); // a new card in the hand (the one logged: Peggy Sturdybone gave for it)
         }
     }
 }

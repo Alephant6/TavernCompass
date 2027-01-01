@@ -74,7 +74,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "TB_BaconShop_HP_106",
             Script {
                 // On the game's Turns 4, 8... (`period_turn`), also when gained later.
-                start_of_turn: Some(|c, me| {
+                asks_last: Some(|c, me| {
                     if c.period_turn(me.side, me.card, me.num(0)) {
                         let tier = prize_tier_for_turn(c.g.turn);
                         discover_prize(c, me.side, me.card, tier);

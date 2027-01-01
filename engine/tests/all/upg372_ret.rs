@@ -949,55 +949,24 @@ fn deepwater_clan_buffs_the_target_and_your_murlocs() {
     );
 }
 
-#[test]
-fn free_travel_winner_completes_the_survive_mission() {
+/// The Triple Rewards a Winner brings after a fight against `foes`, and after one more turn.
+fn prizes(card: &str, foes: &[&str]) -> [usize; 2] {
     let mut g = game(540);
-    set_board(&mut g, 0, &["BG30_103"]);
-    // Combat: Start of Combat marks it as "in the fight".
-    {
-        let mut c = combat_ctx(&mut g);
-        let e = c.boards[0][0].eid;
-        c.run_board_hook(0, |s| s.start_of_combat, 1, "SoC");
-        assert_eq!(c.minion(e).unwrap().counter, 1);
-    }
-    // Alive: the mark is written back to the real warband.
-    assert_eq!(g.players[0].board[0].counter, 1);
-    g.with_recruit(0, |c| {
-        c.run_board_hook(0, |s| s.start_of_turn, 1, "start of turn")
-    });
-    assert_eq!(
-        hand_count(&g, 0, "TB_BaconShop_Triples_01"),
-        1,
-        "Mission reward"
-    );
-    // A completed Mission does not reward again.
-    g.with_recruit(0, |c| {
-        c.run_board_hook(0, |s| s.start_of_turn, 1, "start of turn")
-    });
-    assert_eq!(hand_count(&g, 0, "TB_BaconShop_Triples_01"), 1);
-
-    // Golden: "get 2 Triple Rewards".
-    let mut g = game(541);
-    set_board(&mut g, 0, &["BG30_103_G"]);
-    {
-        let mut c = combat_ctx(&mut g);
-        c.run_board_hook(0, |s| s.start_of_combat, 1, "SoC");
-    }
-    g.with_recruit(0, |c| {
-        c.run_board_hook(0, |s| s.start_of_turn, 1, "start of turn")
-    });
-    assert_eq!(hand_count(&g, 0, "TB_BaconShop_Triples_01"), 2);
+    set_board(&mut g, 0, &[card]);
+    set_board(&mut g, 1, foes);
+    let _ = g.simulate_combat(0, Some(1), None);
+    [0; 2].map(|_| {
+        g.with_recruit(0, |c| c.run_board_hook(0, |s| s.start_of_turn, 1, "start of turn"));
+        hand_count(&g, 0, "TB_BaconShop_Triples_01")
+    })
 }
 
 #[test]
-fn free_travel_winner_needs_a_combat() {
-    let mut g = game(542);
-    set_board(&mut g, 0, &["BG30_103"]);
-    // A minion that never fought (no Start of Combat) does not count as "survives combat".
-    g.with_recruit(0, |c| {
-        c.run_board_hook(0, |s| s.start_of_turn, 1, "start of turn")
-    });
-    assert_eq!(hand_count(&g, 0, "TB_BaconShop_Triples_01"), 0);
+fn a_winner_gives_its_prize_once_it_is_there_as_a_fight_ends() {
+    assert_eq!(prizes("BG30_103", &[]), [1, 1], "a Mission is done once");
+    assert_eq!(prizes("BG30_103_G", &[]), [2, 2]);
+    assert_eq!(prizes("BG30_103", &["BG35_143_G", "BG35_143_G"]), [0, 0], "it fought and died");
+    assert_eq!(prizes("BG34_Giant_039", &[]), [1, 1], "one prize for one fight");
 }
 
 #[test]

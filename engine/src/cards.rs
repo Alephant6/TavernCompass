@@ -175,6 +175,12 @@ pub struct CardDef {
     /// Only in lobbies with one of these types (hsdata tag 4757: the Aberration subset of
     /// spells, trinkets and heroes). NONE = no requirement.
     pub lobby_req: Races,
+    /// A hero out of every lobby with this type (client tag 2703).
+    pub banned_with: Races,
+    /// A minion no Dark Gift goes on (client tags 4785 and 4955).
+    pub no_gift: bool,
+    /// A Tavern spell no Discover of one to teach offers (client tag 3391; 245 such Discovers logged).
+    pub no_teach: bool,
     pub kw: Kw,
     pub mech: Mech,
     pub golden: Option<CardId>,
@@ -284,6 +290,12 @@ struct RawCard {
     assoc: Vec<String>,
     #[serde(default)]
     lobby_req: Vec<String>,
+    #[serde(default)]
+    banned_with: Vec<String>,
+    #[serde(default)]
+    no_gift: bool,
+    #[serde(default)]
+    no_teach: bool,
     keywords: Vec<String>,
     golden: String,
     normal: String,
@@ -437,6 +449,9 @@ impl CardDb {
                         .lobby_req
                         .iter()
                         .fold(Races::NONE, |a, r| a.union(Races::from_name(r))),
+                    no_gift: c.no_gift,
+                    no_teach: c.no_teach,
+                    banned_with: c.banned_with.iter().fold(Races::NONE, |a, r| a.union(Races::from_name(r))),
                     kw,
                     mech,
                     golden: lookup(&c.golden),

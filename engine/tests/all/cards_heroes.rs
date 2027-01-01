@@ -479,7 +479,7 @@ fn ethereal_evidence_fixes_typed_reward_data_at_offer_and_keeps_the_pick() {
             .collect();
         let source = cid("BG24_Reward_363");
         g.with_recruit(0, |c| {
-            script(source).unwrap().start_of_turn.unwrap()(c, me(source, 0, false))
+            script(source).unwrap().asks_last.unwrap()(c, me(source, 0, false))
         });
         let pick = match g.players[0].pending.last().unwrap() {
             Pending::Discover { options, .. } => {

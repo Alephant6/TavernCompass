@@ -12,6 +12,8 @@ from taverncompass.store import Store
 from .helpers import FOLDER, fixture_bytes
 from .test_sim import BGSIM
 
+NET = Path(__file__).resolve().parent.parent / "ai/advisor.safetensors"  # what releases carry; not in the repository
+
 
 def turn7_lines() -> list:
     """The first game of the fixture up to turn 7 of its shop phase, a buy in (ICC_901 played): 6 gold
@@ -88,6 +90,17 @@ class RecruitTest(unittest.TestCase):
         self.assertEqual({o["seat"]: [m["card"] for m in o["seen"]] for o in got["opponents"]},
                          {o["seat"]: [m["card"] for m in o["board"]] for o in snap["opponents"]})
         self.assertEqual((got["next"], got["unknown"], got["unmatched"]), (3, [], []))
+
+    @unittest.skipUnless(NET.exists(), "no network here")
+    def test_the_network_of_the_releases_fits_this_engine(self):
+        """Another number of inputs, and every player is without advice."""
+        from taverncompass.sim import Simulator
+        sim = Simulator(BGSIM)
+        try:
+            got = sim.ask({"advise": turn7().recruit_snapshot(), "net": str(NET), "ms": 50, "seed": 1})
+        finally:
+            sim.close()
+        self.assertIn("best", got, got)
 
 
 ANSWER = {"best": {"kind": "buy", "i": 2, "card": "BG31_301"}, "order": []}
@@ -192,6 +205,7 @@ class PanelTest(unittest.TestCase):
             return t.recruit_snapshot()
         kael = "TB_BaconShop_HP_066"
         self.assertEqual(see(kael, BACON_VERDANTSPHERES="2")["me"]["power_data"][kael], [2, 0, 0, 0])
+        self.assertEqual(see("TB_BaconShop_HP_103", BACON_HERO_POWER_ACTIVATED="1")["me"]["power_data"]["TB_BaconShop_HP_103"], [1, 0, 0, 0])
         shop[0].tags["DARKMOON_TICKET"] = "1"
         s = see("TB_BaconShop_HP_101", BACON_COMEONECOMEALL="1")
         self.assertEqual((s["me"]["power_data"]["TB_BaconShop_HP_101"][0], sum(c.get("ticket", 0) for c in s["shop"])), (1, 1))

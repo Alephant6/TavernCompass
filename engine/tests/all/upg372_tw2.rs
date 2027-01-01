@@ -582,7 +582,7 @@ fn gem_played_casts_barrage() {
         "BG34_Giant_105",
         e,
         false,
-        Event::GemPlayed { side: 0, target: e },
+        Event::GemPlayed { side: 0, target: e, cast: false },
     );
     assert!(g.players[0].effects.iter().any(|x| x.card == cid("BG34_689")));
 }

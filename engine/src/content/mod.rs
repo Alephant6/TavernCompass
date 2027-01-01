@@ -30,11 +30,11 @@ pub use gifts::{
 };
 mod hero_powers;
 pub(crate) mod heroes;
-mod heroes_active;
+pub(crate) mod heroes_active;
 mod heroes_combat;
 mod heroes_eco;
 mod heroes_gen;
-mod heroes_special;
+pub mod heroes_special;
 pub use heroes_special::gift_discover_source;
 mod mechs;
 mod mechs_p1;
@@ -79,7 +79,7 @@ pub mod helpful;
 mod p3_batch_a;
 mod p3_batch_b;
 mod p3_systems;
-mod putricide;
+pub mod putricide;
 pub use putricide::creation;
 mod quilboar;
 mod quilboar_p1;
@@ -90,7 +90,7 @@ mod tier7;
 pub mod timewarp;
 pub mod trinket_offers;
 mod trinkets;
-mod tw_beasts;
+pub mod tw_beasts;
 mod tw_demons;
 mod tw_dragons_pirates;
 mod tw_elementals;
@@ -307,10 +307,10 @@ pub fn give_gain(c: &mut Ctx, me: Me, t: EntityId, a: i32, h: i32) {
             if c.raised.contains(&t) {
                 c.smuggle(t);
             }
-            c.raised.push(t);
         }
         _ => m.attach(me.card, gain_data(a, h)),
     }
+    c.raised.push(t);
 }
 
 /// End of turn: the gain given by `give_gain` (without its numbers, the printed one).
@@ -411,40 +411,27 @@ pub fn on_discard(c: &mut Ctx, side: Side, card: CardId) {
     }
 }
 
-/// Run and expire scheduled start-of-turn effects.
-pub fn run_scheduled(c: &mut Ctx, side: Side) {
+/// The next start-of-turn effect that is due, off the list.
+pub fn next_due(c: &mut Ctx, side: Side) -> Option<Scheduled> {
+    let p = c.player(side)?;
+    let i = p.scheduled.iter().position(|s| s.turns_left == 0)?;
+    Some(p.scheduled.remove(i))
+}
+
+pub fn run_scheduled(c: &mut Ctx, side: Side, s: Scheduled) {
     let Some(p) = c.owner[side] else { return };
-    let list = std::mem::take(&mut c.g.players[p].scheduled);
-    let mut keep = vec![];
-    for mut s in list {
-        s.turns_left = s.turns_left.saturating_sub(1);
-        if s.turns_left > 0 {
-            keep.push(s);
-            continue;
-        }
-        let won = c.g.players[p].stats.won_last;
-        if s.if_won && !won {
-            continue;
-        }
-        if let Some(fx) = script(s.script).and_then(|x| x.scheduled) {
-            let me = Me {
-                side,
-                eid: s.target,
-                card: s.script,
-                golden: false,
-                opt: 0,
-                pos: 0,
-                data: s.a,
-            };
-            let who = c.who(side);
-            let name = &db().get(s.script).name;
-            c.g.log(|| format!("{who} scheduled effect fires: {name}"));
-            let prev_src = c.src.replace(me.card);
-            fx(c, me, &s);
-            c.src = prev_src;
-        }
+    if s.if_won && !c.g.players[p].stats.won_last {
+        return;
     }
-    c.g.players[p].scheduled.extend(keep);
+    if let Some(fx) = script(s.script).and_then(|x| x.scheduled) {
+        let me = Me { side, eid: s.target, card: s.script, golden: false, opt: 0, pos: 0, data: s.a };
+        let who = c.who(side);
+        let name = &db().get(s.script).name;
+        c.g.log(|| format!("{who} scheduled effect fires: {name}"));
+        let prev_src = c.src.replace(me.card);
+        fx(c, me, &s);
+        c.src = prev_src;
+    }
 }
 
 pub fn schedule(c: &mut Ctx, side: Side, s: Scheduled) {
@@ -485,7 +472,6 @@ pub fn lockboxes(c: &mut Ctx, side: Side) {
 /// (flag TURN_IN_HAND).
 pub fn hand_start_of_turn(c: &mut Ctx, side: Side) {
     let Some(p) = c.owner[side] else { return };
-    upg372_tw4::scrolls(c, side);
     // In-hand turn hooks.
     let cards: Vec<(EntityId, CardId, bool)> = c.g.players[p]
         .hand
@@ -789,9 +775,13 @@ pub fn hero_power_available(g: &Game, p: PlayerId, hp: CardId) -> bool {
 /// not aim it.
 pub fn aimed_at_me(c: &Ctx, me: Me, e: &Event) -> bool {
     c.cast_aimed
-        && matches!(e, Event::SpellCast { side, target, .. }
-            if *side == me.side && *target == me.eid)
+        && matches!(e, Event::SpellCast { side, target, card, .. }
+            if *side == me.side && *target == me.eid && *card != crate::cardid!(EVOLUTION))
 }
+
+/// Timewarped Evolution: what it turns into another has not had a spell cast on it (an Elder Moonbeast gave nothing,
+/// neither before the choice nor after it).
+const EVOLUTION: &str = "BG34_Treasure_933";
 
 /// Hold the hand card `hid`: locked until its own condition lets go of it
 /// (`HandCard::held`, `release_ready_held`) - `gold` more Gold spent, or with 0 the Tavern
@@ -918,7 +908,8 @@ pub fn consume_discover_choice(
         }
         return None;
     }
-    let virtual_pick = matches!(id, putricide::STEP1 | putricide::STEP2 | "BG23_HERO_303p2" | "TB_BaconShop_HP_081" | "BG22_HERO_001p")
+    // (Akazamzarak's Secret goes into play: a Peggy Sturdybone gave nothing for it.)
+    let virtual_pick = matches!(id, putricide::STEP1 | putricide::STEP2 | "BG23_HERO_303p2" | "TB_BaconShop_HP_081" | "BG22_HERO_001p" | "TB_BaconShop_HP_020")
         || starcraft::is_zerg(source)
         || (id == "BG20_HERO_283p"
             && matches!(
@@ -1129,7 +1120,6 @@ pub fn after_discover(
         }
         // The Great Akazamzarak: the chosen Secret goes into play, not to hand.
         "TB_BaconShop_HP_020" => {
-            take(c);
             if let Some(p) = c.player(side) {
                 if p.secrets.len() < crate::state::MAX_SECRETS
                     && !p.secrets.iter().any(|s| secrets::same_secret(*s, card))
@@ -1281,11 +1271,6 @@ pub fn nguyen_excluded(turn: u32) -> Vec<CardId> {
         })
         .map(|c| c.cid)
         .collect()
-}
-
-/// Start of turn effects that survive Hero Power swaps (Power of the Storm).
-pub fn hero_start_of_turn(c: &mut Ctx, side: Side) {
-    power_of_the_storm(c, side);
 }
 
 /// Power of the Storm: "At the start of every turn, choose from 2 new Hero Powers." The
@@ -1805,6 +1790,23 @@ pub fn give_random_bonus_keyword(c: &mut Ctx, eid: EntityId) {
     };
     if let Some(&k) = c.g.rng.pick(&pool) {
         c.give_kw(eid, k);
+    }
+}
+
+/// The minions in the Tavern are one another's friends: when one of them gains a Bonus Keyword, each Void-touched
+/// Geopriestess there plays its Blood Gems on the others (5 of 5 logged; yours have no part in it, nor it in yours).
+pub fn tavern_kw_gain(c: &mut Ctx, eid: EntityId) {
+    let priestess = crate::cardid!("BG37_034");
+    let Some(side) = (0..2).find(|s| c.tavern_minions(*s).contains(&eid)) else { return };
+    for sid in c.tavern_minions(side) {
+        let Some(card) = c.find_any(sid).map(|m| m.card).filter(|m| db().normal_of(*m) == priestess) else { continue };
+        for _ in 0..db().num(card, 0) {
+            for t in c.tavern_minions(side) {
+                if t != sid {
+                    c.play_gem(side, t);
+                }
+            }
+        }
     }
 }
 

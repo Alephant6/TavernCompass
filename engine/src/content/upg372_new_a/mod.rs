@@ -279,8 +279,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if i + 1 < hand.len() {
                         hids.push(hand[i + 1].hid);
                     }
-                    // A locked card cannot be discarded (discard_card refuses), so Gold is given only for those really
-                    // discarded.
+                    // Gold only for those really discarded: a held card and a Locked Chest stay.
                     let n = crate::recruit::discard_together(c, me.side, &hids);
                     if n > 0 {
                         c.gain_gold(me.side, me.num(1) * n * me.g());

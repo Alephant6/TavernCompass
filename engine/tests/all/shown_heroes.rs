@@ -171,7 +171,7 @@ fn turn_countdowns_follow_the_turn() {
 #[test]
 fn kragg_and_cthun_improve_each_turn() {
     let (mut g, kragg) = with_power(16, "TB_BaconShop_HP_076");
-    g.turn = 4;
+    g.players[0].power_of_mut(kragg).unwrap().counter = 3; // three turns' ends so far
     assert_eq!(
         text(&mut g, kragg).as_deref(),
         Some("Gain 5 Gold. Increases by 1 each turn. (Once per game.)")
@@ -182,7 +182,7 @@ fn kragg_and_cthun_improve_each_turn() {
     assert_eq!(g.players[0].gold, 5);
 
     let (mut g, cthun) = with_power(16, "TB_BaconShop_HP_104");
-    g.turn = 3;
+    g.players[0].power_of_mut(cthun).unwrap().counter = 2; // two turns' ends so far
     assert_eq!(
         text(&mut g, cthun).as_deref(),
         Some("At end of turn, give a friendly minion +1/+1. Repeat 2 times. (Improves each turn!)")
@@ -193,6 +193,14 @@ fn kragg_and_cthun_improve_each_turn() {
     let before = stats(&g, 0)[0];
     g.apply(0, Action::EndTurn).unwrap();
     assert_eq!(stats(&g, 0)[0], (before.0 + 3, before.1 + 3));
+
+    // Beside a Drakkari Enchanter it acts twice, and has improved in between: 3 and 4.
+    let (mut g, cthun) = with_power(16, "TB_BaconShop_HP_104");
+    g.players[0].power_of_mut(cthun).unwrap().counter = 2;
+    set_board(&mut g, 0, &["BG26_ICC_901"]);
+    let before = stats(&g, 0)[0];
+    g.apply(0, Action::EndTurn).unwrap();
+    assert_eq!(stats(&g, 0)[0], (before.0 + 7, before.1 + 7));
 }
 
 #[test]

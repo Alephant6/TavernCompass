@@ -192,21 +192,18 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG21_HERO_000p",
             Script {
+                // "After each combat, choose an improvement".
+                asks_last: Some(|c, me| {
+                    if c.g.turn > 1 {
+                        c.offer_discover(me.side, me.card, CARIEL_UPGRADES.iter().map(|u| Item::spell(cid(u))).collect());
+                    }
+                }),
                 hero_power: Some(|c, me, _| {
                     let (n, a, h) = cariel(c, me);
                     let mut f = c.friendly(me.side);
                     c.g.rng.shuffle(&mut f);
                     for t in f.into_iter().take(n as usize) {
                         c.buff(t, a, h);
-                    }
-                }),
-                start_of_turn: Some(|c, me| {
-                    if c.g.turn > 1 {
-                        let options = CARIEL_UPGRADES
-                            .iter()
-                            .map(|u| Item::spell(cid(u)))
-                            .collect();
-                        c.offer_discover(me.side, me.card, options);
                     }
                 }),
                 // "Give 1 random friendly minion +1/+1. Passive: After each combat, choose an

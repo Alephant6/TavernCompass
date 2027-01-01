@@ -144,6 +144,10 @@ struct Done {
 fn finish(b: &Built, a: &Value, first: usize, seed: u64) -> Result<Done, &'static str> {
     let mut g = b.game.clone();
     g.rng = Rng::new(seed);
+    for eid in &b.lived {
+        let coin = g.rng.below(2) as i32;
+        g.players[0].board.iter_mut().filter(|m| m.eid == *eid).for_each(|m| m.counter = coin);
+    }
     let target = a.get("target").and_then(|t| target_eid(b, t));
     let (mut sub, mut aim) = (a["sub"].as_u64().map(|s| s as usize), target);
     let mut steps = vec![];
@@ -246,21 +250,24 @@ fn show(v: &View) -> Value {
 
 /// {"was": total stats on the board before the action, "got": [[after it, the hero's Health and Armor then], ...]}:
 /// one outcome for each seed, a single one when chance has no part in it, so that the log's can be looked for among
-/// what the engine can give (`real`, the total the log has then: more are tried until one gives it); empty when the
-/// engine cannot take the action. What tools/enginecheck.py compares with the log. Of two readings of the action the one that leaves as many minions as the log (`size`), else the first.
+/// what the engine can give (`real`, the total the log has then: more are tried until one gives it), with `show` also
+/// [its minions, [id, Attack, Health] each, and what the engine did, line by line]; empty when the engine cannot take the action. What tools/enginecheck.py compares with the log. Of two readings of the action the one that leaves as many minions as the log (`size`), else the first.
 fn audit(item: &Value, seed: u64) -> Value {
     let stats = |g: &Game| g.players[0].board.iter().map(|m| i64::from(m.atk) + i64::from(m.hp)).sum::<i64>();
-    let Some(b) = serde_json::from_value::<Snapshot>(item["state"].clone()).ok().and_then(|s| build(&s, seed).ok()) else {
+    let Some(mut b) = serde_json::from_value::<Snapshot>(item["state"].clone()).ok().and_then(|s| build(&s, seed).ok()) else {
         return json!({"was": null, "got": []});
     };
+    (b.game.cfg.record_log, b.game.log) = (item["show"] == true, vec![]);
     let nth = |k: u64| seed ^ (k * 7919 + 1);
     let end = |x: usize, k: u64| finish(&b, &item["action"], x, nth(k)).ok().map(|d| d.game);
-    let ends = item["action"]["k"] == "end";
+    let (ends, show) = (item["action"]["k"] == "end", item["show"] == true);
     // At a turn's end: what went into the fight, not what came out of it.
     let of = |g: &Game| {
         let pl = &g.players[0];
         let went: i64 = pl.last_board.iter().map(|m| i64::from(m.atk) + i64::from(m.hp)).sum();
-        (if ends { went } else { stats(g) }, pl.health + pl.armor)
+        let board = if ends { &pl.last_board } else { &pl.board };
+        let each = show.then(|| (board.iter().map(|m| (db().get(m.card.base()).id.clone(), m.atk, m.hp)).collect::<Vec<_>>(), g.log.clone()));
+        (if ends { went } else { stats(g) }, pl.health + pl.armor, each)
     };
     let size = item["size"].as_u64();
     let read = |x: &usize| (0..FEW).find_map(|k| end(*x, k)).map(|g| g.players[0].board.len() as u64);
@@ -353,7 +360,7 @@ fn offers(item: &Value, seed: u64, seeds: u64) -> Value {
         // A visit to the Timewarp shows its Chronum as the Gold.
         let gold = if let Some(Pending::Timewarp { chronum, .. }) = pl.pending.last() { *chronum } else { pl.gold };
         json!({"gold": gold, "tier": pl.tier, "upgrade": g.upgrade_price(0), "refresh": g.refresh_price(0), "free": pl.free_refreshes,
-               "hand": pl.hand.iter().map(|h| id(h.item.card())).collect::<Vec<_>>(), "board": pl.board.iter().map(|m| id(m.card)).collect::<Vec<_>>(),
+               "hand": pl.hand.iter().map(|h| &h.item).chain(&pl.hand_queue).map(|x| id(x.card())).collect::<Vec<_>>(), "board": pl.board.iter().map(|m| id(m.card)).collect::<Vec<_>>(),
                "shop": (0..pl.shop.len()).map(|i| json!([id(pl.shop[i].item.card()), g.slot_price(0, i).map(|x| x.0), pl.shop[i].item.as_minion().map(|m| (m.atk, m.hp))])).collect::<Vec<_>>(), "choice": choice})
     };
     let Some(b) = serde_json::from_value::<Snapshot>(item["state"].clone()).ok().and_then(|s| build(&s, seed).ok()) else {

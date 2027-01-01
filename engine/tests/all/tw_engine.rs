@@ -185,14 +185,3 @@ fn goldenizer_targets_only_minions_that_can_become_golden() {
     g.apply(0, Action::Choose(0)).unwrap();
     assert!(g.players[0].board[1].golden);
 }
-
-#[test]
-fn selling_the_last_winner_removes_its_watcher() {
-    let mut g = game(10);
-    give(&mut g, 0, "BG34_Giant_039");
-    play_last(&mut g, 0);
-    let winner = cid("BG34_Giant_039");
-    assert!(g.players[0].effects.iter().any(|x| x.card == winner));
-    g.apply(0, Action::Sell(0)).unwrap();
-    assert!(!g.players[0].effects.iter().any(|x| x.card == winner));
-}

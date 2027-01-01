@@ -6,7 +6,6 @@
 
 use super::*;
 use crate::cards::CardDef;
-use crate::state::PlayerEffect;
 
 /// Minion counter value while a "choose a minion to transform into" choice is open.
 pub const WAIT: i32 = 100;
@@ -72,7 +71,9 @@ fn offer_forms(c: &mut Ctx, me: Me, cards: Vec<CardId>) -> bool {
 
 fn zerus_choice(c: &mut Ctx, me: Me) {
     let own = db().normal_of(me.card);
-    let cands = minor_timewarp(c, |d| d.kind == crate::cards::CardKind::Minion && d.cid != own);
+    // No Sr. Scout and no minion with a Mission (37.2.1 notes).
+    let fits = |d: &CardDef| d.kind == crate::cards::CardKind::Minion && d.cid != own && !d.mission && d.id != "BG37_Giant_895";
+    let cands = minor_timewarp(c, fits);
     let picks = c.g.rng.sample_indices(cands.len(), me.num(0) as usize);
     let form = |i: usize| if me.golden { db().golden_of(cands[i]) } else { cands[i] };
     offer_forms(c, me, picks.into_iter().map(form).collect());
@@ -92,17 +93,6 @@ fn form_pick(c: &mut Ctx, side: Side, source: CardId, item: Item, keep: bool) ->
     c.take_pool_copy(&mut m);
     transform_into(c, side, eid, m, keep);
     None
-}
-
-/// Timewarped Winner: its "died in combat" watcher is a player effect, because a dead minion
-/// gets no event about its own death.
-fn winner_watch(c: &mut Ctx, me: Me) {
-    let card = db().normal_of(me.card);
-    if let Some(p) = c.player(me.side)
-        && !p.effects.iter().any(|x| x.card == card)
-    {
-        p.effects.push(PlayerEffect { card, stacks: 1 });
-    }
 }
 
 pub fn scripts() -> Vec<(&'static str, Script)> {
@@ -182,52 +172,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // Timewarped Winner: Stealth. Start of turn: if this survived last combat, get 1 (2)
-        // Triple Rewards. Counter 1 on the warband copy = it died in the last combat. A
-        // Winner on the board at turn start is taken to have fought the last combat.
+        // Timewarped Winner: Stealth. Start of turn: if this survived last combat, get 1 (2) Triple Rewards.
         (
             "BG34_Giant_039",
             Script {
-                on_event: Some(|c, me, e| {
-                    if matches!(e, Event::Played { eid, .. } | Event::Summoned { eid, .. }
-                        if *eid == me.eid)
-                    {
-                        winner_watch(c, me);
-                    }
-                }),
-                listens: ev::PLAYED | ev::SUMMONED,
-                persistent_event: Some(|c, me, e| {
-                    if let Event::Died {
-                        side, eid, card, ..
-                    } = e
-                        && *side == me.side
-                        && c.combat
-                        && db().normal_of(*card) == me.card
-                        && let Some(p) = c.owner[me.side]
-                        && let Some(m) = c.g.players[p].board.iter_mut().find(|m| m.eid == *eid)
-                    {
-                        m.counter = 1;
-                    }
-                }),
-                persistent_listens: ev::DIED,
-                // The death watcher goes when the last Winner is sold.
-                on_sell: Some(|c, me| {
-                    let card = db().normal_of(me.card);
-                    let other = c.boards[me.side]
-                        .iter()
-                        .any(|m| m.eid != me.eid && db().normal_of(m.card) == card);
-                    if !other && let Some(p) = c.player(me.side) {
-                        p.effects.retain(|x| x.card != card);
-                    }
-                }),
                 start_of_turn: Some(|c, me| {
-                    winner_watch(c, me);
-                    let Some(m) = c.minion_mut(me.eid) else {
-                        return;
-                    };
-                    let died = m.counter == 1;
-                    m.counter = 0;
-                    if !died {
+                    if c.minion_mut(me.eid).is_some_and(|m| std::mem::take(&mut m.lived)) {
                         for _ in 0..me.g() {
                             give_triple_reward(c, me.side);
                         }
@@ -543,9 +493,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if crate::recruit::discard_card(c, me.side, t).is_none() {
                         return;
                     }
-                    for x in c.friendly(me.side) {
-                        gems_on(c, me.side, x, me.num(1) * me.g());
-                    }
+                    c.gem_rounds(me.side, me.num(1) * me.g(), |_| true);
                 })),
                 ..E
             },

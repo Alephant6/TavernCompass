@@ -12,18 +12,19 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use hsbg_engine::cards::{CardId, CardKind, db};
-use hsbg_engine::content::{base_power, once_per_game};
-use hsbg_engine::engine::{Phase, Place};
+use hsbg_engine::content::{base_power, once_per_game, putricide, starcraft};
+use hsbg_engine::engine::{Phase, Place, picks_together};
 use hsbg_engine::event::Event;
+use hsbg_engine::flow::expire_temp;
 use hsbg_engine::rng::Rng;
-use hsbg_engine::script::{Me, Shown, TargetSpec, flag, is_stat_spell, script};
-use hsbg_engine::state::{Cast, Continuation, DeityState, HandCard, Item, Minion, Pending, Rest, Scouted, ShopSlot, Waiting};
+use hsbg_engine::script::{Me, Script, Shown, TargetSpec, is_stat_spell, script};
+use hsbg_engine::state::{Cast, Continuation, DeityState, Item, Minion, Pending, Rest, Scouted, ShopSlot, Waiting};
 use hsbg_engine::types::Races;
 use hsbg_engine::{Game, RulesConfig};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::side::{EVOLVING, FLIGHT, LOCK, MinionIn, SWAP, SideIn, build_minion, find_whole, recheck, set_side, shows_uses};
+use crate::side::{DOOMED, FLIGHT, MinionIn, SWAP, SideIn, build_minion, held, item_of, recheck, set_side, shows_uses};
 use crate::tactics::guess;
 
 #[derive(Deserialize)]
@@ -77,6 +78,9 @@ pub struct ChoiceIn {
     /// How many the same card had asked before it ("Discover two Tier 7 minions": 1 at the second).
     #[serde(default)]
     pub nth: usize,
+    /// What that one before it was answered with.
+    #[serde(default)]
+    pub picked: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -89,6 +93,9 @@ pub struct By {
     pub i: Option<usize>,
     #[serde(default)]
     pub target: Option<At>,
+    /// Attack and Health of the minion sold.
+    #[serde(default)]
+    pub sold: Option<(i32, i32)>,
 }
 
 /// A place: "board" or "shop", from the left.
@@ -152,6 +159,9 @@ pub struct Snapshot {
     /// The last combat: "W", "L", "T" or "".
     #[serde(default)]
     pub result: String,
+    /// After a tie: whether the combat before was lost (that before it, if it was a tie too, ...).
+    #[serde(default)]
+    pub beaten: bool,
     /// The damage it did: to the opponent's hero, or (below 0) to ours.
     #[serde(default)]
     pub damage: i32,
@@ -174,52 +184,23 @@ pub struct Built {
     pub hand_ix: Vec<usize>,
     pub shop_ix: Vec<usize>,
     pub board_len: usize,
+    /// Free Travel Winners on the board at a Timewarp, before the turn starts: whether they lived through the combat
+    /// (and earned the reward) is not told.
+    pub lived: Vec<u32>,
 }
 
 const SILAS: &str = "TB_BaconShop_HP_101";
 
-/// A hand or Tavern card. None: the engine does not have it.
-fn item_of(g: &mut Game, p: usize, v: &Value, place: Place, unknown: &mut Vec<String>, unmatched: &mut Vec<String>) -> Option<Item> {
-    let card = v["card"].as_str().unwrap_or("");
-    if let Some(c) = no_card(card) {
-        return Some(Item::spell(c));
-    }
-    if v["spell"].as_bool().unwrap_or(false) {
-        let c = find_whole(card, unknown)?;
-        return matches!(db().get(c).kind, CardKind::Spell | CardKind::TavernSpell)
-            .then(|| {
-                // The number a Blood Gem shows is its Attack; the engine's says which keyword one carries.
-                let shows = v["data"].as_i64().unwrap_or(0) as i32;
-                Item::Spell { card: c, data: if db().get(c).id == "BG20_GEM" { 0 } else { shows } }
-            });
-    }
-    let m: MinionIn = serde_json::from_value(v.clone()).ok()?;
-    build_minion(g, p, &m, place, unknown, unmatched).map(Item::Minion)
-}
-
-/// What can be chosen but never held: a hero (Friendly Wager, in any skin), a Hero Power, a flightpath, an Element.
-fn no_card(id: &str) -> Option<CardId> {
-    let c = db().find(id.split("_SKIN_").next()?)?;
-    match db().get(c).kind {
-        CardKind::HeroPower if id.starts_with("BG22_HERO_001p_t") => db().find(&format!("{id}_s")),
-        CardKind::Hero | CardKind::HeroPower => Some(c),
-        _ => None,
-    }
-}
-
 /// Where the Hero Power chosen now goes: in the place of the one that offers it (Power of the Storm does so as
 /// the spell "BG20_HERO_202pt"), Genn's first and Reinvigorating Light's beside the one there is, a spell's in
 /// the first.
-fn power_slot(powers: &[String], source: &str) -> u8 {
-    let at = powers.iter().position(|p| source.starts_with(p.as_str()));
+fn power_slot(g: &Game, source: &str) -> u8 {
+    let powers = &g.players[0].powers;
+    let at = powers.iter().position(|h| source.starts_with(db().get(h.card).id.as_str()));
     let second = source == "BG36_MagicItem_411" || source == GENN && powers.len() == 1;
     if second { 1 } else { at.unwrap_or(0) as u8 }
 }
 const GENN: &str = "BG35_HERO_001p";
-
-fn hand_card(hid: u32, item: Item) -> HandCard {
-    HandCard { hid, item, locked: 0, link: 0, group: 0, group_left: 0, temporary: false, src: 0, combined: false, held: false, held_gold: 0, evolves: false }
-}
 
 /// The minions we can see hold their pool copy.
 fn take_copies(g: &mut Game, ms: &mut [Minion]) {
@@ -317,35 +298,19 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
     take_copies(&mut g, &mut board);
     g.players[0].board = board;
     for (i, v) in s.hand.iter().enumerate() {
-        if let Some(mut item) = item_of(&mut g, 0, v, Place::Hand, &mut unknown, &mut unmatched) {
+        if let Some(mut h) = held(&mut g, 0, v, &s.me.power_data, &mut unknown, &mut unmatched) {
             // A card bought at the Timewarp comes to a full hand as the eleventh; the engine has it wait.
             if g.players[0].hand.len() >= g.cfg.hand_size {
-                g.players[0].hand_queue.push(item);
+                g.players[0].hand_queue.push(h.item);
                 continue;
             }
             hand_ix.push(i);
-            let hid = match &mut item {
-                Item::Minion(m) => {
-                    take_copies(&mut g, std::slice::from_mut(m));
-                    m.eid
+            if let Item::Minion(m) = &mut h.item {
+                take_copies(&mut g, std::slice::from_mut(m));
+                // A Golden minion Discovered with Sinister Invitation gives no Triple Reward (1 of 1 logged).
+                if m.attached.iter().any(|a| db().get(*a).kind == CardKind::DarkGift) && s.me.extras.iter().any(|x| x == INVITATION) {
+                    m.triple_reward = false;
                 }
-                Item::Spell { .. } => g.alloc_eid(),
-            };
-            let mut h = hand_card(hid, item);
-            // Chained: for the turns its lock says (Seek Time, Imprison), else until next turn. Not a
-            // card that is never played (Locked Chest): the engine knows those.
-            let never = script(h.item.card()).is_some_and(|s| s.has_flag(flag::UNPLAYABLE));
-            let marked = |id: &str| v["ench"].as_array().and_then(|e| e.iter().position(|x| x == id));
-            let lock = marked(LOCK).map(|i| v["ench_data"][i].as_u64().unwrap_or(1).clamp(1, 9) as u8);
-            h.evolves = marked(EVOLVING).is_some();
-            h.locked = lock.unwrap_or(u8::from(!never && v["locked"].as_u64().unwrap_or(0) > 0));
-            h.group = v["linked"].as_u64().unwrap_or(0) as u32;
-            h.group_left = if h.group == 0 { 0 } else { v["plays"].as_u64().unwrap_or(1) as u8 };
-            // Spellcraft spells are gone by the next turn.
-            h.temporary = db().get(h.item.card()).spellcraft_spell;
-            // Tomb Turning's Undead dies if played this turn.
-            if marked(DOOMED).is_some() && let Item::Minion(m) = &mut h.item {
-                m.doomed_turn = g.turn;
             }
             g.players[0].hand.push(h);
         }
@@ -399,6 +364,7 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
         pl.gold_next_turn = s.gold_next.max(0);
         pl.max_gold_bonus = (s.max_gold - refill_cap).max(0);
         (pl.stats.won_last, pl.stats.lost_last, pl.stats.tied_last) = (s.result == "W", s.result == "L", s.result == "T");
+        pl.stats.beaten = s.result == "L" || s.beaten;
         pl.stats.last_damage = s.damage;
         pl.stats.last_spell_cast = s.last_spell.as_deref().and_then(|c| db().find(c));
     }
@@ -480,28 +446,47 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
         g.players[0].trinket_pivots = lower.collect();
         g.players[0].pending.push(Pending::Trinket { options, free: false, replace: None });
         if c.by.is_none() {
-            turn_start(&mut g, None);
+            turn_start(&mut g, None, db().find(&c.source));
         }
     } else if let Some(c) = s.choice.as_ref().filter(|c| c.kind == "quest") {
         let rewards = c.rewards.iter().map(|r| named(r)).collect::<Result<Vec<_>, _>>()?;
         let options: Vec<_> = offered(c)?.into_iter().zip(rewards).collect();
         g.players[0].pending.push(Pending::Quest { types: vec![(0, 0); options.len()], options });
+    } else if let Some(c) = s.choice.as_ref().filter(|c| c.source.starts_with(ARISTOCRAT)) {
+        // A Quest for a pouch of Coins.
+        let pouch = db().id(if c.source.ends_with("_G") { "BG24_HERO_100_Buddy_Gt" } else { "BG24_HERO_100_Buddyt" });
+        let options: Vec<_> = offered(c)?.into_iter().map(|q| (q, pouch)).collect();
+        g.players[0].pending.push(Pending::Quest { types: vec![(0, 0); options.len()], options });
     } else if let Some(c) = &s.choice {
+        if c.source == RELIC {
+            // The Reward of the turn before goes.
+            let old = g.players[0].rewards.iter().copied().find(|r| db().get(*r).id != "BG24_Reward_363");
+            g.with_recruit(0, |c| c.set_card_data(0, db().id("BG24_Reward_363"), old.map_or(0, |r| r.0 as i32 + 1)));
+        }
         let mut items = vec![];
-        for v in &c.options {
+        if c.source == RELIC {
+            items = offered(c)?.into_iter().map(Item::spell).collect();
+        }
+        for v in c.options.iter().filter(|_| c.source != RELIC) {
             items.push(item_of(&mut g, 0, v, Place::Hand, &mut unknown, &mut unmatched).ok_or_else(|| format!("choice option {} unknown", v["card"]))?);
         }
-        let pending = match c.kind.as_str() {
+        // A Creation's second step: its base was picked before.
+        let part = c.source == putricide::STEP1 && c.nth % 2 == 1;
+        if part {
+            let base = c.picked.as_deref().and_then(|id| db().find(id)).unwrap_or(db().id("BG25_010"));
+            g.with_recruit(0, |c| c.set_card_data(0, db().id(putricide::CREATION), base.0 as i32));
+        }
+        let mut pending = match c.kind.as_str() {
             "timewarp" => Pending::Timewarp {
                 options: items.into_iter().zip(c.costs.iter().copied().chain(std::iter::repeat(0))).collect(),
                 chronum: s.chronum.max(0),
                 major: s.turn >= g.cfg.timewarp_turns[1],
             },
             _ if c.source != FLIGHT.0 && items.iter().all(|i| db().get(i.card()).kind == CardKind::HeroPower) => {
-                Pending::HeroPowerChoice { options: items.iter().map(|i| i.card()).collect(), slot: power_slot(&s.me.powers, &c.source), discover: !c.source.starts_with("BG20_HERO_202p") }
+                Pending::HeroPowerChoice { options: items.iter().map(|i| i.card()).collect(), slot: power_slot(&g, &c.source), discover: !c.source.starts_with("BG20_HERO_202p") }
             }
             _ => Pending::Discover {
-                source: db().find(if c.source == "BG34_Giant_671t" { ZERUS } else { &c.source }).or_else(|| items.first().map(|i| i.card())).ok_or("empty choice")?,
+                source: db().find(match c.source.as_str() { "BG34_Giant_671t" => ZERUS, "BG34_Treasure_606pe" => WINNER, RELIC => "BG24_Reward_363", _ if part => putricide::STEP2, s => s }).or_else(|| items.first().map(|i| i.card())).ok_or("empty choice")?,
                 options: items,
             },
         };
@@ -531,7 +516,7 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
                     g.players[o].last_board.extend(both);
                 }
             }
-            let (rest, casts) = later(&g, source, c.by.as_ref(), c.nth, tier);
+            let (rest, casts, per) = if part { Default::default() } else { later(&g, source, c.by.as_ref(), c.nth, tier) };
             if c.source == GENN {
                 g.players[0].turn_data.push((db().id(GENN), 1 + rest.len() as i32)); // each acts on this turn's start
             }
@@ -540,13 +525,37 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
             g.players[0].pending.extend(rest);
             if let Some(by) = &c.by {
                 let doomed = by.i.and_then(|i| s.me.minions.get(i)).is_some_and(|m| m.ench.iter().any(|e| e == DOOMED));
-                opened(&mut g, source, by, doomed, asks, casts);
+                opened(&mut g, source, by, doomed, asks, casts, per);
+            } else if script(source).is_some_and(|s| s.asks_last.is_some()) || c.source == STORM {
+                turn_start(&mut g, None, db().find(&c.source));
+                g.players[0].waiting.clear();
             } else {
                 // Nothing the player did: a minion asks at the start of the turn (a Zerg, what to morph into).
                 let pl = &mut *g.players[0];
                 let eid = asker(&pl.board, source).map(|m| m.eid);
-                pl.discover_targets.extend(eid.into_iter().flat_map(|e| std::iter::repeat_n((source, e), asks)));
-                turn_start(&mut g, eid);
+                let mut targets: Vec<_> = eid.into_iter().flat_map(|e| std::iter::repeat_n((source, e), asks)).collect();
+                if starcraft::is_zerg(source) {
+                    targets = pl.board.iter().skip_while(|m| Some(m.eid) != eid).filter(|m| starcraft::is_zerg(m.card)).map(|m| (m.card, m.eid)).collect();
+                    targets.reverse();
+                }
+                pl.discover_targets.extend(targets);
+                if db().get(source).id == WINNER {
+                    // One of what comes due itself: the rest of that is still to come.
+                    pl.scheduled.iter_mut().for_each(|s| s.turns_left -= 1);
+                    pl.waiting.push(Waiting { open: 0, then: Rest::TurnDue });
+                } else {
+                    turn_start(&mut g, eid, Some(source));
+                    if starcraft::is_zerg(source) {
+                        g.players[0].waiting.clear();
+                    }
+                }
+            }
+            // The ship the Pirate chosen goes aboard.
+            if let (true, Pending::Discover { options, .. }) = (db().get(db().normal_of(source)).id == "BG34_Giant_074t", &mut pending)
+                && let Some(ship) = asker(&g.players[0].board, source).map(|m| m.eid)
+            {
+                let mark = hsbg_engine::content::tw_beasts::crew_mark(ship);
+                options.iter_mut().filter_map(|o| if let Item::Minion(m) = o { Some(m) } else { None }).for_each(|m| m.gift_data = mark);
             }
             // The minion that waits for what it becomes.
             if [ZERUS, "BG34_Giant_683"].contains(&db().get(db().normal_of(source)).id.as_str()) {
@@ -578,7 +587,9 @@ pub fn build(s: &Snapshot, seed: u64) -> Result<Built, String> {
         }
     }
     g.ending_turn = false;
-    Ok(Built { game: g, unknown, unmatched, seats, board_ix, hand_ix, shop_ix, board_len: s.me.minions.len() })
+    let winner = db().id("BG30_103");
+    let lived = g.players[0].board.iter().filter(|m| g.players[0].turn_due && db().normal_of(m.card) == winner).map(|m| m.eid).collect();
+    Ok(Built { game: g, unknown, unmatched, seats, board_ix, hand_ix, shop_ix, board_len: s.me.minions.len(), lived })
 }
 
 /// Chooses another form when played and every turn after, whatever it has become.
@@ -589,22 +600,60 @@ fn asker(board: &[Minion], source: CardId) -> Option<&Minion> {
     board.iter().find(|m| m.card == source || m.attached.contains(&source))
 }
 
-/// A choice at the start of the turn holds up the rest of it: the minions right of `asks`, all of them when a
-/// Hero Power or a trinket asks.
-fn turn_start(g: &mut Game, asks: Option<u32>) {
+/// A choice at the start of the turn holds up the rest of it: the minions right of `asks`; when `card`, a trinket or a
+/// Hero Power, asks, those after it and all the minions.
+fn turn_start(g: &mut Game, asks: Option<u32>, card: Option<CardId>) {
+    let turn = g.turn as u32;
     let pl = &mut *g.players[0];
+    // What is still lent for the turn before ends now (a Haunted Carapace's stats, seen at a Conviction's choice).
+    pl.board.iter_mut().for_each(|m| expire_temp(m, turn));
+    let carapace = db().id("BG33_112");
+    pl.turn_data.retain(|x| x.0 != carapace);
+    pl.effects.retain(|x| x.card != carapace);
+    // Who was still there as the last fight ended is not told: a third of the Winners, when it was won.
+    if pl.stats.won_last {
+        pl.board.iter_mut().for_each(|m| m.lived = g.rng.below(3) == 0);
+    }
+    let cards = g.with_recruit(0, |c| c.player_cards(0));
+    // A trinket that asks as it is got: after it come those right of the Hero Power that had it chosen on this turn
+    // (Marin, Buttons).
+    let giver = ["BG30_HERO_304p", "BG32_HERO_002p"].map(|id| db().id(id)).into_iter().find(|h| cards.contains(h) && turn as i32 == db().num(*h, 0));
+    let card = if card.is_some_and(|c| db().get(c).kind.is_trinket()) { giver.or(card) } else { card };
+    let pl = &mut *g.players[0];
+    if let (None, Some(i)) = (asks, cards.iter().position(|c| Some(*c) == card)) {
+        // The Hero Powers stand in no order of theirs here: another one comes after the one that asks (3 of 3 logged).
+        // But a Flightpath has counted this turn (1 of 1), and what Genn picks acts when both are.
+        let done = |c: &CardId| Some(*c) == card || db().get(*c).id.starts_with(FLIGHT.0) || card == Some(db().id(GENN));
+        let powers = || pl.power_cards().filter(|c| !done(c));
+        let cards = if pl.has_power(&db().get(cards[i]).id) { powers().collect() } else { cards[i + 1..].to_vec() };
+        pl.waiting.push(Waiting { open: 0, then: Rest::TurnCards { cards } });
+        return;
+    }
     let from = asks.and_then(|e| pl.board.iter().position(|m| m.eid == e)).map_or(0, |i| i + 1);
     let eids = pl.board[from..].iter().map(|m| m.eid).collect();
     pl.waiting.push(Waiting { open: 0, then: Rest::TurnStart { eids } });
 }
 
-/// Tomb Turning's mark: the Undead dies when all of its play is done.
-const DOOMED: &str = "BG34_888e";
+/// Power of the Storm asks for a new Hero Power, when all else of the turn's start is done.
+const STORM: &str = "BG20_HERO_202pt";
+/// Reef Explorer.
+const EXPLORER: &str = "BG23_016";
+/// Sold, it has a Quest Discovered.
+const ARISTOCRAT: &str = "BG24_HERO_100_Buddy";
+/// Sinister Invitation: a Golden minion with a Dark Gift, without the Triple Reward.
+const INVITATION: &str = "BG36_MagicItem_610";
+/// What asks for another Reward every turn.
+const RELIC: &str = "BG24_Reward_363e";
+
+/// Timewarped Big Winner!: a Darkmoon Prize at the start of every third turn.
+const WINNER: &str = "BG34_Treasure_606";
+
 
 /// The rest of the action that opened a Discover: the target the pick goes to (Clunker Junker), and what comes
 /// after the pick ("after you cast", "after you play").
-/// `asks`: how many picks are open now; `casts`: how often the spell is cast again after them.
-fn opened(g: &mut Game, source: CardId, by: &By, doomed: bool, asks: usize, casts: u32) {
+/// `asks`: how many picks are open now; `casts`: how often the spell is cast again after them; `per`: how many
+/// each trigger of the played minion's Battlecry asks for, 0 if it is not what asks.
+fn opened(g: &mut Game, source: CardId, by: &By, doomed: bool, asks: usize, casts: u32, per: usize) {
     let pl = &g.players[0];
     let actor = by.i.and_then(|i| pl.board.get(i)).map(|m| m.eid);
     let target = by.target.as_ref().and_then(|t| match t.z.as_str() {
@@ -619,9 +668,19 @@ fn opened(g: &mut Game, source: CardId, by: &By, doomed: bool, asks: usize, cast
     };
     let card = db().find(&by.card);
     let mut rest = vec![];
-    if spell(source) && card != Some(source) {
-        rest.push(cast(source, None)); // another card had it cast
+    if let (Some(eid), true) = (actor, per > 0) {
+        // A spell it casts is not yours (Magicfin Apprentice's Headhunt beside a Forsaken Weaver, 4 of 4 logged picks).
+        if picks_together(source) {
+            let times = g.clone().with_recruit(0, |c| c.battlecry_play_multiplier(0, eid));
+            rest.extend((0..times).map(|_| (0, Rest::AfterBattlecry { eid })));
+        } else {
+            rest.extend((0..asks.div_ceil(per)).rev().map(|left| (left * per, Rest::AfterBattlecry { eid })));
+        }
+    } else if spell(source) && card != Some(source) {
+        rest.push((0, cast(source, None))); // another card had it cast
     }
+    let asked = rest;
+    let mut rest = vec![];
     match (by.k.as_str(), card) {
         ("play", Some(c)) if spell(c) => {
             rest.push(cast(c, Some((0, 0))));
@@ -633,10 +692,13 @@ fn opened(g: &mut Game, source: CardId, by: &By, doomed: bool, asks: usize, cast
         }
         ("buy", Some(c)) if spell(c) && c == source => rest.push(cast(c, None)), // bought and cast at once
         ("buy", Some(c)) if spell(c) => {}
-        // What it had grown to is not said.
-        ("sell", Some(c)) => {
-            let d = db().get(c);
-            rest.push(Rest::AfterSale { card: c, eid: 0, atk: d.atk, hp: d.hp, kw: d.kw });
+        ("sell", Some(_)) | ("power", Some(_)) if by.sold.is_some() => {
+            let (atk, hp) = by.sold.unwrap_or_default();
+            let sold = if by.k == "sell" { card.unwrap_or(source) } else { source };
+            rest.push(Rest::AfterSale { card: sold, eid: 0, atk, hp, kw: db().get(sold).kw });
+            if by.k == "power" {
+                rest.push(Rest::Spit { atk, hp, n: 1, gold: g.cfg.sell_value });
+            }
         }
         // A Zerus asks when all of its play is done.
         ("play", _) if db().get(source).id != ZERUS => {
@@ -648,17 +710,13 @@ fn opened(g: &mut Game, source: CardId, by: &By, doomed: bool, asks: usize, cast
                     });
                 }
                 let played = g.with_recruit(0, |c| c.minion(eid).cloned().map(|m| c.play_info(0, &m)));
-                if script(source).is_some_and(|s| s.battlecry.is_some() && !s.choose_one) && card == Some(source) {
-                    let times = g.clone().with_recruit(0, |c| c.battlecry_play_multiplier(0, eid));
-                    rest.push(Rest::AfterBattlecry { eid, times });
-                }
                 rest.extend(played.map(|played| Rest::AfterPlay { eid, played }));
             }
         }
         _ => {}
     }
     let pl = &mut g.players[0];
-    pl.waiting.extend(rest.into_iter().map(|then| Waiting { open: 0, then }));
+    pl.waiting.extend(asked.into_iter().chain(rest.into_iter().map(|then| (0, then))).map(|(open, then)| Waiting { open, then }));
     pl.discover_targets.extend(target.or(actor).into_iter().flat_map(|t| std::iter::repeat_n((source, t), asks)));
 }
 
@@ -672,8 +730,9 @@ fn items_tier(p: &Pending) -> u8 {
 /// What comes after the open choice: the choices under it, the first asked last, and how often the spell is cast
 /// again. What opened it runs again in a copy of the game, and of the choices it opens there `nth` were answered
 /// and one is the open one (a golden card asks twice, Brann's Battlecries again, "Discover 3 Magnetic Mechs"
-/// three times: until 2026-12-25 each looked like the last, 34 of our logged picks).
-fn later(g: &Game, source: CardId, by: Option<&By>, nth: usize, tier: u8) -> (Vec<Pending>, u32) {
+/// three times: until 2026-12-25 each looked like the last, 34 of our logged picks). The third: how many each
+/// trigger of the played minion's Battlecry asks for, 0 if another effect asks.
+fn later(g: &Game, source: CardId, by: Option<&By>, nth: usize, tier: u8) -> (Vec<Pending>, u32, usize) {
     let mut copy = g.clone();
     let pl = &copy.players[0];
     let actor = by.and_then(|b| b.i).and_then(|i| pl.board.get(i)).map(|m| m.eid);
@@ -684,6 +743,11 @@ fn later(g: &Game, source: CardId, by: Option<&By>, nth: usize, tier: u8) -> (Ve
     let target = target.unwrap_or(0);
     let asking = asker(&pl.board, source).map(|m| (m.eid, m.golden));
     let slot = pl.powers.iter().position(|h| h.card == source);
+    let held = pl.trinkets.contains(&source) || pl.rewards.contains(&source);
+    let nth = match asking {
+        Some((eid, _)) if starcraft::is_zerg(source) => pl.board.iter().filter(|m| starcraft::is_zerg(m.card)).position(|m| m.eid == eid).unwrap_or(0),
+        _ => nth,
+    };
     let card = by.and_then(|b| db().find(&b.card));
     let turn = g.turn;
     let mut times = 1u32;
@@ -714,10 +778,11 @@ fn later(g: &Game, source: CardId, by: Option<&By>, nth: usize, tier: u8) -> (Ve
                 }
             }
             (None, ..) => {
-                let s = script(source);
-                let f = s.and_then(|s| s.on_attach.filter(|_| turn == 1).or(s.start_of_turn));
-                if let (Some(f), true) = (f, asking.is_some() || slot.is_some()) {
-                    f(c, me(asking.unwrap_or((0, false)), 0));
+                let f = |s: &Script| s.on_attach.filter(|_| turn == 1).or(s.start_of_turn).or(s.asks_last).or(s.on_attach);
+                // A Zerg asks for the Hero Power that has them all change.
+                let pools = c.player_ref(0).unwrap().power_cards().find(|_| starcraft::is_zerg(source));
+                if let Some(f) = script(pools.unwrap_or(source)).and_then(f).filter(|_| asking.is_some() || slot.is_some() || held) {
+                    f(c, Me { card: pools.unwrap_or(source), ..me(asking.unwrap_or((0, false)), 0) });
                 }
             }
             _ => {}
@@ -725,9 +790,16 @@ fn later(g: &Game, source: CardId, by: Option<&By>, nth: usize, tier: u8) -> (Ve
     });
     let mut asked = std::mem::take(&mut copy.players[0].pending);
     asked.retain(|p| matches!(p, Pending::Discover { .. } | Pending::HeroPowerChoice { .. }));
+    let minion = by.is_some_and(|b| b.k == "play") && card.is_some_and(|c| !db().get(c).kind.is_spell());
+    let triggers = actor.filter(|_| minion).map_or(1, |eid| copy.with_recruit(0, |c| c.battlecry_play_multiplier(0, eid))) as usize;
+    let per = if minion { asked.len().div_ceil(triggers.max(1)) } else { 0 };
     let each = asked.len().max(1);
     asked.truncate(each - 1 - nth % each);
-    (asked, times.saturating_sub(1 + (nth / each) as u32))
+    if db().id(EXPLORER) == db().normal_of(source) {
+        // It does not ask with a full hand; each answer before takes a place.
+        asked.truncate((g.cfg.hand_size - 1).saturating_sub(g.players[0].hand.len()));
+    }
+    (asked, times.saturating_sub(1 + (nth / each) as u32), per)
 }
 
 /// This turn's pairs with the opponent the snapshot names (the built game has none yet, and the
@@ -788,6 +860,17 @@ mod tests {
         }
     }
 
+    /// Conviction asks for its improvement once, as the last thing of the turn's start.
+    #[test]
+    fn conviction_asks_once() {
+        let s: Snapshot = serde_json::from_value(serde_json::json!({"turn": 3, "gold": 5,
+            "choice": {"kind": "discover", "source": "BG21_HERO_000p", "options": [{"card": "BG21_HERO_000_Buddyt", "spell": true}]},
+            "me": {"hero": "BG21_HERO_000", "powers": ["BG21_HERO_000p"], "tier": 2, "minions": [{"card": "BG25_011", "atk": 1, "hp": 4}]}})).unwrap();
+        let mut g = build(&s, 1).unwrap().game;
+        g.apply(0, Action::Choose(0)).unwrap();
+        assert!(g.players[0].pending.is_empty());
+    }
+
     #[test]
     fn what_the_log_says_of_a_hand_card_holds() {
         let ooze = |n: u32| serde_json::json!({"card": "BG36_305", "atk": 2, "hp": 1, "linked": n});
@@ -825,7 +908,7 @@ mod tests {
         assert_eq!(hand(&g), [(true, 0), (true, 0), (false, 0), (false, 2)]);
         let mut seen = [std::collections::HashSet::new(), std::collections::HashSet::new(), std::collections::HashSet::new()];
         for _ in 0..6 {
-            g.with_recruit(0, |c| hsbg_engine::content::hand_start_of_turn(c, 0));
+            g.with_recruit(0, |c| hsbg_engine::content::upg372_tw4::scrolls(c, 0));
             seen.iter_mut().zip(&g.players[0].hand).for_each(|(s, h)| _ = s.insert(h.item.card().0));
         }
         assert!(seen[0].len() > 1 && seen[1].len() > 1 && seen[2].len() == 1, "{seen:?}");

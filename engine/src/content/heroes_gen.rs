@@ -526,8 +526,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             }),
         ),
-        // A. F. Kay: skip your first two turns (no Gold), then Discover a minion from Tier 3
-        // and from Tier 4.
+        // A. F. Kay: skip your first two turns (no Gold), then Discover a minion from Tier 3 and from Tier 4: two
+        // Triple Rewards in hand, to be played when it suits (12 of 12 games).
         (
             "TB_BaconShop_HP_044",
             passive(Script {
@@ -539,8 +539,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         }
                     }
                     3 => {
-                        c.discover_minion(me.side, me.card, 3, |d| d.tier == 4);
-                        c.discover_minion(me.side, me.card, 3, |d| d.tier == 3);
+                        for data in [3, 4] {
+                            c.add_to_hand(me.side, Item::Spell { card: cid(crate::recruit::TRIPLE_REWARD), data });
+                        }
                     }
                     _ => {}
                 }),

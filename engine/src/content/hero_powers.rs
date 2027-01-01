@@ -48,7 +48,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // Power of the Storm: choose from 2 new Hero Powers every turn (`hero_start_of_turn`). The
+        // Power of the Storm: choose from 2 new Hero Powers every turn (`power_of_the_storm`). The
         // effect belongs to whoever gets this power, in the slot it was put in - Master Nguyen, or
         // another hero through Sir Finley, a power swap or Reinvigorating Light.
         (

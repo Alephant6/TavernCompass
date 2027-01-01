@@ -12,27 +12,6 @@ use crate::shared::Shared;
 use crate::state::{DeityState, Item, Minion, Pending, Player, Pool, Rest, Scouted};
 use crate::types::{EntityId, Kw, PlayerId, Races};
 
-/// Lobby-level hero bans: a hero that is out of every lobby that has a minion type (the type is
-/// client tag 2703 on the hero, 253932 data; Gallywix is out of lobbies with Elementals, an
-/// official limit on his strength).
-/// The opposite case, a hero that needs a type, is `CardDef::assoc`.
-///
-/// The first `HERO_BANS_BEFORE_SHUFFLE` entries are taken out before the hero list is shuffled,
-/// the others after it (`Game::new`): taking them out late leaves the other heroes in the same
-/// order and keeps the lobby's random stream.
-const HERO_BANS_BEFORE_SHUFFLE: usize = 4;
-const HERO_BANNED_WITH: [(&str, Races); 10] = [
-    ("BG34_HERO_000", Races::ABERRATION), // Murozond, Unbounded
-    ("BG34_HERO_004", Races::ABERRATION), // Morchie
-    ("BG23_HERO_306", Races::ABERRATION), // Sylvanas Windrunner
-    ("TB_BaconShop_HERO_45", Races::ABERRATION), // Arch-Villain Rafaam (36.6.3)
-    ("TB_BaconShop_HERO_10", Races::ELEMENTAL), // Trade Prince Gallywix
-    ("TB_BaconShop_HERO_91", Races::ELEMENTAL), // Zephrys, the Great
-    ("TB_BaconShop_HERO_95", Races::MECH), // Greybough
-    ("BG20_HERO_282", Races::DRAGON),     // Tamsin Roame
-    ("TB_BaconShop_HERO_08", Races::DRAGON), // Illidan Stormrage
-    ("BG20_HERO_301", Races::NAGA),       // Mutanus the Devourer
-];
 /// Y'Shaarj lobbies additionally ban these.
 const YSHAARJ_HERO_BANS: [&str; 4] = [
     "TB_BaconShop_HERO_33",
@@ -40,34 +19,32 @@ const YSHAARJ_HERO_BANS: [&str; 4] = [
     "BG25_HERO_103",
     "TB_BaconShop_HERO_93",
 ];
-/// Whether a hero belongs in a lobby with these types: not banned there, its minion types
-/// (`assoc`) and its subset (`lobby_req`) are present.
+/// Whether a hero belongs in a lobby with these types: not banned there (`CardDef::banned_with`; Jandice Barov, whom
+/// the client does not mark, in none of 19 lobbies with Elementals), its minion types (`assoc`) and its subset
+/// (`lobby_req`) are present.
 fn hero_fits(lobby: Races, yshaarj: bool, c: &crate::cards::CardDef) -> bool {
-    hero_fits_from(lobby, yshaarj, c, HERO_BANNED_WITH.len())
+    let id = c.id.as_str();
+    let banned = if id == "TB_BaconShop_HERO_71" { Races::ELEMENTAL } else { c.banned_with };
+    !banned.intersects(lobby)
+        && !(lobby.intersects(Races::ABERRATION) && yshaarj && YSHAARJ_HERO_BANS.contains(&id))
+        && hero_types_fit(lobby, c)
 }
 
-/// `hero_fits` with only the first `bans` entries of `HERO_BANNED_WITH`.
-fn hero_fits_from(
-    lobby: Races,
-    yshaarj: bool,
-    c: &crate::cards::CardDef,
-    bans: usize,
-) -> bool {
-    let aberrations = lobby.intersects(Races::ABERRATION);
-    let id = c.id.as_str();
-    !HERO_BANNED_WITH[..bans]
-        .iter()
-        .any(|(h, r)| *h == id && lobby.intersects(*r))
-        && !(aberrations && yshaarj && YSHAARJ_HERO_BANS.contains(&id))
-        && (c.assoc.is_none() || c.assoc.intersects(lobby))
-        && (c.lobby_req.is_none() || c.lobby_req.intersects(lobby))
+fn hero_types_fit(lobby: Races, c: &crate::cards::CardDef) -> bool {
+    (c.assoc.is_none() || c.assoc.intersects(lobby)) && (c.lobby_req.is_none() || c.lobby_req.intersects(lobby))
 }
 
 pub const DEITIES: [&str; 3] = ["BGFYM_000", "BGFYM_011", "BGFYM_009"];
 
 impl Game {
-    /// The heroes of the hero pool that belong in this lobby (`hero_fits`): the same set
-    /// the hero offers were dealt from. Hero Power and Buddy Discovers draw from them.
+    /// The heroes whose Buddies a Discover may offer: those banned in this lobby too (Illidan's and Rafaam's, 3 of 5
+    /// logged), not those whose types are missing.
+    pub fn buddy_heroes(&self) -> impl Iterator<Item = &'static crate::cards::CardDef> + '_ {
+        db().iter().filter(|c| c.pools.hero && c.kind == CardKind::Hero && hero_types_fit(self.lobby_races, c))
+    }
+
+    /// The heroes of the hero pool that belong in this lobby (`hero_fits`): the same set the hero offers were dealt
+    /// from. Hero Power Discovers draw from them (none of a banned hero's in 34 logged).
     pub fn lobby_heroes(&self) -> impl Iterator<Item = &'static crate::cards::CardDef> + '_ {
         let yshaarj = self.deity.is_some_and(|d| db().get(d).id == "BGFYM_011");
         db().iter()
@@ -180,7 +157,7 @@ impl Game {
         let mut heroes: Vec<CardId> = d
             .iter()
             .filter(|c| c.kind == CardKind::Hero)
-            .filter(|c| c.pools.hero && hero_fits_from(lobby, yshaarj, c, HERO_BANS_BEFORE_SHUFFLE))
+            .filter(|c| c.pools.hero && hero_fits(lobby, yshaarj, c))
             .filter(|c| {
                 c.hero_power.is_some_and(|hp| {
                     script(hp).is_some() || cfg.content == ContentMode::AllVanilla
@@ -189,7 +166,6 @@ impl Game {
             .map(|c| c.cid)
             .collect();
         rng.shuffle(&mut heroes);
-        heroes.retain(|h| hero_fits(lobby, yshaarj, d.get(*h)));
         let mut players: Vec<Player> = (0..n).map(Player::new).collect();
         let per = cfg.hero_choices.max(1);
         for (i, p) in players.iter_mut().enumerate() {
@@ -313,6 +289,8 @@ impl Game {
         let discount = cfg.upgrade_discount_per_turn;
         let pl = &mut *self.players[p];
         pl.ended_turn = false;
+        pl.came.clear();
+        pl.came.extend(pl.board.iter().map(|m| m.eid));
         pl.actions_this_turn = 0;
         pl.freezes_this_turn = 0;
         pl.skipping = false;
@@ -353,6 +331,7 @@ impl Game {
                 m.hp = m.hp.min(m.max_hp);
             }
         }
+        let bare: Vec<EntityId> = pl.board.iter().filter(|m| m.temp_kw.has(Kw::DIVINE_SHIELD)).map(|m| m.eid).collect();
         for m in pl.board.iter_mut() {
             expire_temp(m, turn as u32);
             m.activations = 0;
@@ -376,6 +355,10 @@ impl Game {
         let lesser = self.cfg.lesser_trinket_turn;
         let greater = self.cfg.greater_trinket_turn;
         self.with_recruit(p, |ctx| {
+            // A Divine Shield "until next turn" is lost like any other (a Hammer Hero's +48/+48 among 3 turns).
+            for eid in bare {
+                ctx.emit(crate::event::Event::ShieldLost { side: 0, eid, amount: 0 });
+            }
             if ctx.player_ref(0).unwrap().is_frozen() {
                 // Frozen cards stay (one turn); the rest of the Tavern is refilled. When new cards
                 // come in, "after the Tavern is Refreshed" effects trigger; a fully frozen Tavern
@@ -414,8 +397,8 @@ impl Game {
             }
         });
         // Turn start order: Gold and upgrade discount -> temporary effects expire -> Tavern ->
-        // trinket offer -> trinkets, then Hero Powers -> minions left to right (each gives its
-        // Spellcraft spell as it comes up) -> scheduled -> hand -> triples. Whatever asks for a choice
+        // trinket offer -> what is due this turn -> trinkets, then Hero Powers -> minions left to right (each
+        // gives its Spellcraft spell as it comes up) -> hand -> triples. Whatever asks for a choice
         // holds up the ones after it.
         let pl = &self.players[p];
         let greater = if pl.greater_turn > 0 {
@@ -434,15 +417,9 @@ impl Game {
             self.offer_trinkets(p, CardKind::TrinketGreater);
         }
         self.with_recruit(p, |ctx| {
-            let open = ctx.choices_open(0);
-            crate::content::release_ready_held(ctx, 0, 0);
-            ctx.run_player_hook(0, |s| s.start_of_turn, "start of turn");
-            crate::content::cube_turn_start(ctx, 0);
-            crate::content::hero_start_of_turn(ctx, 0);
-            let rest = Rest::TurnStart { eids: ctx.friendly(0) };
-            if !ctx.wait(0, open, rest.clone()) {
-                ctx.go_on(0, rest);
-            }
+            ctx.player(0).unwrap().scheduled.iter_mut().for_each(|s| s.turns_left = s.turns_left.saturating_sub(1));
+            crate::content::upg372_tw4::scrolls(ctx, 0); // before any choice as well
+            ctx.go_on(0, Rest::TurnDue);
         });
         if self.cfg.record_log {
             self.players[p].turn_events = self.log[log_start..].to_vec();
@@ -1103,7 +1080,8 @@ impl Game {
     }
 }
 
-fn expire_temp(m: &mut Minion, turn: u32) {
+/// What a minion had until now: "until next turn", "this turn".
+pub fn expire_temp(m: &mut Minion, turn: u32) {
     if !m.temp_dr.is_empty() && m.temp_dr_until <= turn {
         m.temp_dr.clear();
         m.temp_dr_until = 0;

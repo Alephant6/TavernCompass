@@ -75,7 +75,7 @@ fn avalanche(c: &mut Ctx, me: Me, t: EntityId) {
     let Some(m) = c.boards[s].get(i).cloned() else {
         return;
     };
-    let (a, h, kw) = (m.atk, m.hp, m.bonus_kw);
+    let (a, h, kw) = (m.atk, m.hp, m.kw); // its card's own keywords too (4 of 4 logged)
     c.sell_minion(s, i);
     let k = me.g();
     c.buff(me.eid, a * k, h * k);
@@ -99,11 +99,12 @@ fn clan_trainer(c: &mut Ctx, me: Me) {
     }
 }
 
+/// "After you play a Blood Gem": one from the hand, not those an effect plays (all of 30 in a real game).
 fn endurer(c: &mut Ctx, me: Me, e: &Event) {
-    let Event::GemPlayed { side, target } = e else {
+    let Event::SpellCast { side, target, card, .. } = e else {
         return;
     };
-    if *side != me.side {
+    if *side != me.side || !c.cast_aimed || !is_blood_gem(*card) {
         return;
     }
     let limit = me.num(0) * me.g();
@@ -132,8 +133,11 @@ fn voidpriest(c: &mut Ctx, me: Me, e: &Event) {
 fn replicator(c: &mut Ctx, me: Me) {
     let Some(p) = c.owner[me.side] else { return };
     // Golden: it summons a Golden one, for the same 2 cards.
-    let hids: Vec<EntityId> = c.g.players[p].hand.iter().rev().take(me.num(0) as usize).map(|h| h.hid).collect();
-    if crate::recruit::discard_together(c, me.side, &hids) > 0 {
+    // With fewer than that to discard there it keeps them and summons nothing.
+    let n = me.num(0) as usize;
+    let hids: Vec<EntityId> =
+        c.g.players[p].hand.iter().rev().take(n).filter(|h| crate::recruit::discardable(h)).map(|h| h.hid).collect();
+    if hids.len() == n && crate::recruit::discard_together(c, me.side, &hids) > 0 {
         let card = if me.golden {
             cid("BG37_515_G")
         } else {
@@ -249,12 +253,8 @@ fn offer_matching(
     }
 }
 
-const INVOCATIONS: [&str; 4] = [
-    "BG22_HERO_001p_t1_s",
-    "BG22_HERO_001p_t2_s",
-    "BG22_HERO_001p_t3_s",
-    "BG22_HERO_001p_t4_s",
-];
+/// The Tavern's four (Water, Earth, Fire, Air), not Bru'kan's.
+const INVOCATIONS: [&str; 4] = ["BG37_890", "BG37_891", "BG37_892", "BG37_893"];
 
 fn outpourer(c: &mut Ctx, me: Me, e: &Event) {
     let Event::Played { side, eid, played } = e else {
@@ -263,10 +263,11 @@ fn outpourer(c: &mut Ctx, me: Me, e: &Event) {
     if *side != me.side || !played.races.intersects(Races::ELEMENTAL) {
         return;
     }
-    let Some(&spell) = c.g.rng.pick(&INVOCATIONS) else {
-        return;
-    };
-    c.you_cast(me.side, cid(spell), 0, *eid, 0);
+    for _ in 0..me.g() {
+        if let Some(&spell) = c.g.rng.pick(&INVOCATIONS) {
+            c.you_cast(me.side, cid(spell), 0, *eid, 0);
+        }
+    }
 }
 
 fn picky_eater(c: &mut Ctx, me: Me, t: EntityId) {
@@ -432,9 +433,10 @@ fn reflector(c: &mut Ctx, me: Me, e: &Event) {
     }
 }
 
-/// Tier 2 on the turn it comes, then 4 and 6 (every one of 6 real games, 2026-12-24).
-fn sr_tier(turns: i32) -> u8 {
-    2 + 2 * turns.clamp(0, 2) as u8
+/// Tier 2 on the turn it comes, then 4 and 6 (every one of 6 real games, 2026-12-24), and 7 for a player who has unlocked
+/// Tier 7 (37.2.1 notes).
+fn sr_tier(turns: i32, tier7: bool) -> u8 {
+    (2 + 2 * turns.clamp(0, 3) as u8).min(if tier7 { 7 } else { 6 })
 }
 
 fn shown_mission_left(c: &Ctx, sh: &crate::script::Shown, goal: i32) -> i32 {
@@ -443,7 +445,7 @@ fn shown_mission_left(c: &Ctx, sh: &crate::script::Shown, goal: i32) -> i32 {
 }
 
 fn sr_scout(c: &mut Ctx, me: Me) {
-    let tier = sr_tier(me.data);
+    let tier = sr_tier(me.data, c.player_ref(me.side).is_some_and(|p| p.tier7));
     for _ in 0..me.g() {
         super::heroes_special::discover_with_gift(c, me.side, me.card, tier, tier);
     }
@@ -452,14 +454,18 @@ fn sr_scout(c: &mut Ctx, me: Me) {
 fn wallow(c: &mut Ctx, me: Me) {
     let race = c.most_common_race(me.side).unwrap_or(Races::NONE);
     let gifts = super::window_gifts(c);
-    let top = c.tier(me.side).max(me.num(1) as u8); // up to your Tier (27 real Discovers, none above it)
+    let turn = c.g.turn;
+    let top = c.tier(me.side).max(6); // whatever your Tier (at Tier 4, 32 of 66 real options were above it)
     let cands: Vec<CardId> =
         c.g.universe
             .iter()
             .copied()
             .filter(|x| {
                 let d = db().get(*x);
-                d.is_minion() && (me.num(1) as u8..=top).contains(&d.tier) && d.races.intersects(race)
+                d.is_minion()
+                    && (me.num(1) as u8..=top).contains(&d.tier)
+                    && d.races.intersects(race)
+                    && crate::recruit::gift_discoverable(d, turn)
             })
             .collect();
     for _ in 0..me.g() {
@@ -782,14 +788,18 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // Timewarped Slinger: Battlecry: make another Murloc Golden (golden: two other Murlocs), the one you
-        // choose; again (four times with Brann) it does nothing more.
+        // choose, in the Tavern too; again (four times with Brann) it does nothing more. Triggered by another card
+        // a golden one makes one Golden each time (2 of 2 turns' ends).
         (
             "BG37_Giant_801",
             Script {
-                battlecry_target: TargetSpec::FriendlyGildable(Races::MURLOC, 7),
+                battlecry_target: TargetSpec::AnyGildable(Races::MURLOC),
                 battlecry: Some(|c, me, t| {
-                    if let Some(m) = c.minion_mut(t).filter(|m| !m.golden) {
+                    if let Some(m) = c.find_any_mut(t).filter(|m| !m.golden) {
                         make_golden(m);
+                    }
+                    if c.triggered_battlecries > 0 {
+                        return;
                     }
                     for _ in i32::from(t != 0)..me.g() {
                         let other = |m: &Minion| m.alive() && m.is(Races::MURLOC) && !m.golden;
@@ -924,7 +934,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 flags: flag::TURN_USES,
                 on_event: Some(endurer),
-                listens: ev::GEM_PLAYED,
+                listens: ev::SPELL_CAST,
                 start_of_turn: Some(|c, me| {
                     if let Some(m) = c.minion_mut(me.eid) {
                         m.counter = 0;
@@ -1229,7 +1239,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 shown: Some(|_, sh| {
                     let left = (sh.num(0) - sh.counter()).max(0);
                     if sh.golden {
-                        vec![sh.num(0), left]
+                        vec![left, sh.num(0)] // as the log has them
                     } else {
                         vec![left]
                     }
@@ -1258,7 +1268,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                 }),
                 on_sell: Some(sr_scout),
-                shown: Some(|_, sh| vec![sr_tier(sh.counter()) as i32]),
+                shown: Some(|c, sh| vec![sr_tier(sh.counter(), c.player_ref(sh.side).is_some_and(|p| p.tier7)) as i32]),
                 flags: flag::IMPROVES,
                 ..E
             },

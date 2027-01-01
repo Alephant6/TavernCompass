@@ -298,7 +298,7 @@ class Logs:
         if stream in SEEN:  # of the logs that have it, one that counts
             self.db.executemany("INSERT INTO known VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET log = excluded.log"
                                 f" WHERE {log in counting:d} AND log NOT IN ({', '.join(map(str, counting)) or 0})",
-                                [(_number(it.line_id(x)), stream, day, log) for x in lines])
+                                [(_number(it.line_id(x)), stream, day, log) for x in lines if not it.is_hole(x)])
             self._touch(stream)
             return
         kinds, read = set(), self.db.execute("SELECT read FROM logs WHERE n = ?", (log,)).fetchone()[0]

@@ -1037,7 +1037,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG24_Reward_363",
             Script {
-                start_of_turn: Some(|c, me| {
+                asks_last: Some(|c, me| {
                     let owned: Vec<CardId> = c
                         .player_ref(me.side)
                         .map(|p| p.rewards.clone())
@@ -1315,17 +1315,21 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                             .filter(|m| !m.golden)
                             .cloned()
                             .collect();
-                    let picks = c.g.rng.sample_indices(board.len(), 3);
-                    let options = picks
-                        .into_iter()
-                        .map(|i| {
-                            let mut m = board[i].clone();
-                            m.eid = c.g.alloc_eid();
-                            m.pool_copies = 0;
-                            Item::Minion(m)
-                        })
-                        .collect();
-                    c.offer_discover(me.side, me.card, options);
+                    // Twice after the fight that knocked that opponent out (3 of 3 logged; once after the 5 others).
+                    let out = c.g.players[p].last_opponent == Some(o) && !c.g.players[o].alive;
+                    for _ in 0..if out { 2 } else { 1 } {
+                        let picks = c.g.rng.sample_indices(board.len(), 3);
+                        let options = picks
+                            .into_iter()
+                            .map(|i| {
+                                let mut m = board[i].clone();
+                                m.eid = c.g.alloc_eid();
+                                m.pool_copies = 0;
+                                Item::Minion(m)
+                            })
+                            .collect();
+                        c.offer_discover(me.side, me.card, options);
+                    }
                 }),
                 ..E
             },
@@ -1528,9 +1532,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG28_Reward_514",
             Script {
                 start_of_turn: Some(|c, me| {
-                    let tier = c.tier(me.side);
                     for _ in 0..5 {
-                        let Some(s) = c.random_spell(|d| d.tier <= tier) else {
+                        let Some(s) = c.random_cast(me.side) else {
                             return;
                         };
                         let spec = effect_target_spec(s).unwrap_or(TargetSpec::None);
@@ -1662,7 +1665,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 start_of_turn: Some(|c, me| {
                     give_n(c, me.side, "BG33_890t", 1);
                     let tier = c.tier(me.side);
-                    c.discover_spell(me.side, me.card, 3, |d| d.tier <= tier);
+                    c.discover_spell(me.side, me.card, 3, |d| d.tier <= tier && !d.no_teach);
                 }),
                 ..E
             },
@@ -1850,11 +1853,11 @@ const POWER_BOUND_BUDDIES: [&str; 14] = [
     "TB_BaconShop_HERO_67_Buddy", // Raging Contender: Trash for Treasure
 ];
 
-/// The Buddies of the lobby's heroes (`Game::lobby_heroes`) that have a script, minus temporarily
+/// The Buddies of the lobby's heroes (`Game::buddy_heroes`) that have a script, minus temporarily
 /// banned ones (resource pack `temporary_bans`): Vaelastrasz; and minus the Hero-Power-bound ones.
 pub fn buddy_pool(g: &Game) -> Vec<CardId> {
     let all = g.cfg.content == crate::config::ContentMode::AllVanilla;
-    g.lobby_heroes()
+    g.buddy_heroes()
         .filter_map(|d| d.buddy)
         .filter(|b| {
             let id = db().get(*b).id.as_str();

@@ -134,6 +134,8 @@ class BgGame:
     tavern_types: dict = field(default_factory=dict)  # minion type or "ALL" -> [Attack, Health] of the Tavern's minions of it, this game
     bought: tuple = (0, [])  # turn, the minions bought in it (Kurtrus gives a copy of one)
     pot: list = field(default_factory=list)  # what Cookie threw into the pot
+    buying: int = 0  # the turn a card was last bought
+    helpful: int = 0  # the Refreshes a Knockoff Wisdomball still makes helpful
     wisdom: int = 0  # the turn a Timewarped Wisdomball was played: its Refreshes can be helpful
     flown: str = ""  # Galewing's flightpath under way, or the last one
     owned: list = field(default_factory=list)  # names of our minions in play and hand, and Magnetic ones merged in
@@ -186,6 +188,10 @@ class BgGame:
 
     def results(self) -> list[str]:
         return [r.result for r in self.turns.values() if r.result]
+
+    def beaten(self) -> bool:
+        """The last fight that was no tie was lost: what "if you lost your last combat" asks."""
+        return next((r == "L" for r in reversed(self.results()) if r != "T"), False)
 
     @property
     def comp(self) -> str:

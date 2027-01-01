@@ -32,20 +32,22 @@ def main():
                 sync.learn_peers(store, peer)  # asked the next time
             except Exception as e:  # an unreachable node: the others still count
                 print(url, f"{type(e).__name__}: {e}")
-    best, bad = {}, 0  # a trace sent anew after its log was read again by a newer program stands for the older one
+    best, bad = {}, 0  # of one game sent more than once the whole one stands, then the one read by the newest program
     for line in store.lines("trace", vouched=True):
         try:  # a node may have taken anything into its log
             it.check("trace", line)
             item = it.read(line)
-            lobby, t = item["lobby"], games.restated(item["trace"])
-            if t["v"] <= trace.VERSION:
-                games.rules_of(trace.states(t))
+            lobby, was, t = item["lobby"], item["trace"]["v"], trace.upgrade(item["trace"])
+            if t is None:
+                continue
+            games.rules_of(trace.states(t))
             name = f"{lobby}-{hashlib.sha256(t['hero'].encode()).hexdigest()[:8]}.json"
         except Exception:
             bad += 1
             continue
-        if name not in best or t["v"] > best[name]:
-            best[name] = t["v"]
+        rank = not t["lacks"], was
+        if name not in best or rank > best[name]:
+            best[name] = rank
             games.put(out / name, lobby, t)
     names = set(best)
     for p in out.glob("*.json") if names else ():  # none: no node has answered yet

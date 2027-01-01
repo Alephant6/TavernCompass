@@ -115,7 +115,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG28_583",
             Script {
                 on_event: Some(|c, me, e| {
-                    if let Event::GemPlayed { side, target } = e
+                    if let Event::GemPlayed { side, target, .. } = e
                         && *side == me.side
                         && *target == me.eid
                         // Never onto another Roogug.
@@ -213,9 +213,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG20_GEMt",
             Script {
                 spell: Some(|c, me, _| {
-                    for t in c.friendly(me.side) {
-                        c.play_gem(me.side, t);
-                    }
+                    c.gem_rounds(me.side, 1, |_| true);
                 }),
                 ..E
             },

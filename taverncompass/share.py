@@ -97,14 +97,13 @@ def boards_of(combats) -> tuple[dict, dict]:
 
 
 def unshared_traces(games, folder: Path, since: float, log=print):
-    """(kept log, [(lobby, decision trace)]) of the logs (gamelog.Keeper) written after a moment and not read with the
-    present trace format yet, one that has grown or that an update reads better included: what the network in ai/ learns
-    from. Overlays up to 20261225.0858 kept them as .gz (docs/release.md)."""
-    paths = [p for p in sorted(folder.glob("*.log.?z")) if p.stat().st_mtime >= since and games.traced(p) != trace.VERSION]
+    """(kept log, [(lobby, decision trace)]) of the logs (gamelog.Keeper) written after a moment and not read yet, one that
+    has grown or that an update reads better (trace.REREAD) included: what the network in ai/ learns from."""
+    paths = [p for p in sorted(folder.glob("*.log.xz")) if p.stat().st_mtime >= since and (games.traced(p) or 0) < trace.REREAD]
     for path in paths:
         try:
             found = trace.from_log(path)
-        except Exception as e:  # a log it cannot read: tried again with the next version
+        except Exception as e:  # a log it cannot read: tried again when REREAD goes up
             log(f"sync: no traces from {path.name}: {e!r}")
             found = []
         yield path, found

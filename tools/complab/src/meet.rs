@@ -1,5 +1,5 @@
 //! Real boards against real boards, as they stood: how strong a comp is once players have it, with
-//! nobody's play in between, and what its minions keep from a fight.
+//! nobody's play in between, and what its minions, its Deity and its hand have of a fight and of the next turn's start.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -18,6 +18,9 @@ pub struct Job {
 #[derive(Deserialize)]
 struct Meet {
     turn: u32,
+    /// The lobby's minion types (none given: any five).
+    #[serde(default)]
+    tribes: Vec<String>,
     side: side::SideIn,
     opps: Vec<side::SideIn>,
 }
@@ -29,34 +32,40 @@ fn four() -> u64 {
 fn one(x: &Meet, fights: u64) -> Value {
     let (mut won, mut n) = (0.0, 0u32);
     let mut gains: Vec<BTreeMap<(i32, i32), u32>> = vec![];
-    let mut blank = Game::new(1, RulesConfig::live());
-    wipe(&mut blank, 0);
-    wipe(&mut blank, 1);
+    let mut blank = side::blank_game(&x.tribes, 1);
     blank.turn = x.turn;
+    blank.cfg.triple_copies = 3;
+    blank.players[2..].iter_mut().for_each(|p| p.alive = false); // nobody else's bananas
     side::set_side(&mut blank, 0, &x.side, &mut vec![], &mut vec![]);
     let mine: Vec<_> = blank.players[0].board.iter().map(|m| (m.eid, m.atk, m.hp)).collect();
     gains.resize(mine.len(), BTreeMap::new());
+    // The Deity's size, the cards held and the Gold as the next turn begins.
+    let (mut deity, mut held) = (BTreeMap::new(), BTreeMap::new());
     for (k, o) in x.opps.iter().enumerate() {
         let mut g = blank.clone();
         side::set_side(&mut g, 1, o, &mut vec![], &mut vec![]);
         for j in 0..fights {
             let mut c = g.clone();
             c.rng = Rng::new((k as u64 * 7919 + j).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-            won += match c.simulate_combat(0, Some(1), None).winner {
-                0 => 1.0,
-                2 => 0.5,
-                _ => 0.0,
-            };
+            let winner = c.simulate_combat(0, Some(1), None).winner;
+            won += [1.0, 0.0, 0.5][winner as usize];
             n += 1;
+            c.players[0].stats.won_last = winner == 0;
+            c.start_turn();
             for (got, b) in gains.iter_mut().zip(&mine) {
                 if let Some(m) = c.players[0].board.iter().find(|m| m.eid == b.0) {
                     *got.entry((m.atk - b.1, m.hp - b.2)).or_default() += 1;
                 }
             }
+            let p = &c.players[0];
+            if let Some(d) = &p.deity {
+                *deity.entry((d.atk, d.hp)).or_default() += 1;
+            }
+            *held.entry(((p.hand.len() + p.hand_queue.len()) as i32, p.gold)).or_default() += 1;
         }
     }
     let list = |v: &BTreeMap<(i32, i32), u32>| v.iter().map(|(x, n)| (x.0, x.1, *n)).collect::<Vec<_>>();
-    json!({"share": won / f64::from(n.max(1)), "gains": gains.iter().map(list).collect::<Vec<_>>()})
+    json!({"share": won / f64::from(n.max(1)), "gains": gains.iter().map(list).collect::<Vec<_>>(), "deity": list(&deity), "held": list(&held)})
 }
 
 pub fn run_job(job: Job) {

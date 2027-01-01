@@ -14,7 +14,7 @@
 //! every type of the lobby. One of the minions is of the most common type, the others only as often as chance has it,
 //! at most one of each other type. A few cards ask for more (`tw_min_minions`, `tw_mixed`, and `card_ok`: the Developer
 //! Insight).
-//! Checked against 221 visits of real games (tools/offercheck.py): chi-squared 215 for 192 cards; a minion of the most
+//! Checked against 1169 visits of real games (tools/offercheck.py): chi-squared 217 for 199 cards; a minion of the most
 //! common type in 148 of 149 visits of players in one; the hand does not count.
 //!
 //! Unspent Chronum is lost; only Timewarped Investment (offered in the Minor Timewarp of the global
@@ -37,7 +37,18 @@ fn is_power(d: &CardDef) -> bool {
     d.id.starts_with("BG34_HeroPowerSpell_") || d.id.starts_with("BG37_HeroPowerSpell_")
 }
 
-/// Card-specific offer conditions (Developer Insight).
+/// The Hero Powers that copy (Voone, Reno, Zerek, Sylvanas) or bend time (Eternus, Morchie), and those that make
+/// minions cost or sell for another price (Gallywix, Millhouse, Sindragosa, Flurgl, Hoggarr, Kael'thas).
+const COPIERS: [&str; 4] = ["BG26_HERO_104p", "TB_BaconShop_HP_046", "BG31_HERO_005p", "BG23_HERO_306p"];
+const TIME_BENDERS: [&str; 2] = ["BG37_HERO_301p", "BG34_HERO_004p"];
+const PRICES: [&str; 5] = ["TB_BaconShop_HP_008", "TB_BaconShop_HP_054", "TB_BaconShop_HP_014", "TB_BaconShop_HP_056", "TB_BaconShop_HP_066"];
+const HOGGARR: &str = "BG26_HERO_101p";
+
+/// `tw_any` cards that only players in their type are offered all the same: Timewarped Substrate (to others 0 where 15
+/// are expected, of 254 visits) and Timewarped Efficient Engineer (2 where 22 are, of 174).
+const NOT_ANY: [&str; 2] = ["BG34_PreMadeChamp_032", "BG37_Giant_401"];
+
+/// Card-specific offer conditions: the Developer Insight, the notes of 37.2.2, and 1169 real visits where neither says.
 /// Not implemented on purpose: "Jungle King / Tamuzo only if you summoned a minion in the previous
 /// combat" -- they follow the Beast type rule alone.
 fn card_ok(c: &Ctx, side: Side, d: &CardDef) -> bool {
@@ -46,21 +57,22 @@ fn card_ok(c: &Ctx, side: Side, d: &CardDef) -> bool {
     };
     let board = &c.boards[side];
     let hero = pl.hero.map(|h| db().get(h).id.as_str()).unwrap_or("");
+    let power = |banned: &[&str]| pl.power_cards().any(|p| banned.contains(&db().get(p).id.as_str()));
     match d.id.as_str() {
-        // Timewarped Skipper: not for heroes whose minions sell or cost differently.
-        "BG34_Giant_072" => ![
-            "TB_BaconShop_HERO_10",
-            "TB_BaconShop_HERO_49",
-            "TB_BaconShop_HERO_27",
-            "TB_BaconShop_HERO_55",
-            "BG26_HERO_101",
-            "TB_BaconShop_HERO_60",
-        ]
-        .contains(&hero),
-        // Timewarped Lei: the hero needs a Buddy of its own (4 in 103 visits; 15 expected if any would do).
+        // Timewarped Clan Trainer, Skipper and Future Fighter (0 where 11 are expected).
+        "BG37_Giant_891" => !power(&COPIERS) && !power(&TIME_BENDERS),
+        "BG34_Giant_072" => !power(&COPIERS) && !power(&TIME_BENDERS) && !power(&PRICES) && !power(&[HOGGARR]),
+        "BG37_Giant_402" => !power(&COPIERS) && !power(&PRICES),
+        // Timewarped Lei: the hero needs a Buddy of its own, of Tier 4 or higher (25 where 33 are expected; with one of
+        // a lower Tier 0 where 34 are, of 245 visits).
         "BG34_Giant_602" => c.owner[side]
             .and_then(|p| super::buddies_c::power_buddy(c, p))
-            .is_some_and(|b| b != cid(super::buddies_c::FRIEND)),
+            .is_some_and(|b| b != cid(super::buddies_c::FRIEND) && db().get(b).tier >= 4),
+        // Timewarped Amalgadon: only Eternus on turn 1 was offered one (to others 0 where 15 are expected, of 235 visits).
+        "BG37_Giant_894" => board.is_empty(),
+        // Power of Sylvanas: not with Aberrations (0 in 300 such visits). Those of other heroes come in lobbies without
+        // the hero too (Jeeves' 17 times in 285 with Elementals).
+        "BG34_HeroPowerSpell_017" => !c.g.lobby_races.intersects(Races::ABERRATION),
         // Timewarped Saurolisk: not for N'Zoth.
         "BG34_Giant_202" => hero != "TB_BaconShop_HERO_93",
         // Timewarped Murk-Eye: needs a Battlecry minion.
@@ -122,14 +134,12 @@ fn eligible(c: &mut Ctx, side: Side, major: bool) -> (Vec<&'static CardDef>, Rac
     let powers = c.g.players[p].powers.len();
     let owned: Vec<CardId> = c.g.players[p].power_cards().collect();
 
-    let in_lobby = std::cell::LazyCell::new(|| hero_power_pool(c.g));
-
     let cands: Vec<&CardDef> = db()
         .iter()
         .filter(|d| in_pool(d, tier, lobby))
         .filter(|d| all || script(d.cid).is_some())
         // One and the same type must be in the lobby and one the player is in.
-        .filter(|d| d.tw_free || d.tw_mixed || d.tw_any || d.tw_types.intersects(Races(lobby.0 & in_types.0)))
+        .filter(|d| d.tw_free || d.tw_mixed || d.tw_any && !NOT_ANY.contains(&d.id.as_str()) || d.tw_types.intersects(Races(lobby.0 & in_types.0)))
         .filter(|d| !d.tw_mixed || races.is_empty() || distinct_types_of(&races) >= 3)
         .filter(|d| warband >= d.tw_min_minions as usize)
         .filter(|d| {
@@ -137,7 +147,7 @@ fn eligible(c: &mut Ctx, side: Side, major: bool) -> (Vec<&'static CardDef>, Rac
                 return true;
             }
             // A second Hero Power: only while the player has one, and not their own.
-            powers < 2 && named_power(d.cid).is_some_and(|hp| !owned.contains(&hp) && in_lobby.contains(&hp))
+            powers < 2 && named_power(d.cid).is_some_and(|hp| !owned.contains(&hp))
         })
         // Timewarped Investment saves a Chronum for the Major Timewarp: only with the global
         // system, in the Minor one.
@@ -151,7 +161,8 @@ fn eligible(c: &mut Ctx, side: Side, major: bool) -> (Vec<&'static CardDef>, Rac
 /// costing `cost` Chronum, by weight, of any type in the lobby (12 real Discovers: no more of the player's own type than
 /// of the others, and two of another type in one). Second Hero Powers are never Discovered.
 pub fn discover(c: &mut Ctx, me: Me, major: bool, cost: i32, minions_only: bool) {
-    let cands = pool_cards(c, major, |d| d.cost == cost && (d.kind == CardKind::Minion || !minions_only));
+    let own = c.generating_minion();
+    let cands = pool_cards(c, major, |d| d.cost == cost && Some(d.cid) != own && (d.kind == CardKind::Minion || !minions_only));
     let options = c.weighted_distinct(cands, 3).into_iter().map(|x| c.new_item(me.side, x)).collect::<Vec<_>>();
     c.offer_discover(me.side, me.card, options);
 }
@@ -269,6 +280,9 @@ fn bought_inner(c: &mut Ctx, side: Side, item: Item) {
     if !matches!(item, Item::Minion(_))
         && script(card).is_some_and(|s| s.has_flag(flag::CAST_ON_BUY))
     {
+        // On its way it was in the hand, if only for a moment (Peggy Sturdybone gives for it).
+        let hid = c.g.alloc_eid();
+        c.emit(Event::CardAdded { side, hid });
         c.cast_spell(side, card, 0, 0, 0);
         return;
     }

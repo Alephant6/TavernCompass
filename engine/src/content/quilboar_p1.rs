@@ -4,12 +4,6 @@ use super::*;
 
 const BARRAGE: &str = "BG34_689"; // Blood Gem Barrage
 
-fn gems_on_all(c: &mut Ctx, side: Side, n: i32, f: impl Fn(&Minion) -> bool) {
-    for t in c.friendly_where(side, f) {
-        gems_on(c, side, t, n);
-    }
-}
-
 pub fn scripts() -> Vec<(&'static str, Script)> {
     vec![
         // Gem Rat: end of turn, get 1 (2) Gem Days.
@@ -122,7 +116,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     {
                         return;
                     }
-                    gems_on_all(c, me.side, me.num(0) * me.g(), |m| m.is(Races::QUILBOAR));
+                    c.gem_rounds(me.side, me.num(0) * me.g(), |m| m.is(Races::QUILBOAR));
                 }),
                 listens: ev::CARD_PLAYED,
                 ..E
@@ -136,7 +130,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 choose_one: true,
                 battlecry: Some(|c, me, _| {
                     if me.opt_a() {
-                        gems_on_all(c, me.side, 3 * me.g(), |_| true);
+                        c.gem_rounds(me.side, 3 * me.g(), |_| true);
                     }
                     if me.opt_b() {
                         for _ in 0..3 * me.g() {
