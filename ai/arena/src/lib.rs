@@ -233,6 +233,7 @@ fn position(x: &str, seed: u64) -> PyResult<Option<Game>> {
 struct Rules<'a> {
     tracks: &'a [Track],
     kin: Option<&'a Kin>,
+    carry: Option<&'a Carry>,
     starts: &'a BTreeMap<u32, Vec<side::SideIn>>,
     marks: &'a [u32],
     bots: [bool; SEATS],
@@ -284,6 +285,8 @@ impl Slot {
             for p in 0..self.game.players.len() {
                 if let Some(k) = self.follows(p) && !self.game.is_over() && self.game.needs_action(p) {
                     let board = board_of(rules.tracks, rules.kin, k, self.game.turn, self.game.lobby_races);
+                    let own = rules.carry.and(board).and_then(|(b, _)| Carry::settled(b, k, self.game.lobby_races));
+                    let board = board.map(|(b, theirs)| (own.as_ref().unwrap_or(b), theirs));
                     progressed |= real_turn(&mut self.game, p, board);
                     self.new_turn(rules);
                 } else if rules.bots[p] && !self.game.is_over() && self.game.needs_action(p) {
@@ -488,6 +491,7 @@ struct Arena {
     real_seats: [bool; SEATS],
     tracks: Vec<Track>,
     kin: Option<Kin>,
+    carry: Option<Carry>,
     /// The share of the other seats given tavern tiers for free (`set_gifts`).
     gifts: f32,
     /// Real players' sides by turn, and the share of the other seats that take one over (`set_starts`).
@@ -545,7 +549,7 @@ impl Arena {
             size: vec![],
             acts: [(0, 0); SEATS],
             marked: vec![],
-            track: self.pick_tracks(s, &start),
+            track: self.pick_tracks(s, &start, game.lobby_races),
             gift: if position.is_some() { [None; SEATS] } else { self.pick_gifts(s) },
             start,
             over: false,
@@ -587,9 +591,11 @@ impl Arena {
 
     /// The real player each seat that follows one follows in the game of seed `s`: also a seat that is to take over a
     /// real player's game, until then. What it played itself up to there would be thrown away.
-    fn pick_tracks(&self, s: u64, start: &[Option<(u32, u64)>; SEATS]) -> [Option<usize>; SEATS] {
+    fn pick_tracks(&self, s: u64, start: &[Option<(u32, u64)>; SEATS], lobby: Races) -> [Option<usize>; SEATS] {
+        let fitting = self.carry.as_ref().map(|c| c.pick(s, lobby));
         std::array::from_fn(|p| {
-            ((self.real_seats[p] || start[p].is_some()) && !self.tracks.is_empty()).then(|| mix(s, 0x7E41 + p as u64) as usize % self.tracks.len())
+            ((self.real_seats[p] || start[p].is_some()) && !self.tracks.is_empty())
+                .then(|| fitting.map_or_else(|| mix(s, 0x7E41 + p as u64) as usize % self.tracks.len(), |x| x[p]))
         })
     }
 }
@@ -685,6 +691,69 @@ impl Kin {
         });
         let fewest = || near.map(|x| x.0).min_by_key(|&j| (of(j).strangers(lobby), j.abs_diff(at)));
         boards[taken.map(|x| x.0).or_else(fewest).unwrap_or(at)]
+    }
+}
+
+/// Seats that follow one player through the whole game (`set_real_seats`, `carry`): a board of another game each turn, as `Kin` gives,
+/// has no minion of the one before. Here the lobby gets players whose minions' types it has, and what is left of other types is
+/// another card of the lobby from then on, the same one every turn.
+struct Carry {
+    /// The tracks made of one real player's game, which differ only in strength, and of what types its minions were, how often.
+    people: Vec<(Vec<usize>, Vec<(Races, u32)>)>,
+}
+
+impl Carry {
+    /// `names` of the tracks: what comes before a '#' is the real player.
+    fn new(tracks: &[Track], names: &[String]) -> Self {
+        let mut people: BTreeMap<&str, (Vec<usize>, BTreeMap<u16, u32>)> = BTreeMap::new();
+        for (k, (t, name)) in tracks.iter().zip(names).enumerate() {
+            let (of, types) = people.entry(name.split('#').next().unwrap_or(name)).or_default();
+            if of.is_empty() {
+                let of = |m: &side::MinionIn| db().find(&m.card).map(|c| db().get(c).races).filter(|r| *r != Races::NONE);
+                t.iter().flat_map(|b| b.1.minions.iter().filter_map(of)).for_each(|r| *types.entry(r.0).or_default() += 1);
+            }
+            of.push(k);
+        }
+        Self { people: people.into_values().map(|(of, types)| (of, types.into_iter().map(|(r, n)| (Races(r), n)).collect())).collect() }
+    }
+
+    /// A track for every seat of the game of seed `s`: of the sixteenth of the players (enough for every seat to have its own) with the
+    /// smallest share of minions of no type of `lobby`.
+    fn pick(&self, s: u64, lobby: Races) -> [usize; SEATS] {
+        let strange = |types: &[(Races, u32)]| {
+            let (all, out) = types.iter().fold((0, 0), |(all, out), (r, n)| (all + n, out + if r.intersects(lobby) { 0 } else { *n }));
+            out as f32 / all.max(1) as f32
+        };
+        let mut order: Vec<(f32, u64, usize)> = self.people.iter().enumerate().map(|(i, x)| (strange(&x.1), mix(s, 0xCA11 + i as u64), i)).collect();
+        order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        order.truncate((order.len() / 16).max(2 * SEATS));
+        order.sort_by_key(|x| x.1);
+        std::array::from_fn(|p| {
+            let of = &self.people[order[p % order.len()].2].0;
+            of[mix(s, 0x7E41 + p as u64) as usize % of.len()]
+        })
+    }
+
+    /// The side `s` of track `k` with a card of `lobby`, of the same tavern tier and the same stats, for each of another type; none if all fit.
+    fn settled(s: &side::SideIn, k: usize, lobby: Races) -> Option<side::SideIn> {
+        let strange = |m: &side::MinionIn| {
+            db().find(&m.card).filter(|&c| db().get(c).races != Races::NONE && !db().get(c).races.intersects(lobby))
+        };
+        s.minions.iter().any(|m| strange(m).is_some()).then(|| {
+            let mut s = s.clone();
+            for m in &mut s.minions {
+                let Some(card) = strange(m) else { continue };
+                let normal = db().get(db().normal_of(card));
+                let fits = |c: &&hsbg_engine::cards::CardDef| {
+                    c.pools.minion && c.normal.is_none() && c.tier == normal.tier.max(1) && c.races.intersects(lobby) && (c.assoc.is_none() || c.assoc.intersects(lobby))
+                };
+                let n = db().iter().filter(fits).count();
+                let Some(other) = (n > 0).then(|| db().iter().filter(fits).nth(mix(mix(k as u64, lobby.0 as u64), normal.cid.idx() as u64) as usize % n)).flatten() else { continue };
+                let id = if card == normal.cid { other.cid } else { other.golden.unwrap_or(other.cid) };
+                *m = side::MinionIn { card: db().get(id).id.clone(), tier: 0, data: vec![], parts: vec![], ench: vec![], ench_data: vec![], ench_data2: vec![], ench_n: vec![], echo: vec![], ..m.clone() };
+            }
+            s
+        })
     }
 }
 
@@ -838,6 +907,7 @@ impl Arena {
             real_seats: [false; SEATS],
             tracks: vec![],
             kin: None,
+            carry: None,
             gifts: 0.0,
             starts: BTreeMap::new(),
             start_share: 0.0,
@@ -854,7 +924,7 @@ impl Arena {
     /// in the columns `present` (first, end) of each one's observation}.
     fn ask<'py>(&mut self, py: Python<'py>, present: Vec<(usize, usize)>) -> PyResult<Bound<'py, PyDict>> {
         let tac = &self.tactics.ok_or_else(|| PyValueError::new_err("call set_tactics first: a network plays far worse without what it learnt with"))?;
-        let rules = Rules { tracks: &self.tracks, kin: self.kin.as_ref(), starts: &self.starts, marks: &self.marks, bots: self.bots };
+        let rules = Rules { tracks: &self.tracks, kin: self.kin.as_ref(), carry: self.carry.as_ref(), starts: &self.starts, marks: &self.marks, bots: self.bots };
         let seed = self.seed;
         let slots = &mut self.slots;
         self.roots = py.detach(|| {
@@ -954,7 +1024,7 @@ impl Arena {
         }
         let (rows, logits, values, learn) = (&*rows, &*logits, &*values, learn.as_deref());
         let (seed, lam, keep, once, utility) = (self.seed, [self.lam, self.value_lam], self.learn, self.once, self.utility);
-        let rules = Rules { tracks: &self.tracks, kin: self.kin.as_ref(), starts: &self.starts, marks: &self.marks, bots: self.bots };
+        let rules = Rules { tracks: &self.tracks, kin: self.kin.as_ref(), carry: self.carry.as_ref(), starts: &self.starts, marks: &self.marks, bots: self.bots };
         let (search, searched) = (self.search.as_ref().zip(self.tactics), &self.searched);
         let slots = &mut self.slots;
         let finished: Vec<(Vec<Done>, Option<[u8; SEATS]>, bool)> = py.detach(|| {
@@ -1081,8 +1151,9 @@ impl Arena {
     /// `real_turn`): JSON lines {"who", "turn", "side"}, a player's boards those with one "who";
     /// players with fewer than `min_boards` are left out. `kin`: a board without a health of its own is not taken as it is, but
     /// one about as strong whose minions' tribes, one or many, are all in the lobby: real opponents hold, and take out of the pool, nothing else. Starts the arena's games over.
-    #[pyo3(signature = (lines, seats, min_boards, kin=false))]
-    fn set_real_seats(&mut self, lines: &str, seats: Vec<usize>, min_boards: usize, kin: bool) -> PyResult<usize> {
+    /// `carry`: every seat keeps to one player and the cards it has (`Carry`); then `kin` changes nothing.
+    #[pyo3(signature = (lines, seats, min_boards, kin=false, carry=false))]
+    fn set_real_seats(&mut self, lines: &str, seats: Vec<usize>, min_boards: usize, kin: bool, carry: bool) -> PyResult<usize> {
         let mut by: BTreeMap<String, Track> = BTreeMap::new();
         for l in lines.lines().filter(|l| !l.trim().is_empty()) {
             let v: serde_json::Value = serde_json::from_str(l).map_err(|e| PyValueError::new_err(e.to_string()))?;
@@ -1092,11 +1163,13 @@ impl Arena {
             let side = serde_json::from_value(v["side"].clone()).map_err(|e| PyValueError::new_err(e.to_string()))?;
             by.entry(who.to_string()).or_default().push((turn as u32, side));
         }
-        self.tracks = by.into_values().filter(|t| t.len() >= min_boards).collect();
+        let names: Vec<String>;
+        (names, self.tracks) = by.into_iter().filter(|(_, t)| t.len() >= min_boards).unzip();
         for t in &mut self.tracks {
             t.sort_by_key(|x| x.0);
         }
-        self.kin = kin.then(|| Kin::new(&self.tracks, self.cfg.lobby_races));
+        self.carry = carry.then(|| Carry::new(&self.tracks, &names));
+        self.kin = (kin && !carry).then(|| Kin::new(&self.tracks, self.cfg.lobby_races));
         for p in seats {
             if p >= SEATS {
                 return Err(PyValueError::new_err(format!("no seat {p}")));
@@ -1222,7 +1295,7 @@ impl Arena {
                 s.trial = Some(Trial { first, turn: 0, seen: [f32::NAN; 4], at: (0, f32::NAN), ways, short });
                 (s.game.rng, s.rng, s.episode) = (Rng::new(mix(seed, 0x9A3E)), Rng::new(mix(seed, 0xA5A5)), seed & 0xFFFF_FFFF);
                 if anew {
-                    s.track = from.pick_tracks(mix(seed, 0x0A4E), &s.start);
+                    s.track = from.pick_tracks(mix(seed, 0x0A4E), &s.start, s.game.lobby_races);
                     for p in 0..SEATS {
                         let now = s.game.turn;
                         if let Some(k) = s.follows(p)
@@ -1230,7 +1303,8 @@ impl Arena {
                             && s.game.players[p].ended_turn
                             && let Some((b, theirs)) = board_of(&from.tracks, from.kin.as_ref(), k, now, s.game.lobby_races)
                         {
-                            put_real(&mut s.game, p, b, theirs);
+                            let own = from.carry.as_ref().and_then(|_| Carry::settled(b, k, s.game.lobby_races));
+                            put_real(&mut s.game, p, own.as_ref().unwrap_or(b), theirs);
                         }
                     }
                 }

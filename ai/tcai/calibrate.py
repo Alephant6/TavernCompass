@@ -19,7 +19,7 @@ import numpy as np
 import tcarena
 import torch
 
-from .lobbies import HUMAN, LIVE_RULES, REAL_MIN, TACTICS, bend_of, met, met_boards, power, real_boards
+from .lobbies import HUMAN, LIVE_RULES, REAL_MIN, TACTICS, bend_file, bend_of, carried, met, met_boards, power, real_boards
 from .model import net_of
 from .play import finish, player
 
@@ -38,9 +38,9 @@ def alive(marks):
     return out
 
 
-def play(net, fn, L, opponents, games, seed):
+def play(net, fn, L, opponents, games, seed, carry=False):
     a = tcarena.Arena(games, seed, LIVE_RULES, once=True)
-    a.set_real_seats(opponents, list(range(1, 8)), REAL_MIN)
+    a.set_real_seats(opponents, list(range(1, 8)), REAL_MIN, False, carry)
     a.set_marks(MARKS)
     a.set_tactics(**TACTICS)
     (places, marks, _), = finish([(a, 0)], net, (fn, None), L)
@@ -52,7 +52,7 @@ def bent(lines, bend, net, fn, L, args):
     seen_there = {t: np.array([power(r) for r in rs]) for t, rs in met_boards(lines).items()}
     bend, found = {t: bend.get(t, 1.0) for t in seen_there}, []
     for k in range(args.rounds + 1):
-        places, seen = play(net, fn, L, met(lines, seed=k, bend=bend), args.games, 70 + k)
+        places, seen = play(net, fn, L, (carried if args.carry else met)(lines, seed=k, bend=bend), args.games, 70 + k, args.carry)
         ranks = {t: (np.searchsorted(seen_there[t], x, "left") + np.searchsorted(seen_there[t], x, "right")) / 2 / len(seen_there[t])
                  for t, x in seen.items() if len(x) >= 60}
         print(json.dumps({"round": k, "place": round(float(places.mean()), 2), "first": round(float((places == 1).mean()), 3),
@@ -81,19 +81,20 @@ def main():
     ap.add_argument("--games", type=int, default=384)
     ap.add_argument("--rounds", type=int, default=6)
     ap.add_argument("--fresh", action="store_true", help="from even draws, not from DIR/bend.json")
+    ap.add_argument("--carry", action="store_true", help="for lobbies.carried instead of lobbies.met, into a file of its own")
     ap.add_argument("--gpu-mem", type=float, default=0.2)
     args = ap.parse_args()
     torch.cuda.set_per_process_memory_fraction(args.gpu_mem)
     L = tcarena.layout()
     net = net_of(torch.load(args.net, map_location="cpu", weights_only=False)["net"], L, np.load(args.text)).cuda().eval()
     fn = player(net)
-    file = Path(args.human) / "bend.json"
+    file = Path(args.human) / bend_file(args.carry)
     out = {}
     for part, lines in zip(("train", "held"), real_boards(args.human)):
         if not lines:  # a test set has none to train on
             continue
         print(part)
-        out[part] = bent(lines, {} if args.fresh or not file.exists() else bend_of(args.human, part), net, fn, L, args)
+        out[part] = bent(lines, {} if args.fresh or not file.exists() else bend_of(args.human, part, args.carry), net, fn, L, args)
     file.write_text(json.dumps(out))
 
 

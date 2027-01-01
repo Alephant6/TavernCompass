@@ -1,6 +1,6 @@
 """How like real lobbies the arena's are: the opponents of an exam beside those real games met, turn by turn.
 
-    python -m tcai.lifelike NET [--kin] [--human DIR]      DIR: a test set (tcai.testset) or samples (tcai.human)
+    python -m tcai.lifelike NET [--kin] [--carry] [--human DIR]      DIR: a test set (tcai.testset) or samples (tcai.human)
 
 tools/enginecheck.py, offercheck.py and optioncheck.py tell whether the cards do what they do in the game; this tells
 whether the seven others behave as people do. Each line is one measure over some turns:
@@ -176,6 +176,7 @@ def main():
     ap.add_argument("--games", type=int, default=512)
     ap.add_argument("--seed", type=int, default=710)
     ap.add_argument("--kin", action="store_true", help="as tcai.exam has it")
+    ap.add_argument("--carry", action="store_true", help="as tcai.exam has it")
     ap.add_argument("--gpu-mem", type=float, default=0.4)
     args = ap.parse_args()
     whole = [g.trace for g in games.load(rules=RULES) if g.whole and not left_alone(g.trace)]
@@ -183,11 +184,11 @@ def main():
     torch.cuda.set_per_process_memory_fraction(args.gpu_mem)
     L, turns = tcarena.layout(), list(range(2, LAST + 2))
     net = net_of(torch.load(args.net, map_location="cpu", weights_only=False)["net"], L, np.load(args.text)).cuda().eval()
-    a = Exams(args.human, kin=args.kin).arena(args.kind, args.games, args.seed)
+    a = Exams(args.human, kin=args.kin, carry=args.carry).arena(args.kind, args.games, args.seed)
     a.set_marks(turns)
     (_, marks, about), = finish([(a, 0)], net, (player(net), None), L)
     arena = [of_arena(m, x[0], turns) for m, x in zip(marks, about)]
-    print(json.dumps({"rules": RULES, "real games": len(real), "arena games": len(arena), "kind": args.kind, "kin": args.kin, "human": Path(args.human).name}))
+    print(json.dumps({"rules": RULES, "real games": len(real), "arena games": len(arena), "kind": args.kind, "kin": args.kin, "carry": args.carry, "human": Path(args.human).name}))
     for row in report(real, own, arena):
         print(json.dumps(row))
 

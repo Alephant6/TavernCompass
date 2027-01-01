@@ -46,7 +46,7 @@ import torch.nn.functional as F
 import tcarena
 from taverncompass import cards
 
-from .lobbies import LIVE_RULES, REAL_MIN, TACTICS, bend_of, carried_on, met, on_turns, real_boards, test_set
+from .lobbies import LIVE_RULES, REAL_MIN, TACTICS, bend_of, carried, carried_on, met, on_turns, real_boards, test_set
 from .model import UTILITY, net_of
 from .play import finish, finite, player
 
@@ -66,10 +66,10 @@ def of_kin(human, kin=False):
 class Exams:
     """The exams, from the real boards held out in `human`."""
 
-    def __init__(self, human, strange=0.0, kin=False):
-        self.strange, self.kin, self.held = strange, of_kin(human, kin), real_boards(human)[1]
-        bend = bend_of(human, "held")
-        self.opponents = {"fair": met(self.held, seed=2, bend=bend), "hard": met(self.held, seed=3, bend=bend, hard=HARD),
+    def __init__(self, human, strange=0.0, kin=False, carry=False):
+        self.strange, self.kin, self.carry, self.held = strange, of_kin(human, kin), carry, real_boards(human)[1]
+        bend, made = bend_of(human, "held", carry), carried if carry else met
+        self.opponents = {"fair": made(self.held, seed=2, bend=bend), "hard": made(self.held, seed=3, bend=bend, hard=HARD),
                           "start": carried_on(self.held, self.held)}
         self.opponents["taken"] = self.opponents["fair"]
         positions = map(json.loads, (Path(human) / "positions.jsonl").read_text().splitlines())
@@ -78,7 +78,7 @@ class Exams:
 
     def arena(self, kind, games, seed, threads=0):
         a = tcarena.Arena(games, seed, LIVE_RULES, once=True, threads=threads)
-        a.set_real_seats(self.opponents[kind], list(range(1, 8)), REAL_MIN, *([True] if self.kin else []))
+        a.set_real_seats(self.opponents[kind], list(range(1, 8)), REAL_MIN, self.kin, self.carry and kind != "start")
         a.set_marks(MARKS)
         a.set_strange(self.strange)
         a.set_tactics(**TACTICS)
@@ -134,7 +134,7 @@ class Sat:
 
     def __init__(self, human, args):
         boards = hashlib.sha256((Path(human) / "boards.jsonl").read_bytes()).hexdigest()[:16]
-        self.which = json.dumps({"rules": tcarena.layout()["RULES"], "boards": boards, "games": args.games, "seeds": args.seeds, "strange": args.strange, **({"kin": True} if of_kin(human, args.kin) else {})})
+        self.which = json.dumps({"rules": tcarena.layout()["RULES"], "boards": boards, "games": args.games, "seeds": args.seeds, "strange": args.strange, **({"kin": True} if of_kin(human, args.kin) else {}), **({"carry": True} if args.carry else {})})
         self.places, self.tribes = {}, {}
 
     def add(self, name, kind, places, tribes):
@@ -213,6 +213,7 @@ def main():
     ap.add_argument("--strange", type=float, default=0.0, help="share of the cards that show no number, in each game others, the same for every "
                     "network (Arena.set_strange): how each would fare in a new patch")
     ap.add_argument("--kin", action="store_true", help="the opponents hold boards of the lobby's own tribes only, as strong as ever (Arena.set_real_seats)")
+    ap.add_argument("--carry", action="store_true", help="every opponent of `fair`, `hard` and `taken` keeps the cards of one real player's whole game (lobbies.carried)")
     ap.add_argument("--controls", type=int, default=0, help="the first so many networks are one training under different seeds, the others are judged by them")
     ap.add_argument("--search", help="the network (tcai.export) that the overlay's search runs on")
     ap.add_argument("--arms", nargs="+", default=["none"], help="with --search: 'none', or the share of a placement's worth that first place alone earns in the search")
@@ -224,7 +225,7 @@ def main():
     if any(not n.endswith(".npz") for n in args.nets):  # what others kept is compared anywhere, without a graphics card
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.cuda.set_per_process_memory_fraction(args.gpu_mem)
-        L, exams, text = tcarena.layout(), Exams(args.human, args.strange, args.kin), np.load(args.text)
+        L, exams, text = tcarena.layout(), Exams(args.human, args.strange, args.kin, args.carry), np.load(args.text)
     sat, first, live = Sat(args.human, args), {}, dict(TACTICS)
 
     def tell(name, kind, **more):

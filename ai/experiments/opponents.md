@@ -19,6 +19,29 @@
 | Mix half a guide's core into taken-over positions (M, 72 rounds; p2) | Playing on from half a set 2.79 against 2.74 ± 0.08, following the guide 2.22 against 2.15 | No effect |
 | Practice the late game specifically (`--starts-turns 8 12`, from mix1 round 416, 64 rounds) | The three settings differ by 0.003–0.024 ± 0.016–0.025, stats per turn the same too | Retry later: once growth is visible |
 
+### Opponents who keep their cards (`carried`, in this fork, not run yet, no training)
+
+**Why**: the next section measured that 4–9% of a made-up opponent's minions are still there a few turns later, of real ones 73–82%. Nothing about a past opponent can then be worth remembering, and the copies they hold go back to the pool every turn.
+
+**How** (`--carry` of `tcai.calibrate`, `tcai.exam`, `tcai.lifelike`, `tcai.ppo`; off, every game is as before):
+
+- A seat follows one recorder's whole game (`lobbies.carried`), the only players seen on every turn. From turn 4 on a board's stats are resized by one factor, so that seats are as strong as the opponents met (`bend`, calibrated anew); after the recorder's last turn the last board stays and grows by the same rule.
+- A lobby takes them from the sixteenth of the recorders whose minions' types fit it best; a minion of another type becomes one card of the lobby, of the same tier, and stays that card (`Carry` in `ai/arena`).
+- `start` is left as it is.
+
+**The bar** (written before any result), by `tcai.lifelike` on `fair`, 1024 games, beside the real games of this version:
+
+| Measure | Passes |
+| --- | --- |
+| Minions kept, turns 11–14 | 0.70 or more |
+| Minions of tribes the lobby lacks, a board | less than 0.1 |
+| Tavern tier, turns 5 on | within 0.25 of real opponents |
+| Stats, turns 5 on | within a quarter of a doubling |
+
+Not passed: say which measure, and change nothing in training or the exams. Passed: the exams get this kind beside the old one, all networks are examined again, and scores of the two are never compared.
+
+**Known weaknesses**: a few hundred recorders are few (they could be learnt by heart: a held-out set shows it), resized stats are not stats a card can really have, and the cards that stand in for others do not work together.
+
 ### The opponents have no type (2026-12-26)
 
 `lobbies.met` draws another real board of similar strength each turn, so the made-up opponents are coherent only in strength. Using the real sample (2334 boards, 819 people), compare the same person across two turns:

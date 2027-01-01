@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import math
 import random
+from bisect import bisect_left, bisect_right, insort
 from collections import defaultdict
 from pathlib import Path
 
@@ -80,25 +81,37 @@ def carried_on(lines, pool, upto=18, copies=3, seed=1):
     return "\n".join(map(json.dumps, out))
 
 
+def players(lines):
+    """({player: their boards} of the overlay's own players, who are seen on nearly every turn, the same of their opponents)."""
+    of, own = {}, {}
+    for r in map(json.loads, lines.splitlines()):
+        of.setdefault(r["who"], []).append(r)
+    for who, rs in list(of.items()):
+        turns = [r["turn"] for r in rs]
+        if len(rs) >= REAL_MIN and len(rs) >= 0.8 * (max(turns) - min(turns) + 1):
+            own[who] = of.pop(who)
+    return own, of
+
+
 def met_boards(lines, upto=18, least=20):
     """The boards real games met on each turn, weakest first: of the opponents, not of the overlay's own player. A turn
     with fewer than `least` takes all of the late ones."""
-    of, boards = {}, {}
-    for r in map(json.loads, lines.splitlines()):
-        of.setdefault(r["who"], []).append(r)
-    for rs in of.values():
-        turns = [r["turn"] for r in rs]
-        if len(rs) < REAL_MIN or len(rs) < 0.8 * (max(turns) - min(turns) + 1):  # not the overlay's own player
-            for r in rs:
-                boards.setdefault(r["turn"], []).append(r)
+    boards = {}
+    for rs in players(lines)[1].values():
+        for r in rs:
+            boards.setdefault(r["turn"], []).append(r)
     late = [r for t, rs in boards.items() if t >= 13 for r in rs]
     # few games last longer: those turns share their boards
     return {t: sorted(boards.get(t, []) if len(boards.get(t, [])) >= least else late, key=power) for t in range(1, upto + 1)}
 
 
-def bend_of(path, part):
-    """tcai.calibrate's draw of the boards met, for `met`: of the lobbies trained on ("train") or of the held-out ones ("held")."""
-    return {int(t): b for t, b in json.loads((Path(path) / "bend.json").read_text())[part].items()}
+def bend_of(path, part, carry=False):
+    """tcai.calibrate's draw of the boards met, for `met` or `carried`: of the lobbies trained on ("train") or of the held-out ones ("held")."""
+    return {int(t): b for t, b in json.loads((Path(path) / bend_file(carry)).read_text())[part].items()}
+
+
+def bend_file(carry):
+    return "bend-carried.json" if carry else "bend.json"
 
 
 def varied(side, by, rng):
@@ -130,6 +143,46 @@ def met(lines, n=400, step=0.25, seed=1, bend=None, vary=0.0, hard=1.0):
     return "\n".join(map(json.dumps, out))
 
 
+def resized(side, to):
+    """`side` with all its minions' stats made more or less by one factor, so that they add up to about `to`."""
+    f = to / max(1, sum(m["atk"] + m["hp"] for m in side["minions"]))
+    return dict(side, minions=[dict(m, atk=round(m["atk"] * f), hp=max(1, round(m["hp"] * f))) for m in side["minions"]])
+
+
+def carried(lines, n=400, seed=1, bend=None, vary=0.0, hard=1.0, upto=18, grown=4):
+    """`n` players as strong turn by turn as `met` makes them, but each with the cards of one real player's whole game: `met`
+    takes another game's board every turn, and 4-9% of an opponent's minions are still there a turn to three later, of real
+    ones 73-82% (ai/experiments/opponents.md). The recorders are followed, the only ones seen on every turn. From turn `grown` on a
+    board's stats are resized: its rank among the recorders' of that turn is the rank it gets among the boards met, by `bend`
+    and `hard` as in `met`, for recorders are not as strong as those they meet. After a recorder's last turn the last board
+    stays and grows by the same rule. Of one recorder there are several players, `NAME#1`, `NAME#2`: a little stronger or
+    weaker all along (Arena.set_real_seats, `carry`)."""
+    boards, own, out, rng, bend = met_boards(lines, upto), players(lines)[0], [], random.Random(seed), bend or {}
+    there = {t: [] for t in range(1, upto + 1)}
+    for r in (r for rs in own.values() for r in rs if r["turn"] <= upto):
+        insort(there[r["turn"]], power(r))
+    names = sorted(own)
+    rng.shuffle(names)
+    for i in range(n):
+        who = names[i % len(names)]
+        of, off, last, u = {r["turn"]: r for r in own[who]}, rng.uniform(-0.15, 0.15) if i >= len(names) else 0.0, None, 0.5
+        for t in range(1, upto + 1):
+            b = last = of.get(t) or last
+            if b is None:
+                continue
+            if t in of:
+                x = power(b)
+                u = (bisect_left(there[t], x) + bisect_right(there[t], x)) / 2 / len(there[t])
+            side = dict(b["side"], health=None)
+            if t >= grown:
+                v = min(0.9999, max(0.0, u + off))
+                rs = boards[t]
+                to = power(rs[min(len(rs) - 1, int(v ** (bend.get(t, 1.0) * hard) * len(rs)))])
+                side = resized(side, to * math.exp(rng.gauss(0, vary)) if vary else to)
+            out.append(dict(b, turn=t, who=f"{who}#{i // len(names)}", side=side))
+    return "\n".join(map(json.dumps, out))
+
+
 def stronger(lines, share):
     """Of each turn's boards the strongest `share`, by their stats added up."""
     turns = defaultdict(list)
@@ -145,15 +198,15 @@ def on_turns(lines, first, last):
 
 def arenas(lines, bend, games=72, real_games=576, groups=2, gifts=0.2, starts=0.5, starts_top=0.5,
            starts_turns=(5, 10), lam=(0.99, 0.99), value_lam=(0.99, 0.99), seed=1, threads=0, players=400, vary=0.0, hard=((1.0, 1.0),),
-           tribes=((5, 1.0),), kin=False):
+           tribes=((5, 1.0),), kin=False, carry=False):
     """The lobbies a network learns in, one arena of each kind for every group: {"self": of networks alone,
     "real": all seats but the first follow `players` players made of `lines` (`met`)}. `hard`: (how strong they are, as `met` has it,
     its share of those lobbies), all of a lobby alike; the first is "real", the others are kinds of their own ("real 0.6").
     `tribes`: (how many tribes a lobby has, its share of the lobbies of either kind); those without the live game's 5 are kinds of their own ("self 2 tribes").
-    `kin`: the real seats hold boards of the lobby's own tribes only (Arena.set_real_seats).
+    `kin`: the real seats hold boards of the lobby's own tribes only (Arena.set_real_seats). `carry`: each keeps one player's cards (`carried`).
     `gifts`, `starts`: the shares of the network's seats given tavern tiers for free, and going on from the strongest `starts_top` of real
     boards of `starts_turns`."""
-    rungs = {f"real {h}" if i else "real": (met(lines, n=players, bend=bend, vary=vary, hard=h), share) for i, (h, share) in enumerate(hard)}
+    rungs = {f"real {h}" if i else "real": ((carried if carry else met)(lines, n=players, bend=bend, vary=vary, hard=h), share) for i, (h, share) in enumerate(hard)}
     full = json.loads(LIVE_RULES)
     call = lambda name, k: name if k == 5 else f"{name} {k} tribes"  # noqa: E731
     out = {call(name, k): [] for k, _ in tribes for name in ("self", *rungs)}
@@ -165,7 +218,7 @@ def arenas(lines, bend, games=72, real_games=576, groups=2, gifts=0.2, starts=0.
                 rules = LIVE_RULES if many == 5 else json.dumps({**full, "lobby_races": many})
                 a = tcarena.Arena(n, seed + k + 100 * j, rules, learn=True, lam=tuple(lam), value_lam=tuple(value_lam), threads=threads)
                 if name in rungs:
-                    a.set_real_seats(rungs[name][0], list(range(1, 8)), REAL_MIN, *([True] if kin else []))
+                    a.set_real_seats(rungs[name][0], list(range(1, 8)), REAL_MIN, kin, carry)
                 a.set_tactics(**TACTICS)
                 a.set_gifts(gifts)
                 a.set_starts(sides, starts)
