@@ -254,7 +254,7 @@ fn offer_matching(
 }
 
 /// The Tavern's four (Water, Earth, Fire, Air), not Bru'kan's.
-const INVOCATIONS: [&str; 4] = ["BG37_890", "BG37_891", "BG37_892", "BG37_893"];
+pub const INVOCATIONS: [&str; 4] = ["BG37_890", "BG37_891", "BG37_892", "BG37_893"];
 
 fn outpourer(c: &mut Ctx, me: Me, e: &Event) {
     let Event::Played { side, eid, played } = e else {

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use hsbg_engine::actions::Action;
+use hsbg_engine::actions::{Action, N_POWERS};
 use hsbg_engine::cards::{CardId, CardKind, db};
 use hsbg_engine::content::{carapace, creation, gain_data};
 use hsbg_engine::engine::{Place, apply_bonuses_at, rider_of};
@@ -159,7 +159,9 @@ pub fn blank_game(tribes: &[String], seed: u64) -> Game {
 }
 
 pub fn find(id: &str, unknown: &mut Vec<String>) -> Option<CardId> {
-    let c = db().find(id);
+    // The Coin of Hearthstone's other games, in whatever look its owner has (Rafaam's): the Tavern's does the same.
+    let coin = id == "GAME_005" || id.split_once("_COIN").is_some_and(|x| x.1.bytes().all(|b| b.is_ascii_digit()));
+    let c = db().find(if coin { "BG28_810" } else { id });
     if c.is_none() {
         note(id, unknown);
     }
@@ -375,23 +377,23 @@ const AIMED: [(&str, &str); 1] = [("BG25_HERO_103p", "BG25_HERO_103pe")];
 /// What lasts this game or waits for the next turn without a number of its own (game.PLAYER_EFFECTS).
 pub const LASTING: [&str; 6] =
     ["BG34_689", "BG34_Treasure_608", "BG34_Treasure_609", "BG34_Treasure_620", "BG34_Treasure_900", "BG34_Treasure_917"];
-/// The Darkmoon Prizes that last. The network does not see them: inputs change all at once, with a new line of networks.
-const PRIZES: [&str; 4] = ["BGS_Treasures_022", "BGS_Treasures_023", "BGS_Treasures_029", "BGS_Treasures_033"];
+/// The Darkmoon Prizes that last.
+pub const PRIZES: [&str; 4] = ["BGS_Treasures_022", "BGS_Treasures_023", "BGS_Treasures_029", "BGS_Treasures_033"];
 /// Ethereal Evidence, which the Reward it changed into hides, and Timewarped Big Winner!, which asks again.
 const EVIDENCE: &str = "BG24_Reward_363";
-const WINNER: &str = "BG34_Treasure_606";
+pub const WINNER: &str = "BG34_Treasure_606";
 /// The Tavern spells of the next fight ("Start of Combat: ..."), as often as they were cast.
 const NEXT_FIGHT: [&str; 3] = ["BG28_573", "BG31_889", "BG34_889"];
 /// What is due at the start of the next turn: Overconfidence, as often as it was cast; Time Management, one for all.
 pub const NEXT_TURN: [&str; 2] = ["BG28_884", "BG31_881"];
 /// Big Brann Play: Battlecries trigger that often more this turn.
-const BRANN: &str = "BGS_Treasures_030";
+pub const BRANN: &str = "BGS_Treasures_030";
 /// A Timewarped Wisdomball was played this turn.
-const WISDOMBALL: &str = "BG37_Giant_887";
+pub const WISDOMBALL: &str = "BG37_Giant_887";
 /// The Refreshes its copy still makes helpful.
-const KNOCKOFF: &str = "BG30_802";
+pub const KNOCKOFF: &str = "BG30_802";
 /// Stone Age Slab: its Activate is on until the next minion is bought.
-const SLAB: &str = "BG34_950";
+pub const SLAB: &str = "BG34_950";
 /// The mark of a Winner's Bread on its minion, with what a won fight adds.
 const BREAD: (&str, &str) = ("BG36_883", "BG36_883e");
 /// The enchantments whose keyword leaves the minion at the start of the next turn: Temple Keeper's six, the
@@ -843,7 +845,8 @@ pub fn set_side(g: &mut Game, p: usize, s: &SideIn, unknown: &mut Vec<String>, u
             g.players[p].hero = Some(h);
         }
     }
-    for (slot, hp) in s.powers.iter().enumerate() {
+    // (Of three the last has acted: `game.ONCE`.)
+    for (slot, hp) in s.powers.iter().take(N_POWERS).enumerate() {
         let (id, choice) = chosen_power(hp);
         if let Some(c) = find(id, unknown) {
             g.players[p].set_hero_power(slot, c);

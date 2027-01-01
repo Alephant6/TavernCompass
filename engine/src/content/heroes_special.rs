@@ -64,6 +64,20 @@ fn passive(s: Script) -> Script {
 
 pub fn scripts() -> Vec<(&'static str, Script)> {
     vec![
+        // What is chosen acts through the Hero Power that asked: Cariel's improvements (`improve_conviction`), Galewing's
+        // Flightpaths, "no minions" of Murloc Holmes.
+        ("BG21_HERO_000p_t1", E),
+        ("BG21_HERO_000_Buddyt", E),
+        ("BG21_HERO_000_Buddyt2", E),
+        ("BG21_HERO_000_Buddyt3", E),
+        ("BG21_HERO_000_Buddyt4", E),
+        ("BG21_HERO_000_Buddy_Gt", E),
+        ("BG21_HERO_000_Buddyt_Gt2", E),
+        ("BG20_HERO_283p_t1", E),
+        ("BG20_HERO_283p_t2", E),
+        ("BG20_HERO_283p_t3", E),
+        ("BG23_HERO_303pt", E),
+        ("BG23_HERO_306", E), // (a hero with words, when heroes are Discovered)
         // Thorim: at the start of the game, Discover a Tier 7 minion to get after you spend 60
         // Gold. It sits in the hand, locked, until then (`after_discover`, `release_held`);
         // memory = the card still held.

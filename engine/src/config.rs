@@ -6,20 +6,10 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Which content may appear in pools.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ContentMode {
-    /// Only cards whose behaviour is implemented by a script (plus pure-keyword cards).
-    Implemented,
-    /// Every current-pool card; unimplemented text is ignored (stats + keywords only).
-    AllVanilla,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RulesConfig {
     pub num_players: usize,
-    pub content: ContentMode,
 
     // --- Economy (the client's recruit tips; base rules) -------------------------------------
     pub start_gold: i32,
@@ -153,7 +143,6 @@ impl Default for RulesConfig {
     fn default() -> Self {
         RulesConfig {
             num_players: 8,
-            content: ContentMode::Implemented,
             start_gold: 3,
             gold_increment: 1,
             gold_refill_cap: 10,

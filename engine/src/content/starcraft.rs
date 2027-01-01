@@ -4,7 +4,7 @@
 use super::*;
 
 pub const BATTLECRUISER: &str = "BG31_HERO_801pt";
-const PROTOSS: [&str; 5] = [
+pub const PROTOSS: [&str; 5] = [
     "BG31_HERO_802pt",
     "BG31_HERO_802pt1",
     "BG31_HERO_802pt4",
@@ -12,7 +12,7 @@ const PROTOSS: [&str; 5] = [
     "BG31_HERO_802pt7",
 ];
 /// Zerg units and their Zerg tier (1-3).
-const ZERG: [(&str, u8); 9] = [
+pub const ZERG: [(&str, u8); 9] = [
     ("BG31_HERO_811t2", 1),
     ("BG31_HERO_811t3", 1),
     ("BG31_HERO_811t4", 1),

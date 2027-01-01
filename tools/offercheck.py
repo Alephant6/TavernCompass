@@ -28,7 +28,6 @@ Looked at and left, 2027-01-01, 578 games; whatever is not here is new:
                Prize Winner lived (1f55697d:98);
   the engine   has ten places in the hand, a Timewarp card can be the eleventh (017e7857:91, 098c0f6e:67);
   chance       that 1500 seeds seldom give: a Yogg-Saron's spells (a5feecac:68), two Priestesses in one Tavern (3c39eee9:330/352);
-  another game  b45c5901 has a constructed Coin in the hand (TOY_COIN1), which the engine does not know;
   not explained  3fa6592e:134/178, a Timewarped Centurion copied more than once after turns without a spell, in one game;
                207a72b3:216/217, a Golden Timewarped Tickatus that asked three times, and twice on the three turns after it;
   the rest     Timewarps, Discovers and Refreshes differ from the engine's as chance has it. A Refresh has fewer of what the other

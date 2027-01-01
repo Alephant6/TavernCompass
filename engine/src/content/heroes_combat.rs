@@ -307,10 +307,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         h.counter = 1;
                     }
                 }),
-                // "Next combat" only: an unused arming doesn't carry into later combats.
+                // "Next combat" only. Nothing killed: a Coin instead (2 of 2 such fights logged; on no card).
                 start_of_turn: Some(|c, me| {
-                    if let Some(h) = c.power_mut(me.side, me.card) {
-                        h.counter = 0;
+                    if c.power_mut(me.side, me.card).is_some_and(|h| std::mem::take(&mut h.counter) == 1) {
+                        c.give_card(me.side, cid(TAVERN_COIN));
                     }
                 }),
                 on_event: Some(|c, me, e| {

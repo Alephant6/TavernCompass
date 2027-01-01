@@ -866,9 +866,24 @@ mod tests {
         let s: Snapshot = serde_json::from_value(serde_json::json!({"turn": 3, "gold": 5,
             "choice": {"kind": "discover", "source": "BG21_HERO_000p", "options": [{"card": "BG21_HERO_000_Buddyt", "spell": true}]},
             "me": {"hero": "BG21_HERO_000", "powers": ["BG21_HERO_000p"], "tier": 2, "minions": [{"card": "BG25_011", "atk": 1, "hp": 4}]}})).unwrap();
-        let mut g = build(&s, 1).unwrap().game;
+        let b = build(&s, 1).unwrap();
+        assert!(b.unknown.is_empty(), "{:?}: no advice would be shown", b.unknown);
+        let mut g = b.game;
         g.apply(0, Action::Choose(0)).unwrap();
         assert!(g.players[0].pending.is_empty());
+    }
+
+    /// Rafaam's Coin is one of Hearthstone's other games, in the look its owner chose.
+    #[test]
+    fn a_coin_in_any_look_is_a_coin() {
+        for coin in ["GAME_005", "TOY_COIN1"] {
+            let s = serde_json::json!({"turn": 4, "gold": 5, "hand": [{"card": coin, "spell": true}], "me": {"hero": "", "tier": 2, "minions": []}});
+            let b = build(&serde_json::from_value(s).unwrap(), 1).unwrap();
+            assert!(b.unknown.is_empty(), "{:?}", b.unknown);
+            let mut g = b.game;
+            g.apply(0, Action::Play { hand: 0, pos: 0 }).unwrap();
+            assert_eq!(g.players[0].gold, 6);
+        }
     }
 
     #[test]

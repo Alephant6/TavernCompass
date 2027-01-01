@@ -2837,13 +2837,12 @@ impl<'g> Ctx<'g> {
     /// weight). The pair fixes the Quest's goal (`content::quest_goal`).
     pub fn offer_quests(&mut self, side: Side, n: usize) {
         let Some(p) = self.owner[side] else { return };
-        let all = self.g.cfg.content == crate::config::ContentMode::AllVanilla;
         let lobby = self.g.lobby_races;
         let usable = |kind: CardKind| -> Vec<CardId> {
             db().iter()
                 .filter(|c| c.kind == kind && c.normal.is_none())
                 .filter(|c| crate::content::quest_offerable(lobby, &c.id))
-                .filter(|c| all || script(c.cid).is_some())
+                .filter(|c| script(c.cid).is_some())
                 .map(|c| c.cid)
                 .collect()
         };
@@ -2996,7 +2995,6 @@ impl<'g> Ctx<'g> {
             return vec![];
         };
         let owned: Vec<CardId> = self.g.players[p].power_cards().collect();
-        let content = self.g.cfg.content;
         // The configured exclusions and powers still locked behind a Tier are not offered; neither
         // are powers whose moment has passed (`hero_power_in_time`).
         let tier = self.g.players[p].tier;
@@ -3010,7 +3008,7 @@ impl<'g> Ctx<'g> {
             .filter(|c| !owned.contains(c) && !exclude.contains(c) && !banned.contains(c))
             .filter(|c| crate::content::hero_power_unlock_tier(*c) <= tier)
             .filter(|c| crate::content::hero_power_in_time(*c, turn))
-            .filter(|c| script(*c).is_some() || content == crate::config::ContentMode::AllVanilla)
+            .filter(|c| script(*c).is_some())
             .collect();
         let picks = self.g.rng.sample_indices(cands.len(), n);
         let options: Vec<CardId> = picks.into_iter().map(|i| crate::content::heroes_active::as_offered(self, cands[i])).collect();

@@ -2,15 +2,6 @@
 
 use super::*;
 
-/// The Protoss minions (`starcraft.rs`).
-const PROTOSS: [&str; 5] = [
-    "BG31_HERO_802pt",
-    "BG31_HERO_802pt1",
-    "BG31_HERO_802pt4",
-    "BG31_HERO_802pt5",
-    "BG31_HERO_802pt7",
-];
-
 /// Minions in the side owner's hand as (hand id, attack, health), left to right, skipping
 /// cards already summoned from hand this combat (they are "not in hand any more").
 fn hand_stats(c: &Ctx, side: Side) -> Vec<(EntityId, i32, i32)> {
@@ -338,7 +329,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG34_Giant_598",
             Script {
-                avenge: Some(|c, me| give_random_of(c, me.side, &PROTOSS, me.g())),
+                avenge: Some(|c, me| give_random_of(c, me.side, &starcraft::PROTOSS, me.g())),
                 ..E
             },
         ),

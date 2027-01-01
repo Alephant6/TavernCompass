@@ -299,7 +299,7 @@ fn a_mycologist_offers_no_spell_that_cannot_be_taught() {
     let all = offered(&mut g, |g| {
         g.players[0].gold = 10;
         g.players[0].board[0].activations = 0;
-        g.activate(0, 0);
+        g.activate(0, 0).unwrap();
     });
     assert!(all.len() > 20, "{all:?}");
     assert!(!all.contains("BG37_901") && !all.contains("BG34_888") && !all.contains("BG30_804"), "{all:?}");

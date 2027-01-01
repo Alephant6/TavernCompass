@@ -60,54 +60,23 @@ fn deterministic_given_seed() {
     assert_eq!(format!("{:?}", a.players), format!("{:?}", b.players));
 }
 
-#[test]
-fn all_vanilla_content_mode_runs() {
-    let cfg = RulesConfig {
-        content: hsbg_engine::config::ContentMode::AllVanilla,
-        ..RulesConfig::default()
-    };
-    for seed in 0..10u64 {
-        let g = run_bot_game(seed, cfg.clone());
-        assert_eq!(g.phase, Phase::GameOver);
-        check_invariants(&g);
-    }
-}
-
 /// Random legal actions in every seat (the full run is `examples/fuzz.rs`): the state invariants
 /// hold after every action and the pool balances whenever no choice is open.
 #[test]
 fn random_play_keeps_invariants() {
-    use hsbg_engine::actions::Action;
     use hsbg_engine::invariants;
-    use hsbg_engine::rng::Rng;
     for seed in 0..24u64 {
         let cfg = RulesConfig {
             lobby_types: if seed % 2 == 0 { vec!["ABERRATION".into()] } else { vec![] },
+            timewarp_enabled: seed % 3 == 0,
             ..RulesConfig::default()
         };
         let mut g = Game::new(seed, cfg);
-        let mut rng = Rng::new(seed ^ 0x5EED_F00D);
-        for _ in 0..40_000 {
-            if g.is_over() {
-                break;
-            }
-            let seats: Vec<usize> = (0..8).filter(|p| g.needs_action(*p)).collect();
-            let p = seats[rng.below(seats.len())];
-            let legal = g.legal_actions(p);
-            let end = Action::EndTurn.encode();
-            let a = if legal.contains(&end) && rng.chance(1, 10) {
-                end
-            } else {
-                legal[rng.below(legal.len())]
-            };
-            g.apply_index(p, a).unwrap();
-            let bad = invariants::check(&g);
-            assert!(bad.is_empty(), "seed {seed} turn {}: {bad:?}", g.turn);
-            if !g.is_over() && g.players.iter().all(|pl| pl.pending.is_empty()) {
-                let (held, initial) = invariants::pool_balance(&g);
-                assert_eq!(held, initial, "seed {seed} turn {}: pool", g.turn);
-            }
-        }
+        let (_, wrong) = invariants::play_on(&mut g, seed ^ 0x5EED_F00D, 40_000, |g| {
+            let between = !g.is_over() && g.players.iter().all(|pl| pl.pending.is_empty());
+            between.then(|| invariants::pool_species_violations(g)).filter(|x| !x.is_empty()).map(|x| x.join("; "))
+        });
+        assert_eq!(wrong, None, "seed {seed} turn {}", g.turn);
         assert!(g.is_over(), "seed {seed}");
     }
 }

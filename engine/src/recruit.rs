@@ -692,7 +692,9 @@ impl Ctx<'_> {
         if value != 0 {
             self.gain_gold(side, value);
         }
-        self.g.pool.return_minion(&m);
+        if !self.combat { // (a Nathanos that sells in a fight: the warband itself still has it)
+            self.g.pool.return_minion(&m);
+        }
         let name = m.name();
         self.g.log(|| format!("{who} sells {name}"));
         let cards: Vec<CardId> = std::iter::once(m.card)
@@ -1943,74 +1945,12 @@ impl Game {
             .get(hand_idx)
             .ok_or("no such hand card")?;
         match &h.item {
-            Item::Minion(m) => {
+            Item::Minion(_) => {
                 if self.players[p].board.len() >= self.cfg.board_size {
                     return Err("board is full");
                 }
-                let _ = m;
                 let h = self.take_hand_card(p, hand_idx)?;
-                let tier = self.players[p].tier;
-                self.with_recruit(p, |ctx| {
-                    let Item::Minion(m) = h.item else {
-                        unreachable!()
-                    };
-                    let reward = m.golden && m.triple_reward;
-                    let played = ctx.play_info(0, &m);
-                    let card = m.card;
-                    let name = m.name();
-                    ctx.g.log(|| format!("p{p} plays {name} at {pos}"));
-                    ctx.landing = Some((h.link, h.group));
-                    let Some(eid) = ctx.summon(0, pos, m) else {
-                        ctx.landing = None;
-                        return;
-                    };
-                    if reward {
-                        let item = crate::content::triple_reward_item(ctx, 0, tier);
-                        ctx.add_to_hand(0, item);
-                    }
-                    ctx.begin_play(0, eid, played);
-                    let has_attached_bc = ctx.minion(eid).is_some_and(|m| {
-                        m.attached
-                            .iter()
-                            .any(|c| script(*c).is_some_and(|s| s.battlecry.is_some()))
-                    });
-                    let sc = script(card);
-                    if has_attached_bc {
-                        ctx.begin_attached_battlecries(0, eid, played);
-                    } else {
-                        match sc {
-                            Some(s) if s.battlecry.is_some() => {
-                                if s.choose_one {
-                                    ctx.push_choose_one(
-                                        0,
-                                        card,
-                                        Continuation::Battlecry {
-                                            eid,
-                                            opt: 0,
-                                            played: Some(played),
-                                        },
-                                        h.combined,
-                                    );
-                                } else {
-                                    let spec = ctx.battlecry_spec(eid, s);
-                                    ctx.resolve_or_ask(
-                                        0,
-                                        Continuation::Battlecry {
-                                            eid,
-                                            opt: 0,
-                                            played: Some(played),
-                                        },
-                                        spec,
-                                        eid,
-                                        false,
-                                    );
-                                }
-                            }
-                            _ => ctx.finish_play(0, eid, played),
-                        }
-                    }
-                    ctx.resolve_deaths();
-                });
+                self.put_down(p, h, pos);
                 Ok(())
             }
             Item::Spell { card, data } => {
@@ -2054,6 +1994,72 @@ impl Game {
         }
     }
 
+    /// A minion from the hand comes onto the board, where there is room.
+    fn put_down(&mut self, p: PlayerId, h: HandCard, pos: usize) {
+        let tier = self.players[p].tier;
+        self.with_recruit(p, |ctx| {
+            let Item::Minion(m) = h.item else {
+                unreachable!()
+            };
+            let reward = m.golden && m.triple_reward;
+            let played = ctx.play_info(0, &m);
+            let card = m.card;
+            let name = m.name();
+            ctx.g.log(|| format!("p{p} plays {name} at {pos}"));
+            ctx.landing = Some((h.link, h.group));
+            let Some(eid) = ctx.summon(0, pos, m) else {
+                ctx.landing = None;
+                return;
+            };
+            if reward {
+                let item = crate::content::triple_reward_item(ctx, 0, tier);
+                ctx.add_to_hand(0, item);
+            }
+            ctx.begin_play(0, eid, played);
+            let has_attached_bc = ctx.minion(eid).is_some_and(|m| {
+                m.attached
+                    .iter()
+                    .any(|c| script(*c).is_some_and(|s| s.battlecry.is_some()))
+            });
+            let sc = script(card);
+            if has_attached_bc {
+                ctx.begin_attached_battlecries(0, eid, played);
+            } else {
+                match sc {
+                    Some(s) if s.battlecry.is_some() => {
+                        if s.choose_one {
+                            ctx.push_choose_one(
+                                0,
+                                card,
+                                Continuation::Battlecry {
+                                    eid,
+                                    opt: 0,
+                                    played: Some(played),
+                                },
+                                h.combined,
+                            );
+                        } else {
+                            let spec = ctx.battlecry_spec(eid, s);
+                            ctx.resolve_or_ask(
+                                0,
+                                Continuation::Battlecry {
+                                    eid,
+                                    opt: 0,
+                                    played: Some(played),
+                                },
+                                spec,
+                                eid,
+                                false,
+                            );
+                        }
+                    }
+                    _ => ctx.finish_play(0, eid, played),
+                }
+            }
+            ctx.resolve_deaths();
+        });
+    }
+
     /// Whether a hand minion can magnetize onto a board minion.
     pub fn can_magnetize(&self, p: PlayerId, hand_idx: usize, board_idx: usize) -> bool {
         let pl = &self.players[p];
@@ -2083,7 +2089,13 @@ impl Game {
         if !self.can_magnetize(p, hand_idx, board_idx) {
             return Err("can't magnetize there");
         }
+        let host = self.players[p].board[board_idx].eid;
         let h = self.take_hand_card(p, hand_idx)?;
+        // A card that waited for this one's place can have made the host Golden, in the hand, or moved it.
+        let Some(board_idx) = self.players[p].board.iter().position(|x| x.eid == host) else {
+            self.put_down(p, h, board_idx);
+            return Ok(());
+        };
         self.with_recruit(p, |ctx| {
             let (link, group) = (h.link, h.group);
             let Item::Minion(m) = h.item else {
@@ -2093,7 +2105,6 @@ impl Game {
             let (golden, reward, tier) = (m.golden, m.triple_reward, ctx.tier(0));
             let played = ctx.play_info(0, &m);
             let elemental = m.races.intersects(Races::ELEMENTAL);
-            let host = ctx.boards[0][board_idx].eid;
             // It is on the board for a moment, and that is a summon: Thundering Abomination gains
             // from an Undead Prosthetic Hand (4 of 4 in real games).
             let eid = m.eid;

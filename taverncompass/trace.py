@@ -51,7 +51,7 @@ from .game import DEVOUR, DOUBLE, DRAG_SELL, ECHO, FREEZE, KNOCKOFF, KNOCKOFF_TI
 from .logparse import REF_RE
 from .sim import side_input
 
-VERSION = 23
+VERSION = 24
 REREAD = 22  # a log read with an older format than this is read again
 OPTION_RE = re.compile(r"^option (\d+) type=\w+ mainEntity=(.*?) error=")
 SENT_RE = re.compile(r"^selectedOption=(\d+) selectedSubOption=(-?\d+) selectedTarget=(\d+) selectedPosition=(\d+)")
@@ -580,8 +580,30 @@ def _picks(t: dict) -> dict:
     return {**t, "decisions": decisions}
 
 
+def _order(t: dict) -> dict:
+    """An opponent without Health is out, one who conceded with Armor left too, and one behind another who is. The Hero
+    Power that acts once stands last, and once."""
+    def powers(had):
+        once = ONCE & set(had)
+        return [i for i, x in enumerate(had) if x not in once] + [had.index(x) for x in sorted(once)]
+
+    decisions, prev = [], {}
+    for s, d in zip(_kept(t), t["decisions"]):
+        had = s["me"]["powers"]
+        if (now := powers(had)) != list(range(len(had))):
+            s = {**s, "me": {**s["me"], "powers": [had[i] for i in now]}, "power_games": [s["power_games"][i] for i in now],
+                 "power_off": [k for k, i in enumerate(now) if i in s["power_off"]]}
+        out = lambda o: o["dead"] or o["health"] is not None and o["health"] <= 0  # noqa: E731
+        gone = min((o["place"] for o in s["opponents"] if out(o) and o["place"]), default=9)
+        s = {**s, "opponents": [{**o, "dead": out(o) or o["place"] > gone} for o in s["opponents"]]}
+        decisions.append({"s": delta(prev, s), "a": d["a"]})
+        prev = s
+    sides = lambda c: [{**x, "powers": [x["powers"][i] for i in powers(x["powers"])]} if x.get("powers") else x for x in c["sides"]]  # noqa: E731
+    return {**t, "decisions": decisions, "combats": [{**c, "sides": sides(c)} for c in t["combats"]]}
+
+
 # version -> the steps that make of a trace of the version before one of it, in order; a step gives None for one of no use
-UPGRADES = {23: [_time_management, _from_actions, _magnets, _hands, _picks, _results, _ties, _lasting, _armed, _marked]}
+UPGRADES = {23: [_time_management, _from_actions, _magnets, _hands, _picks, _results, _ties, _lasting, _armed, _marked], 24: [_order]}
 
 
 def upgrade(t: dict) -> dict | None:

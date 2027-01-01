@@ -371,7 +371,6 @@ fn timewarp_offer_follows_the_official_rules() {
     let mut seen_power = false;
     for seed in 0..40u64 {
         let mut g = game(800 + seed);
-        g.cfg.content = hsbg_engine::config::ContentMode::AllVanilla;
         // Three minions of one lobby type in the warband (when the lobby has such a card).
         let lobby = g.lobby_races;
         let typed: Vec<_> = g
@@ -462,7 +461,6 @@ fn leave_timewarp(g: &mut Game, p: usize) {
 #[test]
 fn timewarp_visit_spends_chronum_and_keeps_the_rest() {
     let mut g = game(850);
-    g.cfg.content = hsbg_engine::config::ContentMode::AllVanilla;
     g.players[0].hand.clear();
     g.with_recruit(0, |c| hsbg_engine::content::timewarp::open(c, 0, true));
     let (options, chronum, major) = timewarp(&g, 0).expect("a visit");
@@ -503,7 +501,6 @@ fn timewarp_visit_spends_chronum_and_keeps_the_rest() {
     assert!(timewarp(&g, 0).is_none(), "0 Chronum: the visit is over");
     // With a full hand the cards wait for space instead of being lost.
     let mut g = game(851);
-    g.cfg.content = hsbg_engine::config::ContentMode::AllVanilla;
     g.cfg.triple_copies = 99;
     g.players[0].hand.clear();
     for _ in 0..g.cfg.hand_size {
@@ -526,7 +523,6 @@ fn timewarp_visit_spends_chronum_and_keeps_the_rest() {
 fn timewarp_system_is_off_but_morchie_and_murozond_visit() {
     let visits = |power: Option<&str>, enabled: bool| -> Vec<(u32, bool)> {
         let mut g = game(860);
-        g.cfg.content = hsbg_engine::config::ContentMode::AllVanilla;
         g.cfg.timewarp_enabled = enabled;
         g.cfg.lesser_trinket_turn = 50;
         g.cfg.greater_trinket_turn = 51;

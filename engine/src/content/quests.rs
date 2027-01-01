@@ -1856,14 +1856,13 @@ const POWER_BOUND_BUDDIES: [&str; 14] = [
 /// The Buddies of the lobby's heroes (`Game::buddy_heroes`) that have a script, minus temporarily
 /// banned ones (resource pack `temporary_bans`): Vaelastrasz; and minus the Hero-Power-bound ones.
 pub fn buddy_pool(g: &Game) -> Vec<CardId> {
-    let all = g.cfg.content == crate::config::ContentMode::AllVanilla;
     g.buddy_heroes()
         .filter_map(|d| d.buddy)
         .filter(|b| {
             let id = db().get(*b).id.as_str();
             id != "TB_BaconShop_HERO_56_Buddy" && !POWER_BOUND_BUDDIES.contains(&id)
         })
-        .filter(|b| all || script(*b).is_some())
+        .filter(|b| script(*b).is_some())
         .collect()
 }
 

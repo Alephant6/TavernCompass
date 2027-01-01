@@ -1,8 +1,7 @@
 //! Card content: scripts for minions, spells, hero powers, trinkets and Dark Gifts, plus
 //! system hooks (deity awakening, discard triggers, scheduled effects).
 //!
-//! The `content_report` example lists what is left to write; the engine treats unscripted
-//! cards as vanilla bodies and `ContentMode::Implemented` keeps them out of pools.
+//! The `content_report` example lists what is left to write; cards without a script stay out of the pools.
 
 use crate::cards::{CardId, cid, db};
 use crate::engine::{Ctx, Game};

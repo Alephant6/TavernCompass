@@ -102,6 +102,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         d.tier == tier && d.pools.minion
                     });
                 }),
+                shown: Some(|c, sh| vec![sh.num(0) + c.player_ref(sh.side).map_or(0, |p| p.stats.minions_bought_turn.max(0))]),
                 ..E
             },
         ),

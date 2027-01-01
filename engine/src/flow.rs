@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crate::cards::{CardId, CardKind, db};
-use crate::config::{ContentMode, RulesConfig};
+use crate::config::RulesConfig;
 use crate::engine::{Game, Phase};
 use crate::rng::Rng;
 use crate::script::{implemented, script};
@@ -100,7 +100,6 @@ impl Game {
         };
         let yshaarj = d.get(deity).id == "BGFYM_011";
 
-        let content_ok = |c: CardId| cfg.content == ContentMode::AllVanilla || implemented(c);
         let universe: Vec<CardId> = d
             .iter()
             // Tier 7 minions share the pool too (5 copies each; only Tier 7 Taverns draw them).
@@ -113,7 +112,7 @@ impl Game {
             // Typeless minions tied to a type (Nadina the Red: Dragons, Disguised
             // Graverobber: Undead; client subset tag) need that type in the lobby.
             .filter(|c| c.assoc.is_none() || c.assoc.intersects(lobby))
-            .filter(|c| content_ok(c.cid))
+            .filter(|c| implemented(c.cid))
             // Rot Hide Gnoll alone has another value of IS_BACON_POOL_MINION (2), and is never seen.
             .filter(|c| c.pool_tag <= 1)
             .map(|c| c.cid)
@@ -130,7 +129,7 @@ impl Game {
             .iter()
             // Tier 7 spells are in the pool too; only a Tier 7 Tavern draws them.
             .filter(|c| c.pools.spell && c.kind == CardKind::TavernSpell && c.tier <= 7)
-            .filter(|c| content_ok(c.cid) && script(c.cid).is_some())
+            .filter(|c| implemented(c.cid) && script(c.cid).is_some())
             // Spells tied to a minion type (Bounties: Pirates, Cloning Conch: Murlocs...)
             // need that type in the lobby (client subset tags, `CardDef::lobby_req`).
             .filter(|c| c.lobby_req.is_none() || c.lobby_req.intersects(lobby))
@@ -144,7 +143,7 @@ impl Game {
             .filter(|c| c.assoc.is_none() || c.assoc.intersects(lobby))
             // Aberration-subset trinkets (Deity, discard...) need Aberrations in the lobby.
             .filter(|c| c.lobby_req.is_none() || c.lobby_req.intersects(lobby))
-            .filter(|c| script(c.cid).is_some() || cfg.content == ContentMode::AllVanilla)
+            .filter(|c| script(c.cid).is_some())
             .map(|c| c.cid)
             .collect();
         let gift_universe: Vec<CardId> = d
@@ -159,9 +158,7 @@ impl Game {
             .filter(|c| c.kind == CardKind::Hero)
             .filter(|c| c.pools.hero && hero_fits(lobby, yshaarj, c))
             .filter(|c| {
-                c.hero_power.is_some_and(|hp| {
-                    script(hp).is_some() || cfg.content == ContentMode::AllVanilla
-                })
+                c.hero_power.is_some_and(|hp| script(hp).is_some())
             })
             .map(|c| c.cid)
             .collect();

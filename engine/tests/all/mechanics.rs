@@ -4539,6 +4539,14 @@ fn m11_mutual_kills_count() {
         hand_ids(&g, 0).contains(&"BG36_345".to_string()),
         "Rafaam steals it"
     );
+    // Nothing killed: a Coin, when the next turn starts
+    let mut g = game(656);
+    g.set_hero_power(0, 0, cid("TB_BaconShop_HP_053"));
+    g.players[0].powers[0].counter = 1;
+    g.players[0].hand.clear();
+    set_board(&mut g, 0, &[]);
+    end_turn_all(&mut g);
+    assert_eq!(hand_ids(&g, 0), ["BG28_810"]);
 }
 
 #[test]
@@ -6742,6 +6750,45 @@ fn a_failed_summon_returns_its_pool_copy() {
     assert_eq!(g.pool.get(card), before);
 }
 
+#[test]
+fn a_triple_that_waited_moves_the_host_or_takes_it() {
+    // Found by the fuzzer: the card that waits for the magnet's place in the hand makes a Golden of two on the board.
+    let full = |board: &[&str], waits: &str| {
+        let mut g = game(915);
+        set_board(&mut g, 0, board);
+        for _ in 0..10 {
+            give(&mut g, 0, "BG28_810");
+        }
+        let m = minion(&mut g, 0, "BG_BOT_911");
+        g.players[0].hand[0].item = Item::Minion(m);
+        let m = minion(&mut g, 0, waits);
+        g.players[0].hand_queue.push(Item::Minion(m));
+        g
+    };
+    let mut g = full(&["BG28_300", "BG28_300", "BG26_146"], "BG28_300");
+    let atk = g.players[0].board[2].atk;
+    g.magnetize(0, 0, 2).unwrap();
+    assert_eq!(g.players[0].board.len(), 1);
+    assert!(g.players[0].board[0].atk > atk && g.players[0].board[0].is_card_id(cid("BG26_146")));
+    // The host itself is one of them: the magnet stands alone
+    let mut g = full(&["BG26_146", "BG26_146"], "BG26_146");
+    g.magnetize(0, 0, 1).unwrap();
+    assert_eq!(g.players[0].board.iter().map(|m| m.card).collect::<Vec<_>>(), [cid("BG_BOT_911")]);
+}
+
+#[test]
+fn a_sale_in_a_fight_returns_nothing_to_the_pool() {
+    // Found by the fuzzer: the warband itself still has the minion.
+    let mut g = game(916);
+    set_board(&mut g, 0, &["BG28_300", "BG28_300"]);
+    let before = g.pool.get(cid("BG28_300"));
+    let board = g.players[0].board.clone();
+    let mut c = hsbg_engine::engine::Ctx::new(&mut g, [board, vec![]], [Some(0), None], true);
+    c.sell_minion(0, 0);
+    drop(c);
+    assert_eq!(g.pool.get(cid("BG28_300")), before);
+}
+
 /// A game past hero selection with the DEFAULT configuration and no Aberrations in the
 /// lobby (half of the lobbies since 36.6.3); seats pinned like `game`.
 fn game_without_aberrations(from_seed: u64) -> Game {
@@ -7087,8 +7134,7 @@ fn extra_offers_have_priority_over_the_default_fill() {
     let now: Vec<_> = g.players[0].shop.iter().map(|s| s.sid).collect();
     assert_eq!(now, kept, "a fully kept Tavern has no room for the Fodder");
     // Pool copies of the replaced minions went back.
-    let (held, initial) = hsbg_engine::invariants::pool_balance(&g);
-    assert_eq!(held, initial);
+    assert!(hsbg_engine::invariants::pool_species_violations(&g).is_empty());
 }
 
 #[test]

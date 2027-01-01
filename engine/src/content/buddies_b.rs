@@ -72,18 +72,6 @@ fn battlecruiser_upgrade(c: &mut Ctx, side: Side) {
     }
 }
 
-const ZERG: [&str; 9] = [
-    "BG31_HERO_811t2",
-    "BG31_HERO_811t3",
-    "BG31_HERO_811t4",
-    "BG31_HERO_811t5",
-    "BG31_HERO_811t6",
-    "BG31_HERO_811t7",
-    "BG31_HERO_811t8",
-    "BG31_HERO_811t9",
-    "BG31_HERO_811t10",
-];
-
 /// Marker on a Zerg minion that doesn't morph (Broken Horn): `counter` value.
 pub const NO_MORPH: i32 = -1;
 
@@ -289,11 +277,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_sell: Some(|c, me| {
                     for _ in 0..me.g() {
-                        let picks = c.g.rng.sample_indices(ZERG.len(), 3);
+                        let picks = c.g.rng.sample_indices(starcraft::ZERG.len(), 3);
                         let options = picks
                             .into_iter()
                             .map(|i| {
-                                let mut m = c.new_minion(me.side, cid(ZERG[i]));
+                                let mut m = c.new_minion(me.side, cid(starcraft::ZERG[i].0));
                                 m.set_base_stats(me.num(0), me.num(1));
                                 m.counter = NO_MORPH;
                                 Item::Minion(m)

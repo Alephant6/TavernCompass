@@ -232,15 +232,35 @@ fn dump(b: &recruit::Built) -> Value {
            "unknown": b.unknown, "unmatched": b.unmatched})
 }
 
+fn mark(x: impl std::hash::Hash) -> String {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut h = DefaultHasher::new();
+    x.hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
 /// `{"advise": SNAPSHOT, "net": PATH, "ms": 150, "seed": 1}`: the advisor's answer
-/// (advise.rs); with `"dump": true` instead the engine state
-/// the snapshot became.
+/// (advise.rs); with `"dump": true` instead the engine state the snapshot became; with `"sees": true` a mark of that
+/// state and one of what the network sees of it (tools/seencheck.py); with `"random": 300` so many random actions from
+/// there, and what went wrong, and the cards there the engine lacks (tools/randomcheck.py).
 fn advise(nets: &mut Nets, v: &Value) -> Result<Value, String> {
     let snap: recruit::Snapshot = serde_json::from_value(v["advise"].clone()).map_err(|e| format!("bad snapshot: {e}"))?;
     let seed = v["seed"].as_u64().unwrap_or(1);
     let built = recruit::build(&snap, seed)?;
     if v["dump"].as_bool().unwrap_or(false) {
         return Ok(dump(&built));
+    }
+    if v["sees"].as_bool().unwrap_or(false) {
+        let (g, o) = (&built.game, view::observe(&built.game, 0));
+        let seen: Vec<u32> = o.floats.iter().map(|x| x.to_bits()).chain(o.cards.iter().map(|&x| x as u32)).collect();
+        // Not which cards have given a minion Attack: a mark of the engine's own (Minion::given).
+        let text: String = format!("{g:#?}").lines().filter(|l| !l.trim_start().starts_with("given: ")).collect::<Vec<_>>().join("\n");
+        return Ok(json!({"state": mark(text.as_bytes()), "net": mark(seen.as_slice()), "text": v["text"].as_bool().is_some_and(|x| x).then_some(text)}));
+    }
+    if let Some(steps) = v["random"].as_u64() {
+        let mut g = built.game;
+        let (actions, wrong) = hsbg_engine::invariants::play_on(&mut g, seed, steps, |_| None);
+        return Ok(json!({"actions": actions, "turn": g.turn, "wrong": wrong, "unknown": built.unknown}));
     }
     let net = nets.get(v["net"].as_str().ok_or("no net")?)?;
     let budget = advise::Budget { ms: v["ms"].as_u64().unwrap_or(150), seed, tactics: tactics::Tactics::LIVE, width: 16, fights: 16 };

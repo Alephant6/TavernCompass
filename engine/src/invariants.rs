@@ -1,8 +1,53 @@
 //! State invariants for fuzzing and tests. Not used on the RL hot path.
 
+use crate::actions::Action;
 use crate::cards::db;
 use crate::engine::Game;
+use crate::rng::Rng;
 use crate::state::Item;
+
+/// Random legal actions in every seat from here on, at most `steps`: how many were taken, and the first thing that went
+/// wrong: an action refused, `check`, or what `sound` says. Each seat has habits, some kinds of actions it seldom takes:
+/// one that hardly plays comes to a full hand, one that hardly sells to a full board, as no even choice does.
+pub fn play_on(g: &mut Game, seed: u64, steps: u64, mut sound: impl FnMut(&Game) -> Option<String>) -> (u64, Option<String>) {
+    let mut rng = Rng::new(seed);
+    let kind = |a: usize| Action::decode(a).map(|a| std::mem::discriminant(&a));
+    let mut habits: Vec<std::collections::HashMap<_, usize>> = vec![Default::default(); g.players.len()];
+    for step in 0..steps {
+        if g.is_over() {
+            return (step, None);
+        }
+        let seats: Vec<usize> = (0..g.players.len()).filter(|p| g.needs_action(*p)).collect();
+        if seats.is_empty() {
+            return (step, Some("nobody can act but the game is not over".into()));
+        }
+        let p = seats[rng.below(seats.len())];
+        let legal = g.legal_actions(p);
+        if legal.is_empty() {
+            return (step, Some(format!("p{p} needs an action but none is legal")));
+        }
+        let end = Action::EndTurn.encode();
+        let mut a = legal[rng.below(legal.len())];
+        for _ in 0..8 {
+            let often = *habits[p].entry(kind(a)).or_insert_with(|| [1, 3, 10, 10][rng.below(4)]);
+            if rng.below(10) < often {
+                break;
+            }
+            a = legal[rng.below(legal.len())];
+        }
+        if legal.contains(&end) && rng.chance(1, 10) {
+            a = end;
+        }
+        if let Err(e) = g.apply_index(p, a) {
+            return (step, Some(format!("p{p}: legal action {:?} rejected: {e}", Action::decode(a))));
+        }
+        let bad = check(g);
+        if let Some(what) = (!bad.is_empty()).then(|| bad.join("; ")).or_else(|| sound(g)) {
+            return (step + 1, Some(format!("after p{p} {:?}: {what}", Action::decode(a))));
+        }
+    }
+    (steps, None)
+}
 
 /// Structural checks that must hold between any two actions. Returns the violations.
 pub fn check(g: &Game) -> Vec<String> {
@@ -34,6 +79,15 @@ pub fn check(g: &Game) -> Vec<String> {
         ] {
             if n > max {
                 bad.push(format!("p{who}: {n} {what} (the interface shows {max})"));
+            }
+        }
+        // Every card the player meets has its effect, if only to say that another card has it (`E`): at one that has
+        // not, the overlay gives no advice.
+        let items = p.hand.iter().map(|h| &h.item).chain(p.shop.iter().map(|s| &s.item));
+        let cards = p.board.iter().map(|m| m.card).chain(items.map(Item::card)).chain(p.pending.iter().flat_map(|x| x.cards()));
+        for c in cards.chain(p.trinkets.iter().chain(&p.rewards).copied()).chain(p.powers.iter().map(|h| h.card)) {
+            if !crate::script::implemented(c) {
+                bad.push(format!("p{who}: {} ({}) has no script", db().get(c).id, db().get(c).name));
             }
         }
         if !(1..=7).contains(&p.tier) {
@@ -92,28 +146,8 @@ pub fn check(g: &Game) -> Vec<String> {
     bad
 }
 
-/// Pool copies: (copies in the pool and in every living player's zones, copies the lobby
-/// started with). The two are equal whenever no choice is pending (options of an open
-/// Discover hold copies outside these zones).
-pub fn pool_balance(g: &Game) -> (u64, u64) {
-    let initial: u64 = g
-        .universe
-        .iter()
-        .map(|c| g.cfg.pool_copies_by_tier[(db().get(*c).tier as usize - 1).min(6)] as u64)
-        .sum();
-    let mut held: u64 = g.pool.counts.iter().map(|n| *n as u64).sum();
-    let copies = |i: &Item| i.as_minion().map_or(0, |m| m.pool_copies as u64);
-    for p in g.players.iter().filter(|p| p.alive) {
-        held += p.board.iter().map(|m| m.pool_copies as u64).sum::<u64>();
-        held += p.hand.iter().map(|h| copies(&h.item)).sum::<u64>();
-        held += p.shop.iter().map(|s| copies(&s.item)).sum::<u64>();
-        held += p.hand_queue.iter().map(copies).sum::<u64>();
-    }
-    (held, initial)
-}
-
-/// Per-species conservation catches mixed triples returning copies to the wrong pool,
-/// which the total-only check cannot detect. Call between choices, as for pool_balance.
+/// Pool copies, card by card: those in the pool and in every living player's zones are those the lobby started with,
+/// whenever no choice is pending (options of an open Discover hold copies outside these zones).
 pub fn pool_species_violations(g: &Game) -> Vec<String> {
     let mut held: Vec<u64> = g.pool.counts.iter().map(|n| *n as u64).collect();
     for p in g.players.iter().filter(|p| p.alive) {

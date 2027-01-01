@@ -96,7 +96,6 @@ fn eligible(c: &mut Ctx, side: Side, major: bool) -> (Vec<&'static CardDef>, Rac
     let tier = if major { 5 } else { 3 };
     let need = c.g.cfg.timewarp_type_min[usize::from(major)];
     let lobby = c.g.lobby_races;
-    let all = c.g.cfg.content == crate::config::ContentMode::AllVanilla;
     // Minions of each type on board (all-type minions count for every type).
     let races: Vec<Races> = c.boards[side].iter().map(|m| m.races).collect();
     let counts: Vec<(Races, usize)> = Races::ALL
@@ -137,7 +136,7 @@ fn eligible(c: &mut Ctx, side: Side, major: bool) -> (Vec<&'static CardDef>, Rac
     let cands: Vec<&CardDef> = db()
         .iter()
         .filter(|d| in_pool(d, tier, lobby))
-        .filter(|d| all || script(d.cid).is_some())
+        .filter(|d| script(d.cid).is_some())
         // One and the same type must be in the lobby and one the player is in.
         .filter(|d| d.tw_free || d.tw_mixed || d.tw_any && !NOT_ANY.contains(&d.id.as_str()) || d.tw_types.intersects(Races(lobby.0 & in_types.0)))
         .filter(|d| !d.tw_mixed || races.is_empty() || distinct_types_of(&races) >= 3)
@@ -169,10 +168,9 @@ pub fn discover(c: &mut Ctx, me: Me, major: bool, cost: i32, minions_only: bool)
 
 /// Every card of a Timewarp that fits `f` with its weight, for effects that do not look at the player.
 pub fn pool_cards(c: &Ctx, major: bool, f: impl Fn(&CardDef) -> bool) -> Vec<(CardId, u64)> {
-    let all = c.g.cfg.content == crate::config::ContentMode::AllVanilla;
     db().iter()
         .filter(|d| in_pool(d, if major { 5 } else { 3 }, c.g.lobby_races) && !is_power(d) && f(d))
-        .filter(|d| all || script(d.cid).is_some())
+        .filter(|d| script(d.cid).is_some())
         .map(|d| (d.cid, u64::from(d.tw_weight)))
         .collect()
 }

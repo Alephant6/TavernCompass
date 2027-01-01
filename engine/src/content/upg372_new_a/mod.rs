@@ -4,8 +4,6 @@
 
 use super::*;
 
-/// The 4 Elemental Invocations (BG37_890..893).
-const INVOCATIONS: [&str; 4] = ["BG37_890", "BG37_891", "BG37_892", "BG37_893"];
 /// 37.2 token: Growing Ooze (growth on discard and no triples are in upg372_sys's SYS-OOZE script).
 const GROWING_OOZE: &str = "BG36_305";
 /// Goldrinn's Blessing (a Tavern spell, implemented in upg372_spells).
@@ -37,7 +35,7 @@ fn distinct_bonus_keywords(c: &Ctx, side: Side) -> i32 {
 fn random_invocation(c: &mut Ctx, side: Side, n: i32) {
     let tier = c.tier(side);
     for _ in 0..n.max(0) {
-        if let Some(s) = c.random_spell(|d| d.tier <= tier && INVOCATIONS.contains(&d.id.as_str()))
+        if let Some(s) = c.random_spell(|d| d.tier <= tier && upg372_tw::INVOCATIONS.contains(&d.id.as_str()))
         {
             c.give_card(side, s);
         }

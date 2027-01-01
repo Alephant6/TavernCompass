@@ -56,11 +56,14 @@ def _play_minions(game: Game) -> list:
 
 
 def _powers(game: Game, held: list, ctrl: str) -> list:
-    """A side's Hero Powers; of ours also the one that acts once and is gone after it (56 of 578 games): a Maxwell
-    still gives its Buddy, and the engine keeps it."""
-    spent = [e for e in game.entities.values() if e.card_id in ONCE and e.tag("CONTROLLER") == ctrl
-             and e.id not in game.in_play] if ctrl == str(game.local_player_id) else []
-    return sorted((e for e in [*held, *spent] if e.tag("CARDTYPE") == "HERO_POWER"), key=lambda e: (e.card_id, e.id))
+    """A side's Hero Powers, last the one that acts once; of ours also when it has and is gone (56 of 578 games): a
+    Maxwell still gives its Buddy, and the engine keeps it."""
+    powers = [e for e in held if e.tag("CARDTYPE") == "HERO_POWER"]
+    if ctrl == str(game.local_player_id):
+        had = {e.card_id for e in powers}  # (given on the way, it is made twice, and one is removed at once)
+        powers += {e.card_id: e for e in game.entities.values() if e.card_id in ONCE - had and e.tag("CONTROLLER") == ctrl
+                   and e.tag("CARDTYPE") == "HERO_POWER"}.values()
+    return sorted(powers, key=lambda e: (e.card_id in ONCE, e.card_id, e.id))
 
 
 def _power_off(e) -> bool:
@@ -679,8 +682,11 @@ class Tracker:
                     self._combat_ends(game, (int(new) - 1) // 2)
                     bg.turns.setdefault((int(new) + 1) // 2, ev.TurnRecord((int(new) + 1) // 2))
                     self._redrawn = self._clock()
+                    gone = min((o.place for o in bg.opponents.values() if o.dead_turn is not None and o.place), default=9)
                     for o in bg.opponents.values():
                         o.drawn = o.place
+                        if o.place > gone and o.dead_turn is None:  # left the game: behind the dead, with Health
+                            o.dead_turn = bg.turn
                 t = (int(new) + 1) // 2
                 if t != bg.turn:
                     bg.turn = t
@@ -1235,7 +1241,7 @@ class Tracker:
             if _num(e, "HEALTH") > 0:
                 o.health = _num(e, "HEALTH") + _num(e, "ARMOR") - _num(e, "DAMAGE")
                 o.armor = _num(e, "ARMOR")
-                if o.health <= 0 and o.dead_turn is None:
+                if o.health <= o.armor and o.dead_turn is None:  # who concedes keeps the Armor
                     o.dead_turn = bg.turn
             triples = _num(e, "PLAYER_TRIPLES")
             if triples > o.triples:  # made at the tier the seat has now

@@ -1,5 +1,5 @@
 //! Hero powers (active, passive, start-of-combat, economy overrides, trinket timing).
-//! Heroes whose power is implemented here are the ones offered in `ContentMode::Implemented`.
+//! Heroes whose power is implemented here are the ones offered.
 //! Price/shop overrides for Millhouse, Sindragosa, Ysera and Clocksworth live in
 //! `recruit.rs` / `engine.rs` because they change base rules rather than trigger.
 

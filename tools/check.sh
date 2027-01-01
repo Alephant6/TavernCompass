@@ -41,13 +41,15 @@ touches '^node/web/' && check "web" bash -c web &
 if touches "$rules"; then
   # The tests without optimization: built again in seconds, not a minute, and an overflow is an error.
   (check "engine-tests" bash -c 'cargo_in engine test --no-fail-fast'
-   check "random-cards" env HSBG_RULES= bash -c 'cargo_in engine run --release --example fuzz -- 200 && cargo_in engine run --release --example probe -- 20'
+   check "random-cards" env HSBG_RULES= bash -c 'cargo_in engine run --release --example fuzz -- 1000 && cargo_in engine run --release --example probe -- 20'
    check "sim-tests" bash -c 'cargo_in sim test --no-fail-fast') &
   (check "build-complab" bash -c 'cargo_in tools/complab build --release'
    if [ -d "$HOME/.local/share/taverncompass/games" ]; then
      check "real-options" python3 tools/optioncheck.py
      check "real-fights" python3 tools/enginecheck.py --show 3
      check "real-offers" python3 tools/offercheck.py --show 3
+     check "real-random" python3 tools/randomcheck.py
+     check "real-seen" python3 tools/seencheck.py
      tail -n 40 "$logs"/real-* 2> /dev/null
    fi) &
 fi

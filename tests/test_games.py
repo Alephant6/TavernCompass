@@ -41,7 +41,7 @@ class TracesTest(unittest.TestCase):
         def state(turn, mine, theirs):
             return {"turn": turn, "gold": 0, "result": "T" if turn > 1 else "", "damage": 0, "hand": [], "shop": [], "power_uses": {}, "power_games": [],
                     "power_off": [], "me": {"health": 30, "armor": mine, "minions": [], "player": {}, "extras": [], "extra_data": {}, "powers": []},
-                    "opponents": [{"seat": 1, "health": 30, "armor": theirs, "board_turn": None}]}
+                    "opponents": [{"seat": 1, "health": 30, "armor": theirs, "dead": False, "place": 1, "board_turn": None}]}
 
         def told(mine, theirs, ghost=False):
             ss = [state(1, 10, 10), state(2, mine, theirs)]
@@ -59,7 +59,7 @@ class TracesTest(unittest.TestCase):
     def test_an_upgrade_fills_in_what_the_actions_tell(self):
         def state(turn, minions=(), hand=(), **more):
             me = {"minions": list(minions), "player": {}, "extras": [], "extra_data": {}, "powers": [], **more.pop("me", {})}
-            return {"turn": turn, "gold": 0, "me": me, "hand": list(hand), "shop": [], "power_uses": {}, "power_games": [], "power_off": [], **more}
+            return {"turn": turn, "gold": 0, "me": me, "hand": list(hand), "shop": [], "opponents": [], "power_uses": {}, "power_games": [], "power_off": [], **more}
 
         def whole(*steps, **more):
             prev, ds = {}, []
@@ -83,6 +83,13 @@ class TracesTest(unittest.TestCase):
         got = upgraded((state(8, me=powers, power_uses={"AAA": 1, "BG32_HERO_002p": 0}, power_games=[1, 0]), {"k": "refresh"}),
                        (state(8, me={"powers": ["AAA"]}, power_uses={"AAA": 1}, power_games=[1]), {"k": "end"}))
         self.assertEqual(got[1], got[0])
+        # It stands once, after the others. Who conceded with Armor left is out
+        twice = {"powers": ["BG32_HERO_002p", "BG32_HERO_002p", "ZZZ"]}
+        left = [{"seat": k, "health": health, "armor": 7, "dead": False, "place": place, "board_turn": None}
+                for k, (health, place) in enumerate(((0, 6), (17, 7), (1, 5)))]
+        got, = upgraded((state(6, me=twice, power_games=[0, 0, 3], power_off=[2], opponents=left), {"k": "end"}))
+        self.assertEqual((got["me"]["powers"], got["power_games"], got["power_off"]), (["ZZZ", "BG32_HERO_002p"], [3, 0], [0]))
+        self.assertEqual([o["dead"] for o in got["opponents"]], [True, True, False])
         # A Lullabot's count goes on after the log lost it, and a Beatboxer's are named
         def magnet(n, **more):
             return {"card": "BG33_809", "atk": 9, "hp": 9, "ench": ["BG26_146e2"], "ench_data": [2 * n], "ench_data2": [2 * n], **more}

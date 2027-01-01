@@ -676,6 +676,18 @@ impl Pending {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+    /// The cards it shows, but for heroes.
+    pub fn cards(&self) -> Vec<CardId> {
+        match self {
+            Pending::HeroSelect { .. } => vec![],
+            Pending::HeroPowerChoice { options, .. } | Pending::Trinket { options, .. } => options.clone(),
+            Pending::Discover { options, .. } => options.iter().map(Item::card).collect(),
+            Pending::ChooseOne { card, .. } => vec![*card],
+            Pending::Target { .. } => vec![],
+            Pending::Quest { options, .. } => options.iter().flat_map(|x| [x.0, x.1]).collect(),
+            Pending::Timewarp { options, .. } => options.iter().map(|x| x.0.card()).collect(),
+        }
+    }
     /// A regular trinket offer: paid, replacing nothing (the one that has pivot discounts).
     pub fn paid_trinket_offer(&self) -> bool {
         matches!(

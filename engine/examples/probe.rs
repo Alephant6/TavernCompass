@@ -10,7 +10,6 @@
 //! them), so a balance patch that changes them needs the script changed too (tools/patch.py `measure`).
 use hsbg_engine::actions::Action;
 use hsbg_engine::cards::{CardDef, CardKind, cid, db};
-use hsbg_engine::config::ContentMode;
 use hsbg_engine::rng::Rng;
 use hsbg_engine::script::script;
 use hsbg_engine::state::{Item, Pending, ShopSlot};
@@ -29,7 +28,7 @@ const HAND: [[&str; 4]; 2] = [["BG28_897"; 4], ["BG_CFM_315", "BG28_300", "BG_CF
 fn play(d: &CardDef, seed: u64) -> u64 {
     let kind = (seed % 4) as usize;
     let (turns, actions) = KINDS[kind];
-    let cfg = RulesConfig { timewarp_enabled: true, content: ContentMode::AllVanilla, ..RulesConfig::default() };
+    let cfg = RulesConfig { timewarp_enabled: true, ..RulesConfig::default() };
     let mut g = Game::new(seed, cfg);
     let mut rng = Rng::new(seed ^ u64::from(d.dbf));
     for p in 0..8 {
