@@ -203,7 +203,7 @@ struct Slot {
     size: Vec<(u32, [f32; SEATS])>,
     /// (turn, actions taken that turn) per seat: a turn longer than MAX_ACTS may only end.
     acts: [(u32, u16); SEATS],
-    /// Every seat's (tavern tier, board, stats) when the recruit phase of each of the arena's `marks`
+    /// Every seat's (tavern tier, board, stats, health) when the recruit phase of each of the arena's `marks`
     /// turns was first seen (the boards that fought the turn before), for `take_games`.
     marked: Vec<Marked>,
     /// Per seat: the real player it follows (an index into Arena::tracks), if any; a seat with a `start` until then.
@@ -347,15 +347,16 @@ fn give(g: &mut Game, gifts: &[Option<(u32, u8)>; SEATS]) {
 /// One real player's boards, by turn.
 type Track = Vec<(u32, side::SideIn)>;
 
-/// Every seat's (tavern tier, board, each card as the normal one, its minions' stats added up).
-type Marked = Vec<(u8, Vec<String>, i64)>;
+/// Every seat's (tavern tier, board, each card as the normal one, its minions' stats added up, health and armor: 0 for one that is out).
+type Marked = Vec<(u8, Vec<String>, i64, i32)>;
 
 /// A game finished: its lobby, the placements, the boards of `marks`, its tribes.
 type Ended = (usize, Vec<u8>, Vec<Marked>, Vec<&'static str>);
 
 fn boards(g: &Game) -> Marked {
     let ids = |b: &[Minion]| b.iter().map(|m| db().get(db().normal_of(m.card.base())).id.clone()).collect();
-    g.players.iter().map(|p| (p.tier, ids(&p.board), p.board.iter().map(|m| (m.atk + m.hp) as i64).sum())).collect()
+    let left = |p: &hsbg_engine::state::Player| if p.alive { p.health.max(0) + p.armor } else { 0 };
+    g.players.iter().map(|p| (p.tier, ids(&p.board), p.board.iter().map(|m| (m.atk + m.hp) as i64).sum(), left(p))).collect()
 }
 
 /// Actions a seat may take in one turn. Some pairs undo each other for free (freeze twice),
@@ -1197,7 +1198,7 @@ impl Arena {
     }
 
     /// The games finished since the last call: (its lobby, the placements, for each `set_marks` turn it reached every
-    /// seat's (tavern tier, board, its minions' stats added up) as the turn began, its tribes).
+    /// seat's (tavern tier, board, its minions' stats added up, health and armor) as the turn began, its tribes).
     fn take_games(&mut self) -> Vec<Ended> {
         std::mem::take(&mut self.games)
     }
