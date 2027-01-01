@@ -3,8 +3,9 @@
 then what arrived is looked at as a stranger sees it. A command that failed may simply be given again.
 
   tools/ship.py public MESSAGE              what is committed, to the public repository's main, as one commit
-  tools/ship.py release                     the same, and a signed release of it, which overlays and nodes update to (tools/release.py),
-                                            by the number and with the notes of the newest section of CHANGELOG.md and CHANGELOG.en.md
+  tools/ship.py release                     the same, and a signed release of it, which overlays and nodes update to (tools/release.py); its page is
+                                            made of the newest section of CHANGELOG.md and CHANGELOG.en.md
+  tools/ship.py notes VERSION...            the pages of versions that are out, once more from the changelogs
   tools/ship.py net FOLDER REPO VERSION     a network as tcai.hub `give` lays it out, to Hugging Face, under a tag that never moves
   tools/ship.py data FOLDER REPO VERSION    a dataset, likewise: a test set that is no longer in use (tcai.testset)
       --dry-run                             the checks alone
@@ -112,61 +113,89 @@ def push(there: str, message: str) -> str:
     return new
 
 
-def newest(changelog: str) -> tuple[str, str]:
-    """The number of a changelog's first section, and what it says."""
-    m = re.search(r"^## (\d+\.\d+\.\d+)[^\n]*\n(.*?)(?=^## |\Z)", changelog, re.M | re.S)
-    if not m or not m[2].strip():
-        raise SystemExit("the changelog's first section is no `## 1.2.3` with something under it")
-    return m[1], m[2].strip()
+LOGS = {"CHANGELOG.md": "下一版", "CHANGELOG.en.md": "Next"}  # Chinese first; what heads the section of a version that is not out yet
 
 
-def notes() -> tuple[str, str]:
-    """The release's number and its text, in both languages."""
-    (number, zh), (same, en) = (newest((ROOT / f).read_text(encoding="utf-8")) for f in ("CHANGELOG.md", "CHANGELOG.en.md"))
-    if number != same or zh.count("\n- ") != en.count("\n- "):
-        raise SystemExit(f"CHANGELOG.md says {number} and CHANGELOG.en.md {same}, or one has more points than the other")
-    return number, f"{zh}\n\n---\n\n{en}"
+def changes() -> dict[str, list[tuple[str, str]]]:
+    """Every version in the changelogs, newest first ("": the one to come): its title and what it says, in Chinese and in English."""
+    got = []
+    for name, to_come in LOGS.items():
+        text = (ROOT / name).read_text(encoding="utf-8")
+        got.append({"" if m[1] == to_come else m[1]: (m[2].strip(), m[3].strip())
+                    for m in re.finditer(rf"^## ({to_come}|\d{{8}}\.\d{{4}})(?:：|: )([^\n]+)\n(.*?)(?=^## |\Z)", text, re.M | re.S)})
+    zh, en = got
+    shape = lambda body: re.findall(r"(?m)^(- |### |\||!\[)", body)  # noqa: E731
+    apart = [v or "the next one" for v in {**zh, **en} if v not in zh or v not in en or not zh[v][1] or shape(zh[v][1]) != shape(en[v][1])]
+    if apart or list(zh) != list(en):
+        raise SystemExit(f"{' and '.join(LOGS)} do not say the same, or nothing, of: {', '.join(apart) or 'the order of the versions'}")
+    return {v: [zh[v], en[v]] for v in zh}
 
 
-def page(text: str, version: str) -> str:
-    """What the release's page says: what is new, and which of the files is for whom."""
-    at = f"https://github.com/{REPO}/releases/download/v{version}/TavernCompass-{version}"
-    return f"""{text}
+def title(version: str, said: list[tuple[str, str]]) -> str:
+    return " · ".join([version, *(t for t, _ in said)])
 
----
 
-| 新装 · New install | |
-| --- | --- |
-| Windows | [TavernCompass-{version}.zip]({at}.zip) |
-| Mac (M 系列 · Apple silicon) | [TavernCompass-{version}-mac.zip]({at}-mac.zip) |
+def page(version: str, said: list[tuple[str, str]], before: str | None, files: list[str]) -> str:
+    """A release's page: what is new, which of its files is for whom, and all that changed in the code since `before`."""
+    at = f"https://github.com/{REPO}"
+    zh, en = (re.sub(r"\]\((?!https?:|#)", f"]({at}/blob/v{version}/", re.sub(r"(!\[[^\]]*\]\()(?!https?:)", rf"\1{at}/raw/v{version}/", body)) for _, body in said)
+    rows = [f"| {who} | [{name}]({at}/releases/download/v{version}/{name}) |" for who, name in
+            (("Windows 10 / 11", f"TavernCompass-{version}.zip"), ("Mac（M 系列 · Apple silicon）", f"TavernCompass-{version}-mac.zip")) if name in files]
+    return "\n\n".join([
+        f"<details>\n<summary><b>English</b></summary>\n\n{en}\n\n</details>", zh, "### 下载 · Download",
+        "\n".join(["| 系统 · System | 新装 · New install |", "| --- | --- |", *rows]),
+        "已经装了的会自动更新，不用下载。· Installed overlays update by themselves.",
+        "<sub>" + (f"[全部代码改动 · All changes in the code]({at}/compare/v{before}...v{version}) · " if before else "")
+        + "其余文件供自动更新和社区站使用，`latest.json` 有签名，写着每个包的 SHA-256。· The other files are for updates and community sites; `latest.json` is signed and holds the SHA-256 of each.</sub>"]) + "\n"
 
-已装的会自动更新；其余文件是给自动更新和社区站用的。`latest.json` 有签名，写着每个包的 SHA-256。
-Installed overlays update by themselves; the other files are for that and for community sites. `latest.json` is signed and holds the SHA-256 of each.
-"""
+
+def released() -> dict[str, list[str]]:
+    """The versions that are out, newest first, and the files of each."""
+    out = subprocess.run(["gh", "api", f"repos/{REPO}/releases?per_page=100"], check=True, stdout=subprocess.PIPE, text=True).stdout
+    return {r["tag_name"][1:]: [a["name"] for a in r["assets"]] for r in json.loads(out) if not r["draft"]}
 
 
 def release(dry: bool) -> None:
+    import time
+
     import release as builder
     from taverncompass import update
-    number, text = notes()
-    title = number + (" 测试版 · Beta" if number.startswith("0.") else "")
-    out = json.loads(subprocess.run(["gh", "release", "list", "-R", REPO, "-L", "100", "--json", "name"], check=True, stdout=subprocess.PIPE, text=True).stdout)
-    if any(r["name"].split()[0] == number for r in out if r["name"]):
-        raise SystemExit(f"{number} is out already: write what is new under the next number")
-    there = ready()
-    with tempfile.TemporaryDirectory() as out:  # what was released is on the page
-        version, files = builder.build(Path(out))
+    out, said = released(), changes()
+    top = next(iter(said))
+    if top in out:
+        raise SystemExit("the changelogs have nothing new: write a section " + " and ".join(f"`## {t}`" for t in LOGS.values()))
+    there, version = ready(), top or time.strftime("%Y%m%d.%H%M", time.gmtime())
+    if not top and not dry:  # the version is written into the changelogs; one that failed after this is taken up again
+        for name, to_come in LOGS.items():
+            text = (ROOT / name).read_text(encoding="utf-8")
+            (ROOT / name).write_text(re.sub(rf"(?m)^## {to_come}(?=：|: )", f"## {version}", text, count=1), encoding="utf-8")
+        git("commit", "-q", "-m", f"Release {version}", "--", *LOGS)
+    with tempfile.TemporaryDirectory() as d:
+        files = builder.build(Path(d), version=version)[1]
+        text = page(version, said[top], next(iter(out), None), [f.name for f in files])
         if dry:
-            print(f"\n{title}\n\n{page(text, version)}")
+            print(f"\n{title(version, said[top])}\n\n{text}")
             return
-        at = push(there, f"Release {number}")
+        at = push(there, title(version, said[top][1:]))
         # gh sends the files to a draft and shows it to others only once they are all there
-        subprocess.run(["gh", "release", "create", "v" + version, *map(str, files), "-R", REPO, "--target", at, "--title", title, "--notes", page(text, version)], check=True)
+        subprocess.run(["gh", "release", "create", "v" + version, *map(str, files), "-R", REPO, "--target", at, "--title", title(version, said[top]), "--notes", text], check=True)
     with urllib.request.urlopen(f"https://github.com/{REPO}/releases/download/v{version}/latest.json", timeout=60) as r:
         got = update.manifest_body(json.loads(r.read()))
     if got["version"] != version:
         raise SystemExit(f"published, but what is there says {got['version']}: look at the page")
-    print(f"released {number} ({version}). A network on trial here is replaced by the update: install it again between two games (tools/remote/deploy.sh)")
+    print(f"released {version}. A network on trial here is replaced by the update: install it again between two games (tools/remote/deploy.sh)")
+
+
+def notes(versions: list[str], dry: bool) -> None:
+    """The pages of versions that are out, once more from the changelogs."""
+    out, said = released(), changes()
+    for v in versions:
+        before = next((x for x in list(out)[list(out).index(v) + 1:]), None)
+        text = page(v, said[v], before, out[v])
+        if dry:
+            print(f"\n{title(v, said[v])}\n\n{text}")
+            continue
+        subprocess.run(["gh", "release", "edit", "v" + v, "-R", REPO, "--title", title(v, said[v]), "--notes-file", "-"], input=text, check=True, text=True)
 
 
 def told_to_the_hub(folder: Path, name: str) -> None:
@@ -219,6 +248,7 @@ def main() -> None:
     sub = ap.add_subparsers(dest="do", required=True)
     sub.add_parser("public").add_argument("message", help=f"one line in English, of up to {TITLE} characters: what changed")
     sub.add_parser("release")
+    sub.add_parser("notes").add_argument("versions", nargs="+", metavar="20270101.1621")
     for name, repo, version in (("net", "TavernCompass-BG2-18M", "v1.0"), ("data", "Top4Bench", "2026-12-30")):
         a = sub.add_parser(name)
         a.add_argument("folder", type=Path)
@@ -229,6 +259,8 @@ def main() -> None:
         hub("model" if args.do == "net" else "dataset", args.folder, args.repo, args.version, args.dry_run)
     elif args.do == "release":
         release(args.dry_run)
+    elif args.do == "notes":
+        notes(args.versions, args.dry_run)
     else:
         if len(args.message) > TITLE or "\n" in args.message:
             raise SystemExit(f"a title of one line and up to {TITLE} characters, please: the rest belongs in the changelog")

@@ -6,7 +6,7 @@
 
 **炉石传说酒馆战棋的开源浮窗：致命提醒、战斗模拟、对手阵容、流派攻略，<br>还有一个拿玩家的真实阵容当对手练出来的出牌 AI。**
 
-[![最新版本](https://img.shields.io/github/v/release/lihan3238/TavernCompass?display_name=release&label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=e8a33d)](https://github.com/lihan3238/TavernCompass/releases/latest)
+[![最新版本](https://img.shields.io/github/v/release/lihan3238/TavernCompass?display_name=tag&label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=e8a33d)](https://github.com/lihan3238/TavernCompass/releases/latest)
 [![下载](https://img.shields.io/github/downloads/lihan3238/TavernCompass/total?label=%E4%B8%8B%E8%BD%BD&color=e8a33d)](https://github.com/lihan3238/TavernCompass/releases)
 [![许可](https://img.shields.io/github/license/lihan3238/TavernCompass?label=%E8%AE%B8%E5%8F%AF)](LICENSE)
 

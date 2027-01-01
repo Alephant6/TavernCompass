@@ -6,7 +6,7 @@
 
 **An open source overlay for Hearthstone Battlegrounds: lethal warnings, combat odds, opponents' boards, comp guides,<br>and a play advisor that learnt against real players' boards.**
 
-[![Release](https://img.shields.io/github/v/release/lihan3238/TavernCompass?display_name=release&color=e8a33d)](https://github.com/lihan3238/TavernCompass/releases/latest)
+[![Release](https://img.shields.io/github/v/release/lihan3238/TavernCompass?display_name=tag&color=e8a33d)](https://github.com/lihan3238/TavernCompass/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/lihan3238/TavernCompass/total?color=e8a33d)](https://github.com/lihan3238/TavernCompass/releases)
 [![License](https://img.shields.io/github/license/lihan3238/TavernCompass)](LICENSE)
 

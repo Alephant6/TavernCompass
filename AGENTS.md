@@ -20,7 +20,7 @@ One set of rules and one log parser, shared by everything:
 | Training, `ai/` | `ai/README.md`. **Before proposing an idea, read the index in `ai/EXPERIMENTS.md`** and search `ai/experiments/`: what was tried, is being tried and waits to be tried is there. **Before training anything**, take its four gates in "Before training". What passes the bar, when a test set is replaced, what is published: `ai/process.md` |
 | What nodes store, their API, uploaded fields | `docs/protocol.md`; the trade-offs in `docs/decentralization.md`; running a node and its pages in `node/README.md` |
 | Guides: format; sources, checks, what stays; ratings | `docs/guide-format.md`; `docs/guide-research.md`; `docs/comp-rating.md` |
-| Pushing, releasing, deploying, publishing networks and test sets (one command each); the gates of 1.0; automatic updates, starting with Hearthstone, the Mac package | `docs/release.md` |
+| Pushing, releasing, deploying, publishing networks and test sets (one command each); the gates of the full release; automatic updates, starting with Hearthstone, the Mac package | `docs/release.md` |
 | Deploying to Windows, testing there, checking a game afterwards | `tools/remote/README.md`; the maintainer's own machines in `AGENTS.local.md`, which is not in the repository |
 | Other projects we learnt from, data sources; new features | `docs/sources.md`; `docs/roadmap.md` (planned and declined) |
 

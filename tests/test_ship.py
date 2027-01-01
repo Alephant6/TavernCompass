@@ -110,16 +110,24 @@ class Ship(unittest.TestCase):
 
     def test_a_release_says_the_same_in_both_languages(self):
         def write(zh, en):
-            (self.here / "CHANGELOG.md").write_text(zh)
-            (self.here / "CHANGELOG.en.md").write_text(en)
-        write("# x\n\n## 1.2.3\n\n- 一\n- 二\n\n## 1.2.2\n\n- 旧\n", "# x\n\n## 1.2.3\n\n- one\n- two\n")
-        number, text = ship.notes()
-        self.assertEqual((number, text), ("1.2.3", "- 一\n- 二\n\n---\n\n- one\n- two"))
-        self.assertIn("/v20270102.0100/TavernCompass-20270102.0100-mac.zip", ship.page(text, "20270102.0100"))
-        for zh, en in (("## 1.2.3\n\n- 一\n", "## 1.2.4\n\n- one\n"), ("## 1.2.3\n\n- 一\n- 二\n", "## 1.2.3\n\n- one\n"), ("## 1.2.3\n\n## 1.2.2\n\n- 旧\n", "## 1.2.3\n\n- one\n")):
+            (self.here / "CHANGELOG.md").write_text("# x\n\n" + zh)
+            (self.here / "CHANGELOG.en.md").write_text("# x\n\n" + en)
+        write("## 下一版：新\n\n### 修复\n\n- 一\n- 二\n\n## 20270101.0100：旧\n\n- 旧\n", "## Next: new\n\n### Fixed\n\n- one\n- two\n\n## 20270101.0100: old\n\n- old\n")
+        said = ship.changes()
+        self.assertEqual(said, {"": [("新", "### 修复\n\n- 一\n- 二"), ("new", "### Fixed\n\n- one\n- two")], "20270101.0100": [("旧", "- 旧"), ("old", "- old")]})
+        self.assertEqual(ship.title("20270102.0100", said[""]), "20270102.0100 · 新 · new")
+        for zh, en in (("## 下一版：新\n\n- 一\n", "## 20270101.0100: new\n\n- one\n"), ("## 下一版：新\n\n- 一\n- 二\n", "## Next: new\n\n- one\n"), ("## 下一版：新\n", "## Next: new\n")):
             write(zh, en)
             with self.assertRaises(SystemExit):
-                ship.notes()
+                ship.changes()
+
+    def test_the_page_of_a_release(self):
+        v, said = "20270102.0100", [("新", "![图](docs/a.png)，见[这里](docs/b.md#c)和 [#4](https://x/4)"), ("new", "- one")]
+        files = [f"TavernCompass-{v}.zip", f"TavernCompass-{v}-mac.zip", "latest.json"]
+        text = ship.page(v, said, "20270101.0100", files)
+        for part in (f"/raw/v{v}/docs/a.png)", f"/blob/v{v}/docs/b.md#c)", "[#4](https://x/4)", f"/download/v{v}/{files[0]})", files[1], f"/compare/v20270101.0100...v{v})"):
+            self.assertIn(part, text)
+        self.assertNotIn("-mac.zip", ship.page(v, said, None, files[:1]))  # before there was one
 
 
 if __name__ == "__main__":

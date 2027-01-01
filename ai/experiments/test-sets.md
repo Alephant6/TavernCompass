@@ -7,7 +7,7 @@ Asked for by the user, 2027-01-02: can aligning the test sets cure short-sighted
 1. **Aligning the test sets cannot cure short-sightedness, but the old test set indeed could not see it clearly**. The network learns only from placement, and exams do not enter training; and the "like real players" measures of leveling early and holding on to cards got no better placement even when forced ([short-sightedness](short-sight.md)). Using them as exam scores would train for resemblance, not strength.
 2. **Three places in the ruler can be changed**, and all were: opponents' tribes match the lobby's (`--kin`); positions already decided are removed; conceded games are no longer dropped whole. The rules are written in `ai/tcai/testset.py`.
 3. **Decision questions cannot be a gate**; use them only to find faults: the score follows the network that set the questions and marked the answers (next section).
-4. **The real gate is the placement when following the advice in real games**; the exam setting is only a stand-in. The bar for a release version is therefore written as a share of first places and a share of games played into Mechs, see [docs/release.md](../../docs/release.md#when-it-is-called-10).
+4. **The real gate is the placement when following the advice in real games**; the exam setting is only a stand-in. The bar for a release version is therefore written as a share of first places and a share of games played into Mechs, see [docs/release.md](../../docs/release.md#when-it-leaves-beta).
 
 ## What the decision questions measured
 

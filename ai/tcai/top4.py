@@ -1,9 +1,10 @@
 """Top4Bench: how well a player of the recruit phase does, on six tracks and in a ladder. None tells it what to build.
 
-  python -m tcai.top4 NAME=NET ... [--out runs/top4]        NET: a checkpoint, or a folder from Hugging Face (tcai.hub)
+  python -m tcai.top4 NAME=NET ... [--human SET]        NET: a checkpoint, or a folder from Hugging Face (tcai.hub)
 
-Every game played is kept in OUT, so that it goes on where it stopped, and a new network only plays its own; OUT/board.json is the
-table of all that are there. Two baselines play too: `random` picks any legal action, `scriptbot` is the engine's scripted bot.
+SET is a test set, by default the newest here; that of the leaderboard is public (huggingface.co/datasets/TavernCompass/Top4Bench).
+Every game played is kept in runs/top4/<the day of SET>, so that it goes on where it stopped, and a new network only plays its own;
+board.json there is the table of all of them. Two baselines play too: `random` picks any legal action, `scriptbot` is the engine's scripted bot.
 
 Tracks: seat 0 against seven seats that follow the boards of real players whose games are kept out of
 training, 2 x 2048 lobbies, the same for everybody.
@@ -17,7 +18,7 @@ training, 2 x 2048 lobbies, the same for everybody.
 Points: 100 for always first, 0 for always last; the index is the mean of the six. The ladder: every two share 512 lobbies, four
 seats each; Elo by who outlasts whom (Bradley-Terry), the scripted bot at 1000.
 
-The real players' games are not published: with others (tcai.human) the scores differ a little, and only those of one set compare.
+Only scores of one test set compare, so each says which it is of.
 """
 import argparse
 import json
@@ -62,10 +63,10 @@ def load(path, L, text):
     return net_of(sd, L, text).cuda().eval()
 
 
-def play(who, out):
+def play(who, human, out):
     """Every game of `who` ({name: path, None for chance, "bot"}) that OUT lacks."""
     L, text = tcarena.layout(), np.load("runs/cardtext.npy")
-    exams, held = Exams(str(test_set())), {}
+    exams, held = Exams(human), {}
     some = next(p for p in who.values() if isinstance(p, Path))  # who plays by no network still needs one's shape to be asked by
 
     def of(name):
@@ -140,6 +141,7 @@ def ladder(duels, rng=None):
 
 
 def board(out):
+    """The table of all that are in OUT, which is called after the test set."""
     table = {}
     for f in sorted(out.glob("*.standard.json")):
         name = f.name.removesuffix(".standard.json")
@@ -150,7 +152,7 @@ def board(out):
         own = max(there, key=lambda t: main[t] / there[t])
         tracks = {t: scored(x["places"]) for t, x in cells.items()}
         tracks["offmeta"] = scored([p for x in two for p, tribes in zip(x["places"], x["tribes"]) if own not in tribes])
-        table[name] = {"index": float(np.mean([tracks[t]["points"] for t in TRACKS])), "favourite": own, "devotion": main[own] / there[own], "tracks": tracks}
+        table[name] = {"set": out.name, "index": float(np.mean([tracks[t]["points"] for t in TRACKS])), "favourite": own, "devotion": main[own] / there[own], "tracks": tracks}
     duels = [json.loads(f.read_text()) for f in out.glob("duel.*.json")]
     if duels:
         rng = np.random.default_rng(1)
@@ -164,12 +166,13 @@ def board(out):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("nets", nargs="*", help="NAME=NET")
-    ap.add_argument("--out", type=Path, default=Path("runs/top4"))
+    ap.add_argument("--human", type=Path, default=test_set())
     args = ap.parse_args()
-    args.out.mkdir(parents=True, exist_ok=True)
+    out = Path("runs/top4") / json.loads((args.human / "about.json").read_text())["frozen"]
+    out.mkdir(parents=True, exist_ok=True)
     if args.nets:
-        play({"random": None, "scriptbot": "bot"} | {n: Path(p) for n, p in (x.split("=", 1) for x in args.nets)}, args.out)
-    for name, x in sorted(board(args.out).items(), key=lambda z: -z[1]["index"]):
+        play({"random": None, "scriptbot": "bot"} | {n: Path(p) for n, p in (x.split("=", 1) for x in args.nets)}, str(args.human), out)
+    for name, x in sorted(board(out).items(), key=lambda z: -z[1]["index"]):
         print(f"{name:20} {x['index']:5.1f}  Elo {x.get('elo', '-')} ± {x.get('elo_se', '-')}  " + " ".join(f"{t} {x['tracks'][t]['points']:.1f}" for t in TRACKS) + f"  {x['favourite']} {x['devotion']:.0%}")
 
 

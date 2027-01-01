@@ -9,7 +9,8 @@ Every command that sends something out works alike: it checks all there is to ch
 | Command | Checks | The step that takes effect |
 | --- | --- | --- |
 | `tools/ship.py public "TITLE"` | everything is committed; the title is one line of English of up to 100 characters; no private words; nothing merged from others is washed away; `tools/check.sh` passes | one push: the public `main` gets one commit |
-| `tools/ship.py release` | the same; both changelogs agree, and their number has not been released; the six packages install and the signature holds | the same, then a draft release is turned into a real one: nobody sees it before every package is there |
+| `tools/ship.py release` | the same; both changelogs agree and have something that is not out yet; the six packages install and the signature holds | the same, then a draft release is turned into a real one: nobody sees it before every package is there |
+| `tools/ship.py notes VERSION...` | both changelogs agree | the pages of versions that are out are made again from the changelogs, after a correction there |
 | `tools/ship.py net FOLDER REPO VERSION` | no file is missing; no private words; the version is unused | one commit on Hugging Face, then a tag |
 | `tools/ship.py data FOLDER REPO VERSION` | the same | the same, to a dataset repository |
 | `tools/remote/deploy.sh --restart` | no game is being played; the package has arrived whole in a folder beside | renamed into place, and back again if that fails |
@@ -18,18 +19,23 @@ Every command that sends something out works alike: it checks all there is to ch
 
 ## Making a release
 
-1. **Write the changelog**: `## 0.9.1（date）` at the top of `CHANGELOG.md` and `## 0.9.1 (date)` in `CHANGELOG.en.md`, with as many points in each. Say what players will notice, a sentence a point, not how it was done; where somebody reported or made it, give the number and their name. The page's text is taken from here.
-2. **Choose the number**: fixes only, the last place; a new feature or another network, the middle one; for `1.0.0` see the next section.
-3. **Use it first**: install it on the maintainer's Windows and play a whole game; `error.log` stays empty.
-4. `tools/ship.py release`. Then look at the page, and at whether an installed overlay has changed over.
+1. **Write the notes**, in `CHANGELOG.md` under `## 下一版：标题` and in `CHANGELOG.en.md` under `## Next: Title`. The page of the release is made of them; the version, the downloads and the link to all changes are added by the command.
+   - **Title**: what this release is for, in a few words, such as "出牌建议更强 · Stronger play advice". Not a number, not "various fixes".
+   - **First one or two sentences**: what is different for a player now. Somebody who reads only these has to know whether the release matters to them.
+   - **Then points** under `### 新增`, `### 改进`, `### 修复`, `### 还没解决` (`New`, `Improved`, `Fixed`, `Not solved yet`), only those that are needed, the most noticeable first. A point is what the player saw before or sees now, never how it was done or what the code calls it. Who reported or made it is thanked by name, with the number of the issue.
+   - **Numbers** only with what they were measured on, before and after side by side, and what they do not show. A known fault that players will run into is said.
+   - A picture from `docs/images/`, linked from the root, when the interface changes. Names of cards as the game writes them in each language (`taverncompass/data/bg_cards.json`).
+   - Both languages have the same points in the same order; the command checks that.
+2. **Use it first**: install it on the maintainer's Windows and play a whole game; `error.log` stays empty.
+3. `tools/ship.py --dry-run release` and read the page as a player would. Then `tools/ship.py release`, which also writes the version into the changelogs. Look at the page, and at whether an installed overlay has changed over.
 
 At most one release a day; collect changes. Exceptions: it does not start, the advice is gone, a risk of bans.
 
-Players see `0.9.1`; machines compare the moment of packaging (`BUILD`, the tag `v20270102.0100`). Installed overlays find their download by that tag, so its form cannot change.
+The version is the moment of packaging in UTC (`BUILD`, the tag `v20270102.0100`). Installed overlays compare it and find their download by that tag, so its form cannot change.
 
-## When it is called 1.0
+## When it leaves beta
 
-`1.0.0` comes out, without "beta" in its title, when all of these hold. The bars were set on 2027-01-02, before the results; write down a reason before changing one.
+The overlay is no longer called a beta (README, changelog, the play advice) when all of these hold; that release says so in its title. The bars were set on 2027-01-02, before the results; write down a reason before changing one.
 
 | Gate | Bar | Now |
 | --- | --- | --- |

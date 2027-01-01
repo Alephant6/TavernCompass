@@ -1,10 +1,234 @@
 # Changelog
 
-[中文](CHANGELOG.md). Only what you would notice. Versions that start with `0.` are betas; 1.0 will be the first full release ([what it has to pass](docs/release.md#when-it-is-called-10)). Versions before 0.9.0 are numbered by date: see the [releases](https://github.com/lihan3238/TavernCompass/releases).
+[中文](CHANGELOG.md). Only what you would notice. A version is the moment it was packed, in UTC. All of them are betas so far; [this is what the full release has to pass](docs/release.md#when-it-leaves-beta). Earlier versions are on the [releases page](https://github.com/lihan3238/TavernCompass/releases).
 
-## 0.9.0 (2027-01-02)
+## Next: Always the newest
 
-- **A stronger network behind the play advice**: 0.40 and 0.57 places better in the two main exams, and it no longer wastes Them Apples with no Gold left.
-- The play advice now sees everything the rules go by, and is back when Cariel improves Conviction, at Galewing's flights and with Rafaam's Coin in hand ([#4](https://github.com/lihan3238/TavernCompass/issues/4), thanks to callmecaicai).
-- The overlay fits every screen: in a window, 16:10, 4:3, ultrawide, several screens.
-- The odds count a ghost's trinkets, gems and global bonuses; what Timewarps and Discovers can offer matches the game.
+If you open Hearthstone only every few days, the overlay you get is the newest one.
+
+### Fixed
+
+- A version that is downloaded but not yet in use no longer keeps newer ones away.
+
+## 20270101.1621: Stronger play advice
+
+The play advice comes from a new network, trained from scratch on a billion decisions in the simulator. It is better than the last one in all four exams. It is about 30 MB and downloads by itself after the update.
+
+| Exam (mean place, lower is better) | Before | Now |
+| --- | ---: | ---: |
+| Opponents as strong as people usually meet | 2.05 | **1.65** |
+| Stronger opponents | 3.29 | **2.72** |
+| Going on from a real player's board of turns 5–10 | 4.93 | **4.78** |
+| Going on from a real player's whole position of turns 1–10 | 2.17 | **1.94** |
+
+8192 games each, give or take 0.02. These are results in the simulator; how many places a person gains by following the advice is still being measured.
+
+### Improved
+
+- It seldom wastes Them Apples any more once the Gold is spent.
+
+### Not solved yet
+
+- It still prefers Mechs: with Mechs in the lobby, almost nine games in ten end as Mechs. It also goes up a tier later than strong players do.
+
+## 20270101.1532: Advice where it was missing
+
+In a few situations the overlay had no advice to give. Now it has.
+
+### Fixed
+
+- The play advice no longer disappears when Cariel improves Conviction, when Galewing picks a flight, or with Rafaam's Coin in hand ([#4](https://github.com/lihan3238/TavernCompass/issues/4), thanks to callmecaicai).
+- Opponents who concede count as out.
+- A rare crash when the minion a Magnetic one had joined became Golden.
+
+### Improved
+
+- The network behind the advice now sees everything the rules go by.
+
+## 20270101.1339: More exact odds
+
+The engine played 578 real games again, step by step. Of 114,000 actions, 12 came out otherwise than in the game.
+
+### Fixed
+
+- Odds: a ghost's trinkets, Blood Gems and global bonuses count.
+- What a Refresh, a Discover and a Timewarp can offer is as likely as in the game.
+- The Battlecruiser's Upgrades, and the order of what happens at the start of a turn.
+
+### Improved
+
+- Recorded games say what they lack, and older ones are upgraded by themselves.
+
+## 20270101.0509: Fits every screen
+
+With Hearthstone in a window, on a screen that is not 16:9, or on one of several screens, the overlay is where it should be.
+
+![An example of turn 9](docs/images/overlay-en.png)
+
+### Improved
+
+- Windowed games, 16:10, 4:3 and ultrawide screens. In a small window the text stays readable; with several screens the overlay stays with Hearthstone.
+- Point at a portrait on the leaderboard, and that player's board shows on its left, clear of the game's own card.
+
+### Fixed
+
+- Long English titles no longer cover the leaderboard.
+
+## 20261230.1541: Heroes in skins
+
+### Fixed
+
+- Some skins of Vol'jin, Saurfang, Blackthorn, Sylvanas and E.T.C. were not taken for their hero, which put statistics in the wrong place.
+- Aranna and Azshara stay one hero each after they transform.
+- Your own record counts by hero, no longer by skin.
+
+## 20261230.0134: Finds Hearthstone anywhere
+
+### Fixed
+
+- With Hearthstone installed in an unusual place, the overlay did not find its log. It now asks the running game or Battle.net's own entry, and no longer looks in three fixed folders only.
+
+## 20261230.0003: 154 more games checked
+
+Another 154 real games are checked, and the rules behind the advice and the odds are more exact for it.
+
+### Fixed
+
+- The order of what follows from one spell; what waits for the Discover of a Battlecry; the keywords a Magnetic minion brings.
+- A community node that packs its games no longer makes other requests wait (1.9 s → 0.01 s).
+
+## 20261229.1857: Advice and guides, apart
+
+The play advice now plays for the best place and nothing else. It no longer follows a guide; guides are for you to read and choose.
+
+### Improved
+
+- With no guide picked, the overlay lists those this lobby allows.
+- A guide is rated from 50 games on, and says how many it still needs until then.
+- The community site is simpler.
+- Faster: the log is read in two thirds of the time, a first sync takes a quarter of it, and waiting for Hearthstone uses next to no processor.
+
+### Fixed
+
+- Spells and quests that wait for the next fight count in the odds.
+- A card left over from the last game no longer adds a sixth tribe to this one.
+
+## 20261228.1920: Duos put right
+
+This release tests what the last one called untested, and fixes Duos.
+
+### Duos
+
+- Checked turn by turn against real Duos games. Fixed: your teammate and you were listed as opponents; your teammate's hero and minions were taken for yours while they fought; only one of the next two opponents had their board kept and shown; places now count four teams, with the top two as good ones; damage taken was too high.
+- Duos still has no win odds or play advice. Its relay fights do not work like solo ones.
+
+### Mac
+
+- The overlay follows Hearthstone in a window: moving it, resizing it, switching away and back, going to full screen and back.
+- Automatic updates work on a real Mac.
+
+### A truer simulation
+
+- A Timewarped Scroll that has already changed goes on changing. A locked card opens after the turns it has left. Of cards given together where you may play one, playing it discards the others. The simulation and the advice both follow this.
+
+### Also
+
+- When Hearthstone upgrades Unity, detecting the lobby's tribes no longer waits for an update from us: the overlay finds the new places to read by itself.
+- In English, a long opponent row covered part of the leaderboard. It is shorter now.
+- Community sites answer "not here yet" instead of an error while they are still fetching a new release.
+
+## 20261228.1836: Now on the Mac
+
+TavernCompass now runs on the Mac, with everything the Windows version has: lethal warnings, combat odds, opponents' boards, guide hints and play advice. It opens and closes with Hearthstone and updates itself.
+
+### New: the Mac app
+
+- For Apple silicon and macOS 12 or later. Download `-mac.zip`, unzip it, move TavernCompass to Applications and open it. macOS stops it the first time: click Open Anyway in System Settings, Privacy & Security. You only do this once. Steps are in the [README](https://github.com/lihan3238/TavernCompass/blob/main/README.en.md#mac).
+- It does not read the game's memory and asks for no permission. Tribes are told from the cards seen, so the first turns may miss some.
+- Tested full screen on an M1 MacBook Air with the Chinese client. The game in a window and the global client are untested; please open an issue if something is off.
+- If Hearthstone does not start right after you installed Battle.net, or the overlay finds no log: quit both completely and open Battle.net from Applications.
+
+### Community site
+
+- The download button fits your system, with a link for the other one beside it.
+
+Nothing changes in what the Windows version does.
+
+## 20261227.2105: Ready for a larger community
+
+This version prepares for a larger community. Dozens of community nodes and overlays were rehearsed on one computer: joining, leaving, going back to backups, with wrong clocks and damaged data, some of them giving wrong data on purpose. What that brought to light is fixed.
+
+### Fixed
+
+- When the line broke in the middle of a copy and the other node then went back to a backup, a few games already accepted could be lost. What is here now stays until the whole part has arrived.
+- One damaged spot on a node's disk stopped everybody from copying that node, and its own statistics for good. Now only that spot is left out; the node finds it by itself and fetches it again from another node.
+- After a node went back to a backup and wrote on in a second history, anyone who passed on its new head but not the items could leave overlays and nodes with the first history stuck, without its new games. The older signed heads that prove what is here are now kept and shown to that node, so it learns that there are two histories and goes on in a new log.
+- Once a node had found 64 others, a new node was never copied. One that announces its address now takes the place of another.
+- An overlay whose database was damaged by a power cut would not start any more. It now recovers: the damaged file of your games is kept aside and every readable game moves into a new one; community data is downloaded again, and games not yet sent are queued again.
+
+### Improved
+
+- Connections to a node are kept, and several parts are fetched at once. First sync from the public node: 4.9 s → 2.0 s for an overlay, 15 s → 4 s for a new node; the longer the line, the larger the gain (about 8 times at a round trip of 200 ms).
+- A node takes in a game and answers an overlay 3–4 times faster.
+
+## 20261227.1949: Older logs are read again
+
+### Fixed
+
+- Logs of games played before the afternoon of 25 December are in an older format, and updated overlays no longer read them. They are read again and turned into up-to-date decision traces (uploaded only if uploading is on), and they count towards the 300 MB limit again: the oldest go first.
+
+### Privacy
+
+- Community nodes no longer take game records with fields the protocol does not list. The logs are public, and one more field can be enough to tell a player apart. Older overlays sent the rating rounded down to a thousand; current ones do not, and nodes now refuse it.
+
+## 20261227.1931: The mirror moves
+
+### Community sites
+
+
+- The mirror of the overlay's releases is now at `/release/`, an address no API version changes. The table of the open API no longer has a lone `v2` in it.
+- Installed overlays are not affected: the old address still answers, and they update themselves as usual.
+- Community sites change to this version by themselves within the hour. Until then, new overlays update from GitHub.
+
+## 20261227.1138: The rules agree, action by action
+
+In 152 games of ours and the community's, 18118 actions, the board the engine works out is now the real one every time.
+
+### Fixed
+
+- A Lockbox opens as your turn ends, so what comes out sets off Peggy Sturdybone before the fight.
+- A triple is made as soon as the third copy is in your hand, before the next Discover.
+- A Hero Power you Discover is a card Discovered: Hooktusk, Master Marauder answers it.
+- When a sale opens a Discover, "after you sell a minion" comes after the pick; so does the Tavern's refill with Timewarped New Recruit.
+- Easterly Winds has the spell bonus of the moment it was cast, and keeps it.
+- Reef Explorer still finds a type beside an Amalgam.
+- With an Ashen Corruptor on the board your last Health can pay for a card.
+- Growing Oozes discarded together, and two Echoing Roars in one action, have the right numbers.
+- Magnetic Mechs that were buffed before you attached them are counted as they came, so none of their Deathrattles or end-of-turn effects is missed.
+- A Friend of a Friend just sold and the Attack a Humming Bird gave in the last fight are no longer part of the board.
+
+After the update the overlay reads its kept logs again and uploads their game records once more.
+
+## 20261227.1031: More exact rules
+
+36 games shared by the community were checked against the rules; the play advice uses what was corrected.
+
+### Fixed
+
+- Cariel's Conviction counts the improvements already chosen.
+- Timewarped Zerus offers its two forms by itself, when played and at the start of every turn after.
+- Nether Pendant and Weighted Gauntlets are read with what they give now.
+- Infinite Toki's Refresh has its usual number of minions, two of them a Tier higher.
+- Hooktusk, Master Marauder also buffs itself.
+- A Golden Patron Gatherer starts its Mission anew; Dancin' Deryl's hat comes before the Battlecry; Friend of a Friend works.
+
+## 20261227.0833: The first beta with play advice
+
+### New
+
+- Advice in the shop phase: what to do next. With no comp picked it weighs everything; pick a guide and it follows it. The network (about 35 MB) arrives by itself a few minutes after the update.
+- Everything is in Chinese and English: the overlay, the guides, the community site.
+- Guides are sorted and coloured by what this lobby can bring together.
+- Community sites keep signed logs: the sites that copy one cannot change it, and a site that rewrites its own is found out; your PC no longer spends half a second of proof of work per game.
+- The overlay speaks the language of your Hearthstone, or the one you pick in its menu.
+- Fixes from a deep round of testing.

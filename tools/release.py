@@ -104,8 +104,8 @@ def full(prog: dict[str, bytes], rid: str, rfiles: dict[str, bytes]) -> bytes:
     return zip_of(files, update.FOLDER + "/")
 
 
-def build(out: Path = ROOT / "dist", compile_sim: bool = True) -> tuple[str, list[Path]]:
-    """The version, and the files of a release, tried as an installed overlay would take them."""
+def build(out: Path = ROOT / "dist", compile_sim: bool = True, version: str = "") -> tuple[str, list[Path]]:
+    """The version (this moment), and the files of a release, tried as an installed overlay would take them."""
     if git("status", "--porcelain", "--", *FILES, *NODE, "engine", "sim", "tools/boot.py", "tools/runtime.py",
            "tools/macboot.py", "tools/macapp.py", "tools/macapp.icns"):
         raise SystemExit("uncommitted changes in the program files: commit them first")
@@ -113,7 +113,7 @@ def build(out: Path = ROOT / "dist", compile_sim: bool = True) -> tuple[str, lis
         subprocess.run(["cargo", "build", "--release", "--target", "x86_64-pc-windows-gnu"], cwd=ROOT / "sim",
                        check=True)
         macapp.build_sim()
-    version = time.strftime("%Y%m%d.%H%M", time.gmtime())
+    version = version or time.strftime("%Y%m%d.%H%M", time.gmtime())
     rid, rfiles = runtime.build()
     files = committed(FILES, version)
     prog, mac, net = program(files), mac_program(files), {}
