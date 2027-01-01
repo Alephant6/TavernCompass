@@ -18,17 +18,19 @@ A gap is a lead, not a verdict: the log's next state may come before or after wh
 (a choice still open, the Timewarp's visit), so look at one before changing a rule.
 What cannot be compared is left out: games whose log does not tell all the player did ("lacks" has "plays"), and what
 the cards in UNSEEN offer.
-Looked at and left, 2027-01-01, 578 games; whatever is not here is new:
+Looked at and left, 2027-01-02, 726 games; whatever is not here is new:
   the log      tells a Tavern's bonus twice until the next action begins: 6 Refreshes (a468984d:205, efe040af:259, 7d24d7f2:81,
                c07519d7:220, 659006f6:190, d4216c64:71); lost a purchase (0399dc24:181);
   the clock    ran out, or the player left, and the game chose: visits of 7027cdd6:5, 9c36d121:23/27, 18d7d068:61, 69a36520:18;
   not in the state  a card that waits for a place in a full hand (be52c136:60, 26edd2b3:118/251, 3c4dfaf2:175, c0bebc30:272,
                4b91e384:122/124, 6f017114:317, 5afb0da8:113, 59a8c30f:66/67); who died when, for Kel'Thuzad's Cat after two deaths
                in one round (bdc3afb6:292, 099cff92:175/200); how many questions the turn's start has still to ask; whether the
-               Prize Winner lived (1f55697d:98);
-  the engine   has ten places in the hand, a Timewarp card can be the eleventh (017e7857:91, 098c0f6e:67);
+               Prize Winner lived (1f55697d:98); what comes after a question of the turn's start (a Spellcraft, 6dd94224:109);
+  the engine   has ten places in the hand, a Timewarp card can be the eleventh (017e7857:91, 098c0f6e:67, d05b9252:80, ed97bfdd:117);
   chance       that 1500 seeds seldom give: a Yogg-Saron's spells (a5feecac:68), two Priestesses in one Tavern (3c39eee9:330/352);
   not explained  3fa6592e:134/178, a Timewarped Centurion copied more than once after turns without a spell, in one game;
+               234b8114:160, a Primalfin Lookout beside Brann did not ask again once the first had filled the hand, others do;
+               33b4ee60:11, a free Refresh picked from Genn's Hero Powers came a turn later, where another power acted at once;
                207a72b3:216/217, a Golden Timewarped Tickatus that asked three times, and twice on the three turns after it;
   the rest     Timewarps, Discovers and Refreshes differ from the engine's as chance has it. A Refresh has fewer of what the other
                players hold, which the trace does not show: Robust Evolution 330 for 397.

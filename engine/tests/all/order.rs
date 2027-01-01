@@ -4,6 +4,7 @@
 #[allow(unused_imports)]
 use crate::common::*;
 
+use hsbg_engine::script::{Me, script};
 use hsbg_engine::state::{Item, Pending};
 
 const TELESCOPE: &str = "BG28_521"; // Planar Telescope: Discover a minion of your most common type
@@ -441,4 +442,103 @@ fn a_magnets_keywords_are_gained() {
         g.apply(0, Action::Magnetize { hand: 0, board: 0 }).unwrap();
         assert_eq!(stats(&g, 0), vec![(was[0].0 + 3 * n + gain, was[0].1 + n + gain), (was[1].0 + gain, was[1].1 + gain)]);
     }
+}
+
+#[test]
+fn a_spell_aura_magnetized_as_the_turn_ends_counts_from_the_next_turn() {
+    // Polarization attaches an Enchanted Sentinel (your Tavern spells give an extra +1/+1); then a Timewarped Sensei
+    // casts Repair Jobs (+4/+8).
+    let sentinel = cid("BG35_341");
+    let mut g = (526..900)
+        .map(|seed| {
+            let mut g = game(seed);
+            g.players[0].tier = 4;
+            set_board(&mut g, 0, &["BG26_148", "BG34_Giant_209"]);
+            g.players[0].board[0].attached.push(cid("BG36_MidGameEffect_000t65"));
+            g.end_turn(0).unwrap();
+            g
+        })
+        .find(|g| g.players[0].last_board[0].attached.contains(&sentinel))
+        .unwrap();
+    let (m, print) = (&g.players[0].last_board[0], db().get(cid("BG26_148")));
+    assert_eq!((m.atk, m.hp), (print.atk + 3 + 4, print.hp + 5 + 8));
+    assert_eq!(g.with_recruit(0, |c| c.spell_extra(0)), (1, 1));
+}
+
+#[test]
+fn a_golden_engineer_triggers_again_what_the_first_time_improved() {
+    // Nether Drake: +2/+1 to your Dragons, improved by as much: +2/+1, then +4/+2.
+    let mut g = game(527);
+    set_board(&mut g, 0, &["BG31_301_G", "BG24_003"]);
+    let was = stats(&g, 0)[1];
+    g.players[0].gold = 5;
+    g.apply(0, Action::Activate(0)).unwrap();
+    if let Some(Pending::Target { .. }) = g.players[0].pending.last() {
+        g.apply(0, Action::Choose(0)).unwrap();
+    }
+    assert_eq!(stats(&g, 0)[1], (was.0 + 6, was.1 + 3));
+}
+
+#[test]
+fn a_dead_sergeant_gives_what_it_had_grown_to() {
+    let mut g = game(528);
+    set_board(&mut g, 0, &["BG37_Giant_820", "BGS_115t"]);
+    set_board(&mut g, 1, &["BG26_148"]);
+    g.players[0].board[0].counter = 2;
+    let mut c = combat_ctx(&mut g);
+    let (e, other) = (c.boards[0][0].eid, c.boards[0][1].eid);
+    let was = c.minion(other).unwrap().hp;
+    c.destroy(e);
+    c.resolve_deaths();
+    assert_eq!(c.minion(other).unwrap().hp, was + 3 * 3);
+}
+
+#[test]
+fn a_form_has_what_it_has_everywhere_on_top_of_the_stats_it_keeps() {
+    // Robust Evolution of a 2/1, with 6 damage taken.
+    let mut g = game(530);
+    g.lobby_races = Races::ALL;
+    let promoter = cid("BG37_007"); // +1/+2 for each damage your hero has taken this game
+    g.universe = vec![promoter].into();
+    g.pool.put(promoter, 5);
+    g.players[0].stats.damage_taken_total = 6;
+    set_board(&mut g, 0, &["BG25_010"]); // 2/1, Tier 3
+    give(&mut g, 0, "BG30_804");
+    cast_on(&mut g, 0, 0);
+    let m = &g.players[0].board[0];
+    assert_eq!((m.card, m.atk, m.hp), (promoter, 8, 13));
+}
+
+#[test]
+fn the_relics_apprentice_comes_with_its_spell() {
+    let mut g = game(531);
+    g.players[0].tier = 3;
+    let relic = cid("BG33_Reward_011");
+    g.with_recruit(0, |c| {
+        let me = Me { side: 0, eid: 0, card: relic, golden: false, opt: 0, pos: 0, data: 0 };
+        script(relic).unwrap().start_of_turn.unwrap()(c, me);
+    });
+    assert!(g.players[0].hand.is_empty());
+    let Some(Pending::Discover { options, .. }) = g.players[0].pending.last() else { panic!("a spell to teach") };
+    let spell = options[0].card();
+    g.apply(0, Action::Choose(0)).unwrap();
+    let m = g.players[0].hand[0].item.as_minion().unwrap_or_else(|| panic!("{:?}", hand(&g)));
+    assert_eq!((hand(&g), m.counter), (vec!["BG33_890t"], spell.0 as i32 + 1));
+}
+
+#[test]
+fn a_locked_chest_beside_a_discarded_card_goes_too() {
+    // Umbral: discard a card and its neighbors, 1 Gold for each.
+    let mut g = game(532);
+    set_board(&mut g, 0, &["BG37_052"]);
+    let card = give(&mut g, 0, "BG28_897");
+    give(&mut g, 0, "BG36_520t");
+    give(&mut g, 0, "BG28_897");
+    let gold = g.players[0].gold;
+    let (eid, card_id) = (g.players[0].board[0].eid, cid("BG37_052"));
+    g.with_recruit(0, |c| {
+        let me = Me { side: 0, eid, card: card_id, golden: false, opt: 0, pos: 0, data: 0 };
+        script(card_id).unwrap().activate.unwrap().1(c, me, card);
+    });
+    assert_eq!((g.players[0].hand.len(), g.players[0].gold), (1, gold + 2));
 }

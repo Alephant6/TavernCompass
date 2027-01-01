@@ -43,10 +43,10 @@ class TracesTest(unittest.TestCase):
                     "power_off": [], "me": {"health": 30, "armor": mine, "minions": [], "player": {}, "extras": [], "extra_data": {}, "powers": []},
                     "opponents": [{"seat": 1, "health": 30, "armor": theirs, "dead": False, "place": 1, "board_turn": None}]}
 
-        def told(mine, theirs, ghost=False):
+        def told(mine, theirs, ghost=False, v=22):
             ss = [state(1, 10, 10), state(2, mine, theirs)]
             sides = [{"health": 30, "armor": 10, "minions": []}] * 2
-            t = trace.upgrade(small(v=22, turns=[[1, "T", 0], [2, "L", 3]], decisions=[{"s": trace.delta(a, b), "a": {"k": "end"}} for a, b in zip([{}, *ss], ss)],
+            t = trace.upgrade(small(v=v, turns=[[1, "T", 0], [2, "L", 3]], decisions=[{"s": trace.delta(a, b), "a": {"k": "end"}} for a, b in zip([{}, *ss], ss)],
                                     combats=[{"t": k, "seat": 1, "ghost": ghost, "result": r, "taken": 0, "sides": sides} for k, r in ((1, "T"), (2, "L"))]))
             return t["turns"][0], t["combats"][0]["result"], trace.states(t)[1]["damage"], t["lacks"]
 
@@ -55,6 +55,10 @@ class TracesTest(unittest.TestCase):
         self.assertEqual(told(10, 10), ([1, "T", 0], "T", 0, []))
         self.assertEqual(told(10, 7), ([1, "", 0], "", 0, ["fights"]))
         self.assertEqual(told(10, 10, ghost=True), ([1, "", 0], "", 0, ["fights"]))
+        # With the tags there (format 23 on), only our own loss says they came too late.
+        self.assertEqual(told(6, 10, v=23), ([1, "L", 4], "L", -4, []))
+        self.assertEqual(told(10, 3, v=23), ([1, "T", 0], "T", 0, []))
+        self.assertEqual(told(10, 10, ghost=True, v=23), ([1, "T", 0], "T", 0, []))
 
     def test_an_upgrade_fills_in_what_the_actions_tell(self):
         def state(turn, minions=(), hand=(), **more):

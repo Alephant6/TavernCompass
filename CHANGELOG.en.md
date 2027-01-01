@@ -2,13 +2,15 @@
 
 [中文](CHANGELOG.md). Only what you would notice. A version is the moment it was packed, in UTC. All of them are betas so far; [this is what the full release has to pass](docs/release.md#when-it-leaves-beta). Earlier versions are on the [releases page](https://github.com/lihan3238/TavernCompass/releases).
 
-## Next: Always the newest
+## Next: More exact advice and odds
 
-If you open Hearthstone only every few days, the overlay you get is the newest one.
+The play advice and the odds read more of the numbers on cards. And if you open Hearthstone only every few days, the overlay you get is the newest one.
 
 ### Fixed
 
-- A version that is downloaded but not yet in use no longer keeps newer ones away.
+- A minion whose Mission is done, such as an Obsessive Artisan, is no longer taken for one that has not begun, and what a Timewarped Sergeant or The Nine Frogs have grown by counts.
+- Checked again with 726 real games, which put some ten more rules right: a golden Last One Standing, for one, chooses its minions anew each time it triggers.
+- Updates: a version that is downloaded but not yet in use no longer keeps newer ones away.
 
 ## 20270101.1621: Stronger play advice
 

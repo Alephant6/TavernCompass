@@ -2,12 +2,18 @@
 
 use super::*;
 use crate::cards::CardKind;
-use crate::script::{Hook, minion_has};
+use crate::script::{Hook, Shown, minion_has};
 
 const TABBYCAT: &str = "BG_CFM_315t";
 const BOAR: &str = "BG34_Giant_201";
 /// Timewarped Nine Frogs: Tavern spells one copy gives in total ("(9 left!)").
-const FROG_SPELLS: i32 = 9;
+pub const FROG_SPELLS: i32 = 9;
+
+/// "(9 left!)" (golden: "get 2 random Tavern spells").
+pub fn frogs_left(_: &Ctx, sh: &Shown) -> Vec<i32> {
+    let left = (FROG_SPELLS - sh.counter()).max(0);
+    if sh.golden { vec![2, left] } else { vec![left] }
+}
 
 // Timewarped Nellie's Ship keeps its crew (1 Pirate, golden 2) in the minion counter: two
 // 15-bit slots holding card id + 1 (0 = empty).
@@ -177,12 +183,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     None
                 }),
                 deathrattle: Some(|c, me| {
-                    let counter = c
-                        .minion(me.eid)
-                        .map(|m| m.counter)
-                        .or_else(|| c.dead_record(me.side, me.eid).map(|d| d.counter))
-                        .unwrap_or(0);
-                    for (i, card) in crew(counter).into_iter().enumerate() {
+                    for (i, card) in crew(c.counter_of(me.side, me.eid)).into_iter().enumerate() {
                         c.summon_card(me.side, me.pos + i, card, 1);
                         c.give_card(me.side, card);
                     }
@@ -276,12 +277,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                 }),
                 listens: ev::BOUGHT,
-                // "After you buy a minion, get a random Tavern spell from the same Tier.
-                // (9 left!)" (golden: "get 2 random Tavern spells").
-                shown: Some(|_, sh| {
-                    let left = (FROG_SPELLS - sh.counter()).max(0);
-                    if sh.golden { vec![2, left] } else { vec![left] }
-                }),
+                shown: Some(frogs_left),
                 ..E
             },
         ),

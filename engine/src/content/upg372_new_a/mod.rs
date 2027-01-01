@@ -277,7 +277,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if i + 1 < hand.len() {
                         hids.push(hand[i + 1].hid);
                     }
-                    // Gold only for those really discarded: a held card and a Locked Chest stay.
+                    // Gold only for those really discarded: a held card stays.
                     let n = crate::recruit::discard_together(c, me.side, &hids);
                     if n > 0 {
                         c.gain_gold(me.side, me.num(1) * n * me.g());
@@ -464,8 +464,17 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         // Hardy Felhound: Resilient only (keyword from the data).
         ("BG37_005", E),
         // Pain Promoter: +1/+2 (golden +2/+4) for each damage your hero has taken this game,
-        // wherever this is (the aura lives in `bonus_of`; the script marks it implemented).
-        ("BG37_007", E),
+        // wherever this is.
+        (
+            "BG37_007",
+            Script {
+                aura: Some(|st, m| {
+                    let dmg = st.damage_taken_total.max(0);
+                    (dmg.saturating_mul(db().num(m.card, 0)), dmg.saturating_mul(db().num(m.card, 1)))
+                }),
+                ..E
+            },
+        ),
         // Imp-erial: Taunt, Resilient. Mission: once this is attacked 5 times, get 1 (2)
         // random Golden Demons.
         (

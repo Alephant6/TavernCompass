@@ -150,7 +150,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     c.g.pool.put(card, copies);
                 }
                 let mut m = c.new_minion(me.side, new);
-                m.set_stats(a, h);
+                // What the new one has wherever it is comes on top: a 2/1 became a Pain Promoter of 8/13 with 6
+                // damage taken.
+                m.set_base_stats(a, h);
                 c.take_pool_copy(&mut m);
                 if let Some(slot) = c.find_any_mut(t) {
                     m.eid = slot.eid;

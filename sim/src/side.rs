@@ -434,7 +434,8 @@ const HAT: &str = "TB_BaconShop_HP_042e";
 /// counter changes (Timewarped Painter shows its Tier 3 where the log has how often it improved: +16/+16
 /// a turn was read as +1/+1, 2026-12-24); then in the first of those alone (Timewarped Kil'jaeden logs what
 /// it gives and what it gave the turn before). "(3 times per turn.)" logs [left, 3]: there the first number alone
-/// says it (none left was read as 3 left, 2026-12-25). `set` puts the value tried where the card keeps it (its counter,
+/// says it (none left was read as 3 left, 2026-12-25). Before all of that: what a text counts down ("(5 left!)", "3 times
+/// per turn") is the first number of its log (40 of 40 left and none left were one, [40, 40] and [0, 40]: 2027-01-02). `set` puts the value tried where the card keeps it (its counter,
 /// or a Mission's progress). None: no value does, or the card shows nothing that changes.
 fn counter_for(g: &mut Game, p: usize, x: &Minion, data: &[i32], set: fn(&mut Minion, i32)) -> Option<i32> {
     let s = script(x.card)?;
@@ -455,6 +456,7 @@ fn counter_for(g: &mut Game, p: usize, x: &Minion, data: &[i32], set: fn(&mut Mi
         let moves: Vec<usize> = (0..none.len().min(data.len())).filter(|&i| one.get(i) != Some(&none[i])).collect();
         let in_order = |v: &[i32]| v.iter().zip(data).all(|(a, b)| a == b) && v.len().min(data.len()) > 0;
         let turn_uses = s.has_flag(flag::TURN_USES);
+        let left = moves.first().copied().filter(|_| moves.len() == 1 && (turn_uses || db().get(x.card).counts_down));
         // A card whose numbers no counter changes needs one look.
         let fixed = [1, 2, 3, 4, 5, 7, 11, 60, 500, 1999, 2000].iter().all(|&k| show(k) == none);
         // The first counter each way of reading them allows; the ways in order of preference.
@@ -465,7 +467,7 @@ fn counter_for(g: &mut Game, p: usize, x: &Minion, data: &[i32], set: fn(&mut Mi
                 continue;
             }
             let (order, all) = (in_order(&v), within(&logged, &v));
-            if order && (turn_uses || all) {
+            if left.is_some_and(|i| v.get(i) == data.first()) || order && all {
                 return Some(k);
             }
             // The full count comes first in the log: 7 Gold left of 7 is logged [7, 0, 4, 4], not none left.
@@ -483,7 +485,7 @@ fn counter_for(g: &mut Game, p: usize, x: &Minion, data: &[i32], set: fn(&mut Mi
 /// tells the count. The log has no tag for the Ballers' and this turn's Tavern spells (Ambitious Recruit
 /// gave +84/+84 and was read as +6/+6, 2026-12-24), and an opponent's board comes without its tags.
 type Count = fn(&mut PlayerStats) -> &mut i32;
-const COUNTED: [(&str, Count); 10] = [
+const COUNTED: [(&str, Count); 12] = [
     ("BG36_202", |s| &mut s.lobster_bonus),
     ("BG31_816", |s| &mut s.baller_bonus),
     ("BG31_818", |s| &mut s.baller_bonus),
@@ -494,6 +496,8 @@ const COUNTED: [(&str, Count); 10] = [
     ("BG37_014", |s| &mut s.elementals_played),
     ("BG36_344", |s| &mut s.golden_played),
     ("BG37_Giant_528", |s| &mut s.cards_discarded),
+    ("BG37_049", |s| &mut s.cards_discarded),
+    ("BG34_Giant_206", |s| &mut s.battlecries_triggered),
 ];
 
 fn counted(g: &mut Game, p: usize, card: CardId, golden: bool, data: &[i32]) {
@@ -679,6 +683,14 @@ pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown:
         let st = &mut g.players[p].stats;
         st.growing_ooze_bonus = st.growing_ooze_bonus.max(a / 2 - 1);
     }
+    // "At the end of every 2 turns ... (1 turn left!)".
+    if m.card == "BG26_HERO_104_Buddy" {
+        x.cycle = u32::from(m.data.first() == Some(&1));
+    }
+    // The deaths of Timewarped Boars are counted by the player: how many more it takes.
+    if let ("BG34_Giant_201", Some(&left @ 1..=3)) = (m.card.trim_end_matches("_G"), m.data.first()) {
+        g.with_recruit(p, |c| c.set_card_data(0, db().id("BG34_Giant_201"), 3 - left));
+    }
     // A Lovesick Balladist shows what it gives now: +2 Health and as much for each Gold spent this turn.
     if m.card.starts_with("BG26_814") && let Some(&h) = m.data.get(1) {
         g.players[p].stats.gold_spent_turn = (h / 2 - 1).max(0);
@@ -703,8 +715,13 @@ pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown:
             x.mission_progress = (goal - m.data[0]).clamp(0, goal);
             // A Patron Gatherer says whether the warband is full now; the buff it wears, that it is done (it
             // was logged [1, 2, 1, 0] again after the seventh minion was sold). A Golden one starts anew, still
-            // in the buffs of its parts.
-            x.mission_done = if m.card == "BG37_400" { m.ench.iter().any(|e| e.starts_with("BG37_400e")) } else { m.data[0] <= 0 };
+            // in the buffs of its parts. The Missions for 6 Attack have a mark of their own.
+            x.mission_done = match m.card.as_str() {
+                "BG37_400" => m.ench.iter().any(|e| e.starts_with("BG37_400e")),
+                "BG35_814" | "BG35_814_G" => m.data.get(1) == Some(&1),
+                "BG37_314" | "BG37_314_G" => m.data.get(2) == Some(&1),
+                _ => m.data[0] <= 0,
+            };
         };
         counted(g, p, card, m.golden || x.golden, &m.data);
         // A Mission's numbers move with its progress: nothing left is a done one, not one that has all before it.
@@ -717,10 +734,10 @@ pub fn build_minion(g: &mut Game, p: usize, m: &MinionIn, place: Place, unknown:
             };
             show(0) != show(1)
         };
-        let counter = if mission { None } else { counter_for(g, p, &x, &m.data, |m, k| m.counter = k) };
+        let counter = if db().get(x.card).mission { None } else { counter_for(g, p, &x, &m.data, |m, k| m.counter = k) };
         match counter {
             Some(k) => x.counter = k,
-            None if db().get(x.card).mission && progress(g, &mut x).is_some() => {}
+            None if mission && progress(g, &mut x).is_some() => {}
             None if db().get(x.card).mission => left(g, &mut x),
             None if script(x.card).is_some_and(|s| s.shown.is_some()) && !unmatched.contains(&m.card) => {
                 unmatched.push(m.card.clone())
@@ -1143,6 +1160,52 @@ mod tests {
         // A golden Land Upheaver prints what the normal one does.
         let (g, un) = with("BG37_014_G", &[60, 40, 0, 0]);
         assert_eq!((g.players[0].stats.elementals_played, un.len()), (19, 0));
+    }
+
+    #[test]
+    fn what_is_left_is_the_first_number_of_a_log() {
+        // (card, what it shows, its counter or a Mission's progress, whether the Mission is done)
+        for (card, data, n, done) in [
+            ("BG37_001", [5, 5, 0, 0], 0, false),
+            ("BG37_001", [4, 5, 0, 0], 1, false),
+            ("BG37_001", [0, 5, 0, 0], 5, true),
+            ("BG37_324", [40, 40, 0, 0], 0, false),
+            ("BG37_324", [0, 40, 0, 0], 40, true),
+            ("BG36_763", [30, 30, 0, 0], 0, false),
+            ("BG36_763", [20, 30, 0, 0], 10, false),
+            ("BG36_763_G", [0, 30, 0, 0], 30, true),
+            ("BG37_042", [5, 10, 15, 0], 10, false),
+            ("BG33_823", [1, 0, 10, 0], 9, false),
+            ("BG33_823", [10, 1, 10, 0], 0, false),
+            ("BG37_110", [3, 3, 0, 0], 0, false),
+            ("BG37_110", [1, 3, 0, 0], 2, false),
+            ("BG28_HERO_801_Buddy", [8, 0, 0, 0], 1, false),
+            ("BG33_891", [1, 0, 0, 0], 1, false),
+            ("BG33_891", [0, 0, 0, 0], 0, false),
+        ] {
+            let (g, un) = with(card, &data);
+            let m = &g.players[0].board[0];
+            assert_eq!((m.counter.max(m.mission_progress), m.mission_done, un.len()), (n, done, 0), "{card} {data:?}");
+        }
+        // Missions that count nothing have a mark for done.
+        for (card, data, done) in [
+            ("BG30_103", [1, 0, 0, 0], false),
+            ("BG30_103_G", [1, 0, 0, 0], false),
+            ("BG30_103_G", [0, 0, 0, 0], true),
+            ("BG37_314", [6, 1, 0, 0], false),
+            ("BG37_314_G", [6, 2, 1, 0], true),
+            ("BG35_814", [6, 0, 0, 0], false),
+            ("BG35_814", [6, 1, 0, 0], true),
+        ] {
+            assert_eq!(with(card, &data).0.players[0].board[0].mission_done, done, "{card} {data:?}");
+        }
+        // What it gives has grown, or the player has: its Attack gained, the cards discarded, a Boar's deaths, the turn of two.
+        assert_eq!(with("BG37_Giant_820", &[45, 0, 42, 0]).0.players[0].board[0].counter, 14);
+        assert_eq!(with("BG20_HERO_101_Buddy", &[7, 7, 6, 0]).0.players[0].board[0].counter, 6);
+        assert_eq!(with("BG37_049", &[93, 0, 0, 0]).0.players[0].stats.cards_discarded, 30);
+        assert_eq!(with("BG37_049_G", &[96, 0, 0, 0]).0.players[0].stats.cards_discarded, 15);
+        assert_eq!(with("BG34_Giant_206", &[26, 26, 0, 0]).0.players[0].stats.battlecries_triggered, 12);
+        assert_eq!(with("BG26_HERO_104_Buddy", &[1, 0, 0, 0]).0.players[0].board[0].cycle, 1);
     }
 
     #[test]

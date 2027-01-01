@@ -499,6 +499,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         m.counter = me.g();
                     }
                 }),
+                // "One Refresh each turn is helpful! (1 left!)"; golden: "Two Refreshes ... (2 left!)"
+                shown: Some(|_, sh| vec![sh.minion.map_or(sh.g(), |m| m.counter).max(0)]),
                 ..E
             },
         ),

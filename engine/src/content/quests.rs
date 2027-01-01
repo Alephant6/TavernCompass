@@ -1663,7 +1663,6 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG33_Reward_011",
             Script {
                 start_of_turn: Some(|c, me| {
-                    give_n(c, me.side, "BG33_890t", 1);
                     let tier = c.tier(me.side);
                     c.discover_spell(me.side, me.card, 3, |d| d.tier <= tier && !d.no_teach);
                 }),

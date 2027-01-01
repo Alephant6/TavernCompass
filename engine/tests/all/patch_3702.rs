@@ -624,24 +624,25 @@ fn wand_lobby_ban_and_schematic_minimum_cost_apply_to_real_offers_and_purchases(
 }
 
 #[test]
-fn golden_last_one_repeats_on_one_target_group_and_does_not_keep_combat_improvement() {
-    for seed in 370300..370320 {
+fn golden_last_one_chooses_anew_each_time_and_does_not_keep_combat_improvement() {
+    // +8 and, improved, +16: to one of the two or to both (real fights: 24 and 16, 64 and 72 on two Elementals).
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 370300..370340 {
         let mut g = fixture(seed);
         set_board(&mut g, 0, &["BG34_320_G", "BG36_703", "BG36_703"]);
         set_board(&mut g, 1, &["BG36_345"]);
         g.players[1].board[0].set_stats(0, 10_000);
         let initial: Vec<_> = g.players[0].board.iter().map(|m| m.atk).collect();
-        {
-            let mut c = combat_ctx(&mut g);
-            let eid = c.boards[0][0].eid;
-            hsbg_engine::combat::attack_now(&mut c, 0, eid);
-            let mut gains: Vec<_> = (1..3).map(|i| c.boards[0][i].atk - initial[i]).collect();
-            gains.sort();
-            assert_eq!(gains, [0, 24]);
-            assert_eq!(c.boards[0][0].counter, 2);
-            assert_eq!(c.g.players[0].board[0].counter, 0);
-        }
+        let mut c = combat_ctx(&mut g);
+        let eid = c.boards[0][0].eid;
+        hsbg_engine::combat::attack_now(&mut c, 0, eid);
+        let mut gains: Vec<_> = (1..3).map(|i| c.boards[0][i].atk - initial[i]).collect();
+        gains.sort();
+        seen.insert(gains);
+        assert_eq!(c.boards[0][0].counter, 2);
+        assert_eq!(c.g.players[0].board[0].counter, 0);
     }
+    assert_eq!(seen, [vec![0, 24], vec![8, 16]].into());
 }
 
 #[test]

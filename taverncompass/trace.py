@@ -306,14 +306,14 @@ class Recorder(Tracker):
             return o.place if o is not None and o.place and (o.dead_turn is not None or bg.placement == 1) else None
 
         anomaly = cards._table()[1].get(bg.anomaly_dbf) if bg.anomaly_dbf else None
-        return _marked(_magnets({
+        return _marked(_late(_magnets({
             "v": VERSION, "build": bg.build, "hero": base_hero_id(bg.hero_card), "tribes": bg.lobby_races,
             "anomaly": anomaly[0] if anomaly else None, "place": bg.placement, "conceded": bg.conceded,
             "turns": [[t, r.result, r.taken] for t, r in sorted(bg.turns.items())],
             "decisions": decisions,
             "combats": [{"t": t, "seat": c["seat"], "ghost": c["ghost"], "result": c["result"], "taken": c["taken"],
                          "first": c["first"], "place": place(c["seat"]), "sides": slim([side_input(x) for x in c["sides"]])}
-                        for t, c in sorted(bg.combats.items())]}))
+                        for t, c in sorted(bg.combats.items())]})))
 
 
 def _marked(t: dict) -> dict | None:
@@ -521,10 +521,10 @@ def _ties(t: dict) -> dict:
     return {**t, "decisions": decisions}
 
 
-def _results(t: dict) -> dict:
+def _results(t: dict, tags: bool = False) -> dict:
     """A fight told as a tie for want of the tags (a reconnect) was won when the opponent's life fell, lost when ours
     did. Nobody knows it against a ghost, nor when the opponent lost little: that may be what it paid as the next turn
-    began, before our first decision."""
+    began, before our first decision. `tags`: they were there, and only what we lost speaks against them."""
     ss, turns, fights, known = list(_kept(t)), {x[0]: x for x in t["turns"]}, {}, {}
     for s in ss:
         known.setdefault(s["turn"], s)
@@ -536,7 +536,8 @@ def _results(t: dict) -> dict:
             left = next((life(o) for o in after["opponents"] if o["seat"] == c["seat"]), None)
             dealt = 0 if left is None or c["ghost"] else life(theirs) - left
             taken = life(ours) - life(after["me"])
-            result = "W" if dealt > 4 else "L" if taken > 0 else "" if c["ghost"] or dealt > 0 else "T"
+            result = "L" if taken > 0 and (tags or dealt <= 4) else "T" if tags else \
+                "W" if dealt > 4 else "" if c["ghost"] or dealt > 0 else "T"
             fights[c["t"]] = result, taken if result == "L" else 0, dealt if result == "W" else 0
     decisions, prev = [], {}
     for s, d in zip(ss, t["decisions"]):
@@ -548,6 +549,12 @@ def _results(t: dict) -> dict:
     return {**t, "decisions": decisions,
             "turns": [[x, *fights[x][:2]] if x in fights else row for x, row in turns.items()],
             "combats": [{**c, **dict(zip(("result", "taken"), fights[c["t"]]))} if c["t"] in fights else c for c in t["combats"]]}
+
+
+def _late(t: dict) -> dict:
+    """A tie that cost us life was a loss, whose tags came too late to be read (3 of 9000 fights): then no other tie of
+    that game is certain either. What the opponent lost says nothing while the tags are there: it may have paid it."""
+    return _results(t) if _results(t, True)["turns"] != t["turns"] else t
 
 
 def _armed(t: dict) -> dict:
@@ -603,7 +610,7 @@ def _order(t: dict) -> dict:
 
 
 # version -> the steps that make of a trace of the version before one of it, in order; a step gives None for one of no use
-UPGRADES = {23: [_time_management, _from_actions, _magnets, _hands, _picks, _results, _ties, _lasting, _armed, _marked], 24: [_order]}
+UPGRADES = {23: [_time_management, _from_actions, _magnets, _hands, _picks, _results, _ties, _lasting, _armed, _marked], 24: [_order, _late, _marked]}
 
 
 def upgrade(t: dict) -> dict | None:

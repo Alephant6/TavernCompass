@@ -629,6 +629,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 }),
                 listens: ev::SPELL_CAST,
                 flags: flag::TURN_USES,
+                shown: Some(|_, sh| vec![sh.own(0), sh.own(1), (sh.own(2) - sh.counter()).max(0)]),
                 start_of_turn: Some(|c, me| {
                     if let Some(m) = c.minion_mut(me.eid) {
                         m.counter = 0;

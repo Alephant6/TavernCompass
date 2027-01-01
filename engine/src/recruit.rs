@@ -2906,8 +2906,10 @@ pub fn discard_together(ctx: &mut Ctx, side: Side, hids: &[EntityId]) -> i32 {
     let mut gone = vec![];
     for &hid in hids {
         let hand = &mut ctx.g.players[p].hand;
-        // A card chained until next turn goes as well when it lies beside the one chosen (the one logged).
-        if let Some(i) = hand.iter().position(|h| h.hid == hid && (discardable(h) || h.locked > 0 && !h.held)) {
+        // A card chained until next turn and a Locked Chest go as well when they lie beside the one chosen (one of
+        // each logged).
+        let goes = |h: &HandCard| discardable(h) || !h.held && (h.locked > 0 || h.item.card() == crate::cardid!(crate::content::LOCKBOX));
+        if let Some(i) = hand.iter().position(|h| h.hid == hid && goes(h)) {
             gone.push(hand.remove(i));
         }
     }

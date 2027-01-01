@@ -340,6 +340,21 @@ fn clunker_junker_discovers_a_magnetic_mech_and_magnetizes_it() {
         (before.0 + pa, before.1 + ph),
         "magnetized onto the chosen Mech"
     );
+
+    // What your Undead have this game shows on a Prosthetic Hand offered, and does not come along.
+    let mut g = game(201);
+    let hand = cid("BG_DEEP_015");
+    g.lobby_races = Races::ALL;
+    g.players[0].tier = 3;
+    g.players[0].stats.undead_atk = 20;
+    g.universe = vec![hand].into();
+    g.pool.put(hand, 5);
+    set_board(&mut g, 0, &["BG29_503", "BG26_148"]);
+    let (e, t) = (eids(&g, 0)[0], eids(&g, 0)[1]);
+    battlecry(&mut g, 0, e, t);
+    let before = stats_of(&g, 0, t);
+    g.apply(0, Action::Choose(0)).unwrap();
+    assert_eq!(stats_of(&g, 0, t), (before.0 + 3, before.1 + 1));
 }
 
 #[test]

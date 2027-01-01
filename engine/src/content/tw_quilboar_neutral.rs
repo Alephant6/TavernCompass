@@ -37,11 +37,14 @@ fn transform_into(c: &mut Ctx, side: Side, eid: EntityId, mut m: Minion, keep: b
     let old = &c.boards[s][i];
     m.eid = eid;
     if keep {
-        m.atk = old.atk;
-        m.hp = old.hp;
-        m.max_hp = old.max_hp;
-        m.peak_atk = old.atk;
-        m.peak_hp = old.hp;
+        // What the new one has wherever it is comes on top: a Timewarped Festergut of 214/13 with 168 of it from "your
+        // Undead have +168 Attack this game" became an Undead of 382/13.
+        let (a, h) = (m.pbonus_atk, m.pbonus_hp);
+        m.atk = old.atk.saturating_add(a);
+        m.hp = old.hp.saturating_add(h);
+        m.max_hp = old.max_hp.saturating_add(h);
+        m.peak_atk = m.atk;
+        m.peak_hp = m.hp;
         m.temp_atk = old.temp_atk;
         m.temp_hp = old.temp_hp;
     }

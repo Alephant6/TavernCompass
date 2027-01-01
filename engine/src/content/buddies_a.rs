@@ -147,6 +147,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 }),
                 listens: ev::PLAYED,
                 flags: flag::IMPROVES,
+                shown: Some(|_, sh| vec![sh.g() + sh.counter(); 2]),
                 ..E
             },
         ),
@@ -725,6 +726,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     copy_left_most_hand_card(c, me.side);
+                }),
+                // "At the end of every 2 turns, ... (2 turns left!)"; golden: "At the end of every turn".
+                shown: Some(|_, sh| {
+                    let left = 2 - sh.minion.map_or(0, |m| m.cycle % 2) as i32;
+                    if sh.golden { vec![] } else { vec![2, left] }
                 }),
                 ..E
             },

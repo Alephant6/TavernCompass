@@ -323,7 +323,7 @@ impl Minion {
 
     /// Fixed stats ("a 3/3 copy", "set its stats to 2") under the player's continuous bonuses
     /// already on the minion (`pbonus_*`: Eternal Knight, the Undead army...), which stay marked as
-    /// applied. Raw `set_stats` stays for exact snapshots (copies, Robust Evolution...).
+    /// applied. Raw `set_stats` is for exact snapshots (copies).
     pub fn set_base_stats(&mut self, atk: i32, hp: i32) {
         self.set_stats(
             atk.saturating_add(self.pbonus_atk),

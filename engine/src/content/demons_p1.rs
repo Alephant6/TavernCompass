@@ -133,13 +133,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG36_362",
             Script {
                 deathrattle: Some(|c, me| {
-                    // A dead Wrathguard is off the board: its improvements are in the death
-                    // record (a triggered living one still has them on the board).
-                    let n = match c.minion(me.eid) {
-                        Some(m) => m.counter,
-                        None => c.dead_record(me.side, me.eid).map_or(0, |d| d.counter),
-                    };
-                    let k = me.g().saturating_add(n);
+                    let k = me.g().saturating_add(c.counter_of(me.side, me.eid));
                     tavern_this_game(c, me.side, me.num(0).saturating_mul(k), k);
                 }),
                 activate: Some((TargetSpec::None, |c, me, _| {

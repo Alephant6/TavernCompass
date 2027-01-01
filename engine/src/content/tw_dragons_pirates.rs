@@ -335,10 +335,7 @@ fn pagle(c: &mut Ctx, me: Me, e: &Event) {
         }
         Event::Killed { side, killer, .. } if *side == me.side && *killer == me.eid => {
             // (A Pagle that died in the exchange is read from its death record.)
-            let counter = match c.minion(me.eid) {
-                Some(m) => m.counter,
-                None => c.dead_record(me.side, me.eid).map_or(0, |d| d.counter),
-            };
+            let counter = c.counter_of(me.side, me.eid);
             if counter & PAGLE_ATTACKING == 0 || counter & PAGLE_USED != 0 {
                 return;
             }

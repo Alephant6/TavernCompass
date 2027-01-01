@@ -178,11 +178,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG34_320",
             Script {
                 rally: Some(|c, me, _| {
-                    let targets = one_minion_per_type(c, me.side, |_| true);
                     for _ in 0..me.g() {
                         let n = c.minion(me.eid).map_or(0, |m| m.counter);
                         let times = n.saturating_add(1);
-                        for &(t, _) in &targets {
+                        // A golden one chooses anew the second time: +24 and +16 went to two Elementals.
+                        for (t, _) in one_minion_per_type(c, me.side, |_| true) {
                             c.buff_perm(me.side, t, times.saturating_mul(me.num(0)), times.saturating_mul(me.num(1)));
                         }
                         if c.combat {

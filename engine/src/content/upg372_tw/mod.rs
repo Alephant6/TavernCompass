@@ -149,7 +149,7 @@ fn replicator(c: &mut Ctx, me: Me) {
 }
 
 fn sergeant(c: &mut Ctx, me: Me) {
-    let n = c.minion(me.eid).map_or(0, |m| m.counter);
+    let n = c.counter_of(me.side, me.eid);
     let h = me.num(0) * me.g() * (1 + n);
     let others: Vec<EntityId> = c
         .friendly(me.side)
@@ -211,7 +211,8 @@ fn tour_group(c: &mut Ctx, me: Me, e: &Event) {
 
 fn kthir(c: &mut Ctx, me: Me) {
     let Some(p) = c.owner[me.side] else { return };
-    let hids: Vec<EntityId> = c.g.players[p].hand.iter().map(|h| h.hid).collect();
+    let chest = cid(crate::content::LOCKBOX); // stays (1 of 1)
+    let hids: Vec<EntityId> = c.g.players[p].hand.iter().filter(|h| h.item.card() != chest).map(|h| h.hid).collect();
     let k = me.g() * crate::recruit::discard_together(c, me.side, &hids);
     let targets: Vec<EntityId> = c.friendly(me.side);
     for t in targets {
@@ -328,7 +329,7 @@ fn nightmare(c: &mut Ctx, me: Me) {
 }
 
 fn phalanx(c: &mut Ctx, me: Me) {
-    let n = c.minion(me.eid).map_or(0, |m| m.counter);
+    let n = c.counter_of(me.side, me.eid);
     let k = me.g() * (1 + n);
     let mut types = Vec::new();
     for m in c.boards[me.side].iter().filter(|m| m.alive()) {
@@ -977,6 +978,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 deathrattle: Some(sergeant),
                 on_stats: Some(sergeant_stats),
+                shown: Some(|_, sh| vec![sh.num(0) * sh.g() * (1 + sh.counter())]),
                 ..E
             },
         ),
@@ -1024,9 +1026,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG37_Giant_401",
             Script {
                 activate: Some((TargetSpec::None, |c, me, _| {
-                    let n = me.g() as u32 * c.end_of_turn_mult(me.side);
+                    let n = c.end_of_turn_mult(me.side);
                     let outer = c.gather();
-                    c.run_board_hook(me.side, |s| s.end_of_turn, n, "Engineer");
+                    for _ in 0..me.g() {
+                        c.run_board_hook(me.side, |s| s.end_of_turn, n, "Engineer");
+                    }
                     c.answer(outer);
                 })),
                 ..E

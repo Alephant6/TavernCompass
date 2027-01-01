@@ -319,7 +319,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     };
                     let m = c.new_minion(me.side, x);
+                    let before = c.spell_extra(me.side);
                     crate::recruit::magnetize_onto(c, me.side, me.eid, m);
+                    let after = c.spell_extra(me.side);
+                    c.spell_extra_later.0 += after.0 - before.0;
+                    c.spell_extra_later.1 += after.1 - before.1;
                 }),
                 ..E
             },

@@ -1,5 +1,6 @@
 //! Buddies (part b).
 
+use super::tw_beasts::{FROG_SPELLS, frogs_left};
 use super::*;
 
 /// Each helpful card independently gives one of its three outcomes.
@@ -140,7 +141,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if *side != me.side || !db().get(*card).is_minion() {
                         return;
                     }
-                    let Some(m) = c.minion_mut(me.eid).filter(|m| m.counter < 9) else {
+                    let Some(m) = c.minion_mut(me.eid).filter(|m| m.counter < FROG_SPELLS) else {
                         return;
                     };
                     m.counter += 1;
@@ -152,6 +153,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                 }),
                 listens: ev::BOUGHT,
+                shown: Some(frogs_left),
                 ..E
             },
         ),

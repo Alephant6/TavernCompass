@@ -282,8 +282,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 }),
                 battlecry_target: TargetSpec::FriendlyRace(Races::MECH),
                 discover_pick: Some(|c, side, source, item| {
-                    if let (Some(t), Item::Minion(m)) = (take_transform_target(c, side, source), item)
+                    if let (Some(t), Item::Minion(mut m)) = (take_transform_target(c, side, source), item)
                     {
+                        // The option shows the Attack your Undead have this game; from there it does not come along (a
+                        // Prosthetic Hand of 130/1 gave +3/+1, 5 of 5).
+                        if m.races.intersects(Races::UNDEAD) {
+                            let wide = c.player_ref(side).map_or(0, |p| p.stats.undead_atk).min(m.pbonus_atk.max(0));
+                            m.add_stats(-wide, 0);
+                        }
                         crate::recruit::magnetize_onto(c, side, t, m);
                     }
                     None
@@ -316,9 +322,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG31_301",
             Script {
                 activate: Some((TargetSpec::FriendlyHas(crate::script::Hook::EndOfTurn), |c, me, t| {
-                    let n = me.g() as u32 * c.end_of_turn_mult(me.side);
+                    let n = c.end_of_turn_mult(me.side);
                     let outer = c.gather();
-                    c.run_minion_hook(me.side, t, |s| s.end_of_turn, n, "end of turn");
+                    // The second time of a golden one has what the first improved (a Nether Drake's +28 and +32, each
+                    // twice with the Enchanter).
+                    for _ in 0..me.g() {
+                        c.run_minion_hook(me.side, t, |s| s.end_of_turn, n, "end of turn");
+                    }
                     c.answer(outer);
                 })),
                 ..E

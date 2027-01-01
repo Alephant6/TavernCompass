@@ -339,6 +339,15 @@ impl Ctx<'_> {
         self.cs[side].dead.iter().rev().find(|d| d.eid == eid)
     }
 
+    /// The counter of a minion, or of its death record once it is off the board: what a Deathrattle, or an effect of
+    /// one that died in the exchange, has grown to.
+    pub fn counter_of(&self, side: Side, eid: EntityId) -> i32 {
+        match self.minion(eid) {
+            Some(m) => m.counter,
+            None => self.dead_record(side, eid).map_or(0, |d| d.counter),
+        }
+    }
+
     /// Attack and maximum Health that "this minion's stats" means in a Deathrattle of `eid`:
     /// the living minion's when the Deathrattle is triggered without a death (Deathstrider,
     /// Wolfhead Flail..., in the Tavern as well as in combat), else its death record.
@@ -515,6 +524,9 @@ pub struct Ctx<'g> {
     pub once_cast: Vec<(fn(&mut Ctx, Me), Me)>,
     /// How much the effect being repeated improves by once it is done (`improve_after`).
     pub improving: Option<i32>,
+    /// What auras Magnetized during this turn's end will add to your Tavern spells: nothing before it is over (an
+    /// Enchanted Sentinel of a Polarization, 2 of 2 with a Sensei and a Surging Sanctifier casting after it).
+    pub spell_extra_later: (i32, i32),
     /// The spell being cast was aimed at a living friendly minion when the cast began: "after
     /// you cast a spell on a friendly minion" still knows it when the spell destroyed or moved
     /// its target (Lovely Locket after Butchering).
@@ -672,6 +684,7 @@ impl<'g> Ctx<'g> {
             cast_by_you: false,
             once_cast: vec![],
             improving: None,
+            spell_extra_later: (0, 0),
             cast_on_friendly: false,
             queued: None,
             deliver_hid: None,
@@ -4160,6 +4173,7 @@ impl<'g> Ctx<'g> {
             .player_ref(side)
             .map(|p| (p.stats.spell_atk, p.stats.spell_hp))
             .unwrap_or((0, 0));
+        (a, h) = (a - self.spell_extra_later.0, h - self.spell_extra_later.1);
         let (gozz, sentinel, lubber) =
             (crate::cardid!("BG32_341"), crate::cardid!("BG35_341"), crate::cardid!("BG34_Giant_066"));
         // The aura's numbers are the `k`-th and the next of the card's own text.
@@ -5893,12 +5907,6 @@ fn bonus_of(
         let (a, h) = aura(st, m);
         atk += i64::from(a);
         hp += i64::from(h);
-    }
-    // Pain Promoter (37.2): +1/+2 for each damage your hero has taken this game, wherever it is.
-    if db().normal_of(m.card) == crate::cardid!("BG37_007") {
-        let dmg = i64::from(st.damage_taken_total.max(0));
-        atk += dmg * i64::from(db().num(m.card, 0));
-        hp += dmg * i64::from(db().num(m.card, 1));
     }
     let normal = db().normal_of(m.card);
     // The numbers of its own text: a golden one prints them doubled.

@@ -1081,41 +1081,14 @@ pub fn after_discover(
                 c.src = prev_src;
             }
         }
-        // Timewarped Mycologist: after the spell, a 1/1 Murloc that knows it.
-        "BG37_Giant_805" | "BG37_Giant_805_G" => {
+        // Timewarped Mycologist: after the spell, a 1/1 Murloc that knows it. Magicfin Relic: the Murloc alone (7 of 7).
+        x @ ("BG37_Giant_805" | "BG37_Giant_805_G" | "BG33_Reward_011") => {
+            if x == "BG33_Reward_011" {
+                take(c);
+            }
             let mut m = c.new_minion(side, cid("BG33_890t"));
             m.counter = card.0 as i32 + 1;
             c.add_to_hand(side, Item::Minion(m));
-        }
-        // Magicfin Relic: the Discovered spell is taught to the newest untaught Apprentice.
-        "BG33_Reward_011" => {
-            let apprentice = cid("BG33_890t");
-            let target = c.player_ref(side).and_then(|p| {
-                p.hand
-                    .iter()
-                    .rev()
-                    .find(|h| {
-                        h.item
-                            .as_minion()
-                            .is_some_and(|m| m.card == apprentice && m.counter == 0)
-                    })
-                    .map(|h| h.hid)
-            });
-            take(c);
-            if let Some(t) = target
-                && let Some(m) = c.find_any_mut(t)
-            {
-                m.counter = card.0 as i32 + 1;
-            } else if let Some(m) = c.player(side).and_then(|pl| {
-                // A full hand: the Apprentice is waiting for space too.
-                pl.hand_queue
-                    .iter_mut()
-                    .rev()
-                    .filter_map(|x| x.as_minion_mut())
-                    .find(|m| m.card == apprentice && m.counter == 0)
-            }) {
-                m.counter = card.0 as i32 + 1;
-            }
         }
         // The Great Akazamzarak: the chosen Secret goes into play, not to hand.
         "TB_BaconShop_HP_020" => {

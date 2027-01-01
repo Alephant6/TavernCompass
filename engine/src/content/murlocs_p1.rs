@@ -305,11 +305,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         killer,
                         victim,
                     } if *side == me.side && *killer == me.eid => {
-                        let attacking = match c.minion(me.eid) {
-                            Some(m) => m.counter,
-                            None => c.dead_record(me.side, me.eid).map_or(0, |d| d.counter),
-                        };
-                        if attacking == 0 {
+                        if c.counter_of(me.side, me.eid) == 0 {
                             return;
                         }
                         let Some((atk, hp)) = c

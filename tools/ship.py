@@ -218,7 +218,7 @@ def hub(kind: str, folder: Path, repo: str, version: str, dry: bool) -> None:
     try:
         from huggingface_hub import HfApi
     except ImportError:  # only this needs it
-        os.execvp("uv", ["uv", "run", "-q", "--no-project", "--with", "huggingface_hub", "python", *sys.argv])
+        os.execvp("uv", ["uv", "run", "-q", "--isolated", "--managed-python", "--no-project", "--with", "huggingface_hub", "python", *sys.argv])
     files = {str(p.relative_to(folder)): p for p in sorted(folder.rglob("*")) if p.is_file()}
     lacking = {"README.md", "README_zh.md", "LICENSE", *(["config.json"] if kind == "model" else [])} - files.keys()
     if lacking or not any(n.endswith("model.safetensors" if kind == "model" else ".jsonl") for n in files):
