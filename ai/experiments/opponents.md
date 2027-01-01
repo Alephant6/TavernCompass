@@ -19,7 +19,7 @@
 | Mix half a guide's core into taken-over positions (M, 72 rounds; p2) | Playing on from half a set 2.79 against 2.74 ± 0.08, following the guide 2.22 against 2.15 | No effect |
 | Practice the late game specifically (`--starts-turns 8 12`, from mix1 round 416, 64 rounds) | The three settings differ by 0.003–0.024 ± 0.016–0.025, stats per turn the same too | Retry later: once growth is visible |
 
-### Opponents who keep their cards (`carried`, in this fork, not run yet, no training)
+### Opponents who keep their cards (`carried`, in this fork, first version measured, no training)
 
 **Why**: the next section measured that 4–9% of a made-up opponent's minions are still there a few turns later, of real ones 73–82%. Nothing about a past opponent can then be worth remembering, and the copies they hold go back to the pool every turn.
 
@@ -39,6 +39,17 @@
 | Stats, turns 5 on | within a quarter of a doubling |
 
 Not passed: say which measure, and change nothing in training or the exams. Passed: the exams get this kind beside the old one, all networks are examined again, and scores of the two are never compared.
+
+**First version** (2027-01-01, 1024 games beside 516 real ones): **not passed**.
+
+| | Real | Another board every turn (now) | `--carry`, first version |
+| --- | --- | --- | --- |
+| Tavern tier, turns 5–7, 8–10, 11–14 | 3.24, 4.85, 5.56 | 3.06, 4.75, 5.54 | 2.93, 4.39, 4.93 |
+| Minions kept, turns 11–14 | 0.34 | 0.03 | 0.41 |
+| Players left, turns 11–14 | 4.17 | 3.75 | 4.08 |
+
+- Stats are at most 0.13 doublings off and no minion is of a tribe the lobby lacks: both pass. **Tiers fail**: recorders level slower than those they meet, and after their last game turn the tier stood still. Second version: the tier is taken from the boards met of about the same strength.
+- **The bar for minions kept was wrong**: 0.70 came from the table below, two looks 1–3 turns apart; `lifelike` compares one meeting with the next, which are more turns apart, and there real opponents keep 0.34. Changed after the first result, before the second version was run: **within 0.10 of real opponents by the same measure**.
 
 **Known weaknesses**: a few hundred recorders are few (they could be learnt by heart: a held-out set shows it), resized stats are not stats a card can really have, and the cards that stand in for others do not work together.
 

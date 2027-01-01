@@ -11,14 +11,14 @@ with mock.patch.dict(sys.modules, tcarena=types.SimpleNamespace(layout=lambda: {
     from tcai import lobbies
 
 
-def board(who, turn, cards, each):
-    return {"who": who, "turn": turn, "place": 1, "held": True, "side": {"tier": 1, "health": 20, "minions": [{"card": c, "atk": each, "hp": each} for c in cards]}}
+def board(who, turn, cards, each, tier=1):
+    return {"who": who, "turn": turn, "place": 1, "held": True, "side": {"tier": tier, "health": 20, "minions": [{"card": c, "atk": each, "hp": each} for c in cards]}}
 
 
 def lines():
     """Two recorders, seen on turns 1 to 8, and thirty opponents a turn, seen once each, twice as strong as the recorders are."""
     own = [board(w, t, [f"{w}{k}" for k in range(3)], t + d) for w, d in (("A", 0), ("B", 2)) for t in range(1, 9)]
-    met = [board(f"m{t}-{i}", t, ["X", "Y", "Z"], 2 * (t + i % 3)) for t in range(1, 15) for i in range(30)]
+    met = [board(f"m{t}-{i}", t, ["X", "Y", "Z"], 2 * (t + i % 3), min(6, 1 + t // 2 + i % 2)) for t in range(1, 15) for i in range(30)]
     return "\n".join(map(json.dumps, own + met))
 
 
@@ -46,6 +46,14 @@ class Carried(unittest.TestCase):
             weak, strong = (lobbies.power(self.of[w][t]) for w in ("A#0", "B#0"))
             self.assertTrue(12 * t <= weak <= strong <= 12 * (t + 2), (t, weak, strong))
             self.assertLess(weak, strong)
+
+    def test_they_level_as_those_met_do_and_never_back(self):
+        for turns in self.of.values():
+            tiers = [turns[t]["side"]["tier"] for t in range(1, 15)]
+            self.assertEqual(tiers, sorted(tiers))
+            self.assertEqual(tiers[:3], [1, 1, 1])
+            self.assertTrue(all(min(6, 1 + t // 2) <= tiers[t - 1] <= min(6, 2 + t // 2) for t in range(4, 15)), tiers)
+        self.assertGreater(len({turns[8]["side"]["tier"] for turns in self.of.values()}), 1)
 
     def test_hard_ones_are_stronger(self):
         hard = {(r["who"], r["turn"]): r for r in map(json.loads, lobbies.carried(lines(), n=2, upto=14, hard=0.1).splitlines())}

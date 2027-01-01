@@ -154,7 +154,9 @@ def carried(lines, n=400, seed=1, bend=None, vary=0.0, hard=1.0, upto=18, grown=
     takes another game's board every turn, and 4-9% of an opponent's minions are still there a turn to three later, of real
     ones 73-82% (ai/experiments/opponents.md). The recorders are followed, the only ones seen on every turn. From turn `grown` on a
     board's stats are resized: its rank among the recorders' of that turn is the rank it gets among the boards met, by `bend`
-    and `hard` as in `met`, for recorders are not as strong as those they meet. After a recorder's last turn the last board
+    and `hard` as in `met`, for recorders are not as strong as those they meet. Nor do they level as fast (5.56 to 4.93 on turns 11 to 14): the tavern
+    tier is one of the eighth of the boards met that are nearest in strength, for each player the same share of them lower, and
+    never falls. After a recorder's last turn the last board
     stays and grows by the same rule. Of one recorder there are several players, `NAME#1`, `NAME#2`: a little stronger or
     weaker all along (Arena.set_real_seats, `carry`)."""
     boards, own, out, rng, bend = met_boards(lines, upto), players(lines)[0], [], random.Random(seed), bend or {}
@@ -166,6 +168,7 @@ def carried(lines, n=400, seed=1, bend=None, vary=0.0, hard=1.0, upto=18, grown=
     for i in range(n):
         who = names[i % len(names)]
         of, off, last, u = {r["turn"]: r for r in own[who]}, rng.uniform(-0.15, 0.15) if i >= len(names) else 0.0, None, 0.5
+        quick, tier = rng.random(), 1
         for t in range(1, upto + 1):
             b = last = of.get(t) or last
             if b is None:
@@ -177,8 +180,12 @@ def carried(lines, n=400, seed=1, bend=None, vary=0.0, hard=1.0, upto=18, grown=
             if t >= grown:
                 v = min(0.9999, max(0.0, u + off))
                 rs = boards[t]
-                to = power(rs[min(len(rs) - 1, int(v ** (bend.get(t, 1.0) * hard) * len(rs)))])
-                side = resized(side, to * math.exp(rng.gauss(0, vary)) if vary else to)
+                at = min(len(rs) - 1, int(v ** (bend.get(t, 1.0) * hard) * len(rs)))
+                near = sorted(r["side"]["tier"] for r in rs[max(0, at - len(rs) // 16):at + len(rs) // 16 + 1])
+                to, tier = power(rs[at]), max(tier, near[int(quick * len(near))])
+                side = dict(resized(side, to * math.exp(rng.gauss(0, vary)) if vary else to), tier=tier)
+            else:
+                tier = side["tier"]
             out.append(dict(b, turn=t, who=f"{who}#{i // len(names)}", side=side))
     return "\n".join(map(json.dumps, out))
 
