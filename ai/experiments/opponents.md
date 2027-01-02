@@ -19,6 +19,85 @@
 | Mix half a guide's core into taken-over positions (M, 72 rounds; p2) | Playing on from half a set 2.79 against 2.74 ± 0.08, following the guide 2.22 against 2.15 | No effect |
 | Practice the late game specifically (`--starts-turns 8 12`, from mix1 round 416, 64 rounds) | The three settings differ by 0.003–0.024 ± 0.016–0.025, stats per turn the same too | Retry later: once growth is visible |
 
+### Opponents who keep their cards (`carried`, in this fork, second version passed, no training)
+
+**Why**: the next section measured that 4–9% of a made-up opponent's minions are still there a few turns later, of real ones 73–82%. Nothing about a past opponent can then be worth remembering, and the copies they hold go back to the pool every turn.
+
+**How** (`--carry` of `tcai.calibrate`, `tcai.exam`, `tcai.lifelike`, `tcai.ppo`; off, every game is as before):
+
+- A seat follows one recorder's whole game (`lobbies.carried`), the only players seen on every turn. From turn 4 on a board's stats are resized by one factor, so that seats are as strong as the opponents met (`bend`, calibrated anew); after the recorder's last turn the last board stays and grows by the same rule.
+- A lobby takes them from the sixteenth of the recorders whose minions' types fit it best; a minion of another type becomes one card of the lobby, of the same tier, and stays that card (`Carry` in `ai/arena`).
+- `start` is left as it is.
+
+**The bar** (written before any result), by `tcai.lifelike` on `fair`, 1024 games, beside the real games of this version:
+
+| Measure | Passes |
+| --- | --- |
+| Minions kept, turns 11–14 | 0.70 or more |
+| Minions of tribes the lobby lacks, a board | less than 0.1 |
+| Tavern tier, turns 5 on | within 0.25 of real opponents |
+| Stats, turns 5 on | within a quarter of a doubling |
+
+Not passed: say which measure, and change nothing in training or the exams. Passed: the exams get this kind beside the old one, all networks are examined again, and scores of the two are never compared.
+
+**First version** (2027-01-01, 1024 games beside 516 real ones): **not passed**.
+
+| | Real | Another board every turn (now) | `--carry`, first version |
+| --- | --- | --- | --- |
+| Tavern tier, turns 5–7, 8–10, 11–14 | 3.24, 4.85, 5.56 | 3.06, 4.75, 5.54 | 2.93, 4.39, 4.93 |
+| Minions kept, turns 11–14 | 0.34 | 0.03 | 0.41 |
+| Players left, turns 11–14 | 4.17 | 3.75 | 4.08 |
+
+- Stats are at most 0.13 doublings off and no minion is of a tribe the lobby lacks: both pass. **Tiers fail**: recorders level slower than those they meet, and after their last game turn the tier stood still. Second version: the tier is taken from the boards met of about the same strength.
+- **The bar for minions kept was wrong**: 0.70 came from the table below, two looks 1–3 turns apart; `lifelike` compares one meeting with the next, which are more turns apart, and there real opponents keep 0.34. Changed after the first result, before the second version was run: **within 0.10 of real opponents by the same measure**.
+
+**Second version** (2027-01-01, calibrated anew, two seeds of 1024 games): **passed**.
+
+| | Real | Seed 710 | Seed 711 | Allowed |
+| --- | --- | --- | --- | --- |
+| Tavern tier, turns 5–7, 8–10, 11–14 | 3.241, 4.854, 5.562 | 3.048, 4.707, 5.575 | 3.053, 4.718, 5.590 | 0.25 |
+| Stats in doublings, the same turns | 5.998, 8.438, 11.203 | 5.993, 8.491, 11.100 | 5.997, 8.514, 11.219 | 0.25 |
+| Minions kept, turns 11–14 | 0.340 | 0.410 | 0.412 | 0.10 |
+| Minions of tribes the lobby lacks | 0.007–0.036 | 0 | 0 | less than 0.1 |
+
+Not in the bar and still off on turns 11–14: opponents have 2.1 to 2.5 more Health than real ones, and 0.15 to 0.21 fewer players are left.
+
+**The two networks that today's code loads, examined with both kinds** (4096 games a cell; place, and in how many games it was first):
+
+| Exam | Round 1920, `--carry` | Round 960, `--carry` | Round 1920, before | Round 960, before |
+| --- | --- | --- | --- | --- |
+| `fair` | 3.064, 23.1% | 3.375, 13.0% | 2.399, 34.2% | 2.776, 18.5% |
+| `hard` | 4.835, 5.1% | 5.163, 1.3% | 3.850, 11.3% | 4.317, 3.3% |
+| `taken` | 3.224, 19.2% | 3.506, 10.8% | 2.502, 33.0% | 2.817, 20.0% |
+
+Places ± 0.02–0.03. The order is the same and the gap as large (0.28–0.33 ± 0.04 with `--carry`, 0.32–0.47 ± 0.04 before); whether networks closer to each other change places is not known. Opponents who keep their cards are the harder ones, though their stats on each turn are as before; why was not looked into.
+
+**Known weaknesses**: a few hundred recorders are few (they could be learnt by heart: a held-out set shows it), resized stats are not stats a card can really have, and the cards that stand in for others do not work together.
+
+### What opponents hold in hand and Tavern (2027-01-02, by calculation, not built)
+
+The arena takes only the boards of the seats that follow real players out of the pool (`hold`, three copies for a golden one), not their hands and Taverns. Not worth building: a lobby's pool has about 1500 copies (mean over all sets of five types). Hands hold less than one minion each at the end of a turn (0.6–1.0 in the repository's sample games, a small sample), so 7 copies or 0.5%; Taverns hold about 40, or 2.7%, but are themselves drawn from the pool in proportion, which leaves the odds as they are on average. To be looked at again only if real Refreshes are found to differ from the arena's.
+
+### Is the past worth remembering? (`pasts`, 2027-01-02, offline: **no**)
+
+Before a network gets a memory of earlier turns: does the past foretell anything in real games that the present does not? `python -m tcai.pasts` foretells the strength of the next opponent's board, the damage of the turn and the final place from what the network sees now, then with facts that need no memory, then with the turns before. **Bar** (written beforehand, next to the facts that need no memory): the past makes the mean error of the opponent's strength, or of the place, 10% smaller or more, by at least two standard errors: a record of turns is built. Less: it is not, and only the facts are added, if they in turn bring 3% or more in one of the two. What it does not prove: that a network would use what trees can, or that what is foretold changes the play.
+
+**Result** (521 whole games, 4092 turns from turn 5 on; the mean error, and by how much the last column is smaller than the one before):
+
+| | What the network sees | And new facts | And the past | The past beside the facts |
+| --- | --- | --- | --- | --- |
+| Strength of the next opponent, doublings | 0.754 | 0.759 | 0.742 | 2.4% ± 0.6% smaller |
+| Damage of the turn | 5.36 | 5.40 | 5.13 | 4.9% ± 0.6% smaller |
+| Final place | 1.400 | 1.402 | 1.376 | 1.9% ± 0.6% smaller |
+
+The past helps a little and far from the 10% asked for: no record of turns is built. The new facts (main tribe of the last board; the numbers, hand, quests and secrets that came with it) do not help at all: they are not added. A first run had facts 5% better, wrongly: it counted how long ago the board was seen, triples and the health last lost as new, which the network has had since 2026-12-26 (`sim/src/grown.rs`). Later the same day: the network has those inputs, but training shows triples and health lost as 0 at most tables ([architecture](architecture.md)), so a part of those 5% may be there to win.
+
+### Going on against opponents who keep their cards (`carry-on`, started 2027-01-02)
+
+**What it cures**: `zero-b` round 1920 places 3.06 against them in `fair`, 2.40 against those it was trained with. **How**: two runs from the released weights, 160 rounds each, same seed, the one with `--kin --carry`, the other with `--kin` alone; `--target-kl` 0.003 and `--entropy` 0.002 from the start, as `zero-b` has them at that round, and `--lr` 1e-5 to begin with. `--strange 0`, unlike `zero-b`: the released weights have what is written on the cards merged into each card's own vector, so a card without its number would be a blank. Both start with a new optimizer, a new damage head and no past networks but rounds 960 and 1920, which the release lacks or has alone: so they are compared with each other first, with the start second. About 11 hours on an RTX 3060, an estimate by 113 s a round on made-up boards.
+
+**Bar** (written beforehand; 4 seeds of 2048 games a part): mean of `fair` and `hard` with `--carry` better than the other run by 0.06 or more and better than the start; with the old opponents no more than 0.03 worse than the other run. Passed: again with another seed before anything is adopted. Not passed: opponents who keep their cards stay an exam only. Stopped early only when the numbers blow up, or when both are 0.10 worse than the start at round 80.
+
 ### The opponents have no type (2026-12-26)
 
 `lobbies.met` draws another real board of similar strength each turn, so the made-up opponents are coherent only in strength. Using the real sample (2334 boards, 819 people), compare the same person across two turns:

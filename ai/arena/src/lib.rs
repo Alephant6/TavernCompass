@@ -42,10 +42,24 @@ mod tactics;
 #[path = "../../../sim/src/recruit.rs"]
 #[allow(dead_code)]
 mod recruit;
+
+#[path = "../../../sim/src/kernel.rs"]
+#[allow(dead_code)]
+mod kernel;
+
+#[path = "../../../sim/src/net.rs"]
+#[allow(dead_code)]
+mod net;
+
+#[path = "../../../sim/src/advise.rs"]
+#[allow(dead_code)]
+mod advise;
 mod packed;
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 
 use half::f16;
 use half::slice::HalfFloatSliceExt;
@@ -190,7 +204,7 @@ struct Slot {
     size: Vec<(u32, [f32; SEATS])>,
     /// (turn, actions taken that turn) per seat: a turn longer than MAX_ACTS may only end.
     acts: [(u32, u16); SEATS],
-    /// Every seat's (tavern tier, board, stats) when the recruit phase of each of the arena's `marks`
+    /// Every seat's (tavern tier, board, stats, health) when the recruit phase of each of the arena's `marks`
     /// turns was first seen (the boards that fought the turn before), for `take_games`.
     marked: Vec<Marked>,
     /// Per seat: the real player it follows (an index into Arena::tracks), if any; a seat with a `start` until then.
@@ -220,6 +234,7 @@ fn position(x: &str, seed: u64) -> PyResult<Option<Game>> {
 struct Rules<'a> {
     tracks: &'a [Track],
     kin: Option<&'a Kin>,
+    carry: Option<&'a Carry>,
     starts: &'a BTreeMap<u32, Vec<side::SideIn>>,
     marks: &'a [u32],
     bots: [bool; SEATS],
@@ -271,6 +286,8 @@ impl Slot {
             for p in 0..self.game.players.len() {
                 if let Some(k) = self.follows(p) && !self.game.is_over() && self.game.needs_action(p) {
                     let board = board_of(rules.tracks, rules.kin, k, self.game.turn, self.game.lobby_races);
+                    let own = rules.carry.and(board).and_then(|(b, _)| Carry::settled(b, k, self.game.lobby_races));
+                    let board = board.map(|(b, theirs)| (own.as_ref().unwrap_or(b), theirs));
                     progressed |= real_turn(&mut self.game, p, board);
                     self.new_turn(rules);
                 } else if rules.bots[p] && !self.game.is_over() && self.game.needs_action(p) {
@@ -334,15 +351,16 @@ fn give(g: &mut Game, gifts: &[Option<(u32, u8)>; SEATS]) {
 /// One real player's boards, by turn.
 type Track = Vec<(u32, side::SideIn)>;
 
-/// Every seat's (tavern tier, board, each card as the normal one, its minions' stats added up).
-type Marked = Vec<(u8, Vec<String>, i64)>;
+/// Every seat's (tavern tier, board, each card as the normal one, its minions' stats added up, health and armor: 0 for one that is out).
+type Marked = Vec<(u8, Vec<String>, i64, i32)>;
 
 /// A game finished: its lobby, the placements, the boards of `marks`, its tribes.
 type Ended = (usize, Vec<u8>, Vec<Marked>, Vec<&'static str>);
 
 fn boards(g: &Game) -> Marked {
     let ids = |b: &[Minion]| b.iter().map(|m| db().get(db().normal_of(m.card.base())).id.clone()).collect();
-    g.players.iter().map(|p| (p.tier, ids(&p.board), p.board.iter().map(|m| (m.atk + m.hp) as i64).sum())).collect()
+    let left = |p: &hsbg_engine::state::Player| if p.alive { p.health.max(0) + p.armor } else { 0 };
+    g.players.iter().map(|p| (p.tier, ids(&p.board), p.board.iter().map(|m| (m.atk + m.hp) as i64).sum(), left(p))).collect()
 }
 
 /// Actions a seat may take in one turn. Some pairs undo each other for free (freeze twice),
@@ -474,6 +492,7 @@ struct Arena {
     real_seats: [bool; SEATS],
     tracks: Vec<Track>,
     kin: Option<Kin>,
+    carry: Option<Carry>,
     /// The share of the other seats given tavern tiers for free (`set_gifts`).
     gifts: f32,
     /// Real players' sides by turn, and the share of the other seats that take one over (`set_starts`).
@@ -483,6 +502,125 @@ struct Arena {
     positions: Vec<Game>,
     /// What sim/src/tactics.rs adds to the network's logits (`set_tactics`); none until it is told.
     tactics: Option<tactics::Tactics>,
+    /// The overlay's search, if seat 0 plays by that (`set_search`).
+    search: Option<Search>,
+    /// `searched`.
+    searched: [AtomicU64; 3],
+}
+
+/// What a search asks at one time, and where it waits for the answer.
+struct Question {
+    floats: Vec<f16>,
+    cards: Vec<u16>,
+    back: mpsc::SyncSender<Vec<net::Output>>,
+}
+
+impl Question {
+    fn rows(&self) -> usize {
+        self.cards.len() / NET_CARDS
+    }
+}
+
+/// The way to a `Desk`.
+struct Afar(mpsc::Sender<Question>);
+
+impl advise::Answers for Afar {
+    fn answer(&self, xs: &[net::Input]) -> Option<Vec<net::Output>> {
+        let (back, answer) = mpsc::sync_channel(1);
+        let floats = xs.iter().flat_map(|x| halves(x.floats)).collect();
+        let cards = xs.iter().flat_map(|x| x.cards.iter().map(|&c| c as u16)).collect();
+        self.0.send(Question { floats, cards, back }).ok()?;
+        answer.recv().ok()
+    }
+}
+
+/// Where searches ask for the network (`Arena.set_search`): one Python thread answers all that wait, over and over, `take`, `fill`, `give`
+/// (tcai.play). A search waits on its thread, so the arenas need as many threads as searches are to wait at once.
+#[pyclass(frozen)]
+struct Desk {
+    way: mpsc::Sender<Question>,
+    /// What comes, and what was taken and has no answer yet.
+    asked: Mutex<(mpsc::Receiver<Question>, Vec<Question>)>,
+}
+
+/// Rows one question has at most (sim/src/advise.rs: 16 candidates).
+const QUESTION: usize = 16;
+
+#[pymethods]
+impl Desk {
+    #[new]
+    fn new() -> Self {
+        let (way, come) = mpsc::channel();
+        Desk { way, asked: Mutex::new((come, vec![])) }
+    }
+
+    /// Step 1: takes the questions that wait, `room` rows at most; when there is none, waits up to `wait` milliseconds for one. Returns u8 [n],
+    /// the cards in the ranges `present` of each row, as `Arena.ask` counts them.
+    fn take<'py>(&self, py: Python<'py>, room: usize, wait: u64, present: Vec<(usize, usize)>) -> Bound<'py, PyBytes> {
+        let count: Vec<u8> = py.detach(|| {
+            let mut asked = self.asked.lock().unwrap();
+            let (come, held) = &mut *asked;
+            held.clear();
+            let mut rows = 0;
+            while rows + QUESTION <= room {
+                let next = if rows == 0 { come.recv_timeout(Duration::from_millis(wait)).ok() } else { come.try_recv().ok() };
+                let Some(q) = next else { break };
+                rows += q.rows();
+                held.push(q);
+            }
+            let there = |c: &[u16]| present.iter().map(|&(a, b)| c[a..b].iter().filter(|&&c| c > 0).count()).sum::<usize>() as u8;
+            held.iter().flat_map(|q| q.cards.chunks_exact(NET_CARDS)).map(there).collect()
+        });
+        PyBytes::new(py, &count)
+    }
+
+    /// Step 2: what they ask about, the i-th row into row `rows[i]` (i64) of `floats` (f16) and `cards` (i16).
+    fn fill(&self, rows: PyBuffer<u8>, floats: PyBuffer<u8>, cards: PyBuffer<u8>) -> PyResult<()> {
+        let (rows, floats, cards) = (numbers::<i64>(&rows)?, numbers::<f16>(&floats)?, numbers::<u16>(&cards)?);
+        let asked = self.asked.lock().unwrap();
+        let room = (floats.len() / NET_FLOATS).min(cards.len() / NET_CARDS);
+        if rows.len() != asked.1.iter().map(Question::rows).sum::<usize>() || rows.iter().any(|&r| r as usize >= room) {
+            return Err(PyValueError::new_err("the rows do not match what was taken"));
+        }
+        let from = asked.1.iter().flat_map(|q| q.floats.chunks_exact(NET_FLOATS).zip(q.cards.chunks_exact(NET_CARDS)));
+        for (&r, (f, c)) in rows.iter().zip(from) {
+            let r = r as usize;
+            floats[r * NET_FLOATS..(r + 1) * NET_FLOATS].copy_from_slice(f);
+            cards[r * NET_CARDS..(r + 1) * NET_CARDS].copy_from_slice(c);
+        }
+        Ok(())
+    }
+
+    /// Step 3: the answers, the i-th row's in row `rows[i]` of `logits` and `places` (f32, [N_ACTIONS] and [8]): the searches go on.
+    fn give(&self, rows: PyBuffer<u8>, logits: PyBuffer<u8>, places: PyBuffer<u8>) -> PyResult<()> {
+        let (rows, logits, places) = (numbers::<i64>(&rows)?, numbers::<f32>(&logits)?, numbers::<f32>(&places)?);
+        let held = std::mem::take(&mut self.asked.lock().unwrap().1);
+        let room = (logits.len() / N_ACTIONS).min(places.len() / SEATS);
+        if rows.len() != held.iter().map(Question::rows).sum::<usize>() || rows.iter().any(|&r| r as usize >= room) {
+            return Err(PyValueError::new_err("the answers do not match what was taken"));
+        }
+        let mut rows = rows.iter().map(|&r| r as usize);
+        for q in held {
+            let out = rows.by_ref().take(q.rows()).map(|r| {
+                let places: [f32; SEATS] = std::array::from_fn(|k| places[r * SEATS + k]);
+                let value = places.iter().zip(advise::worth(0.0)).map(|(p, w)| p * w).sum();
+                net::Output { logits: logits[r * N_ACTIONS..(r + 1) * N_ACTIONS].to_vec(), value, places }
+            });
+            let _ = q.back.send(out.collect()); // nobody waits any more: its arena is gone
+        }
+        Ok(())
+    }
+}
+
+/// How seat 0 plays by the overlay's search (`set_search`).
+struct Search {
+    net: Arc<net::Net>,
+    /// What each placement counts for in it.
+    worth: [f32; SEATS],
+    /// Who runs the network, if not the thread that searches.
+    afar: Option<Afar>,
+    /// Every decision is searched on the processor too, to count where that chooses otherwise.
+    check: bool,
 }
 
 /// tactics::Pieces on the arena's threads.
@@ -527,7 +665,7 @@ impl Arena {
             size: vec![],
             acts: [(0, 0); SEATS],
             marked: vec![],
-            track: self.pick_tracks(s, &start),
+            track: self.pick_tracks(s, &start, game.lobby_races),
             gift: if position.is_some() { [None; SEATS] } else { self.pick_gifts(s) },
             start,
             over: false,
@@ -569,9 +707,11 @@ impl Arena {
 
     /// The real player each seat that follows one follows in the game of seed `s`: also a seat that is to take over a
     /// real player's game, until then. What it played itself up to there would be thrown away.
-    fn pick_tracks(&self, s: u64, start: &[Option<(u32, u64)>; SEATS]) -> [Option<usize>; SEATS] {
+    fn pick_tracks(&self, s: u64, start: &[Option<(u32, u64)>; SEATS], lobby: Races) -> [Option<usize>; SEATS] {
+        let fitting = self.carry.as_ref().map(|c| c.pick(s, lobby));
         std::array::from_fn(|p| {
-            ((self.real_seats[p] || start[p].is_some()) && !self.tracks.is_empty()).then(|| mix(s, 0x7E41 + p as u64) as usize % self.tracks.len())
+            ((self.real_seats[p] || start[p].is_some()) && !self.tracks.is_empty())
+                .then(|| fitting.map_or_else(|| mix(s, 0x7E41 + p as u64) as usize % self.tracks.len(), |x| x[p]))
         })
     }
 }
@@ -667,6 +807,69 @@ impl Kin {
         });
         let fewest = || near.map(|x| x.0).min_by_key(|&j| (of(j).strangers(lobby), j.abs_diff(at)));
         boards[taken.map(|x| x.0).or_else(fewest).unwrap_or(at)]
+    }
+}
+
+/// Seats that follow one player through the whole game (`set_real_seats`, `carry`): a board of another game each turn, as `Kin` gives,
+/// has no minion of the one before. Here the lobby gets players whose minions' types it has, and what is left of other types is
+/// another card of the lobby from then on, the same one every turn.
+struct Carry {
+    /// The tracks made of one real player's game, which differ only in strength, and of what types its minions were, how often.
+    people: Vec<(Vec<usize>, Vec<(Races, u32)>)>,
+}
+
+impl Carry {
+    /// `names` of the tracks: what comes before a '#' is the real player.
+    fn new(tracks: &[Track], names: &[String]) -> Self {
+        let mut people: BTreeMap<&str, (Vec<usize>, BTreeMap<u16, u32>)> = BTreeMap::new();
+        for (k, (t, name)) in tracks.iter().zip(names).enumerate() {
+            let (of, types) = people.entry(name.split('#').next().unwrap_or(name)).or_default();
+            if of.is_empty() {
+                let of = |m: &side::MinionIn| db().find(&m.card).map(|c| db().get(c).races).filter(|r| *r != Races::NONE);
+                t.iter().flat_map(|b| b.1.minions.iter().filter_map(of)).for_each(|r| *types.entry(r.0).or_default() += 1);
+            }
+            of.push(k);
+        }
+        Self { people: people.into_values().map(|(of, types)| (of, types.into_iter().map(|(r, n)| (Races(r), n)).collect())).collect() }
+    }
+
+    /// A track for every seat of the game of seed `s`: of the sixteenth of the players (enough for every seat to have its own) with the
+    /// smallest share of minions of no type of `lobby`.
+    fn pick(&self, s: u64, lobby: Races) -> [usize; SEATS] {
+        let strange = |types: &[(Races, u32)]| {
+            let (all, out) = types.iter().fold((0, 0), |(all, out), (r, n)| (all + n, out + if r.intersects(lobby) { 0 } else { *n }));
+            out as f32 / all.max(1) as f32
+        };
+        let mut order: Vec<(f32, u64, usize)> = self.people.iter().enumerate().map(|(i, x)| (strange(&x.1), mix(s, 0xCA11 + i as u64), i)).collect();
+        order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        order.truncate((order.len() / 16).max(2 * SEATS));
+        order.sort_by_key(|x| x.1);
+        std::array::from_fn(|p| {
+            let of = &self.people[order[p % order.len()].2].0;
+            of[mix(s, 0x7E41 + p as u64) as usize % of.len()]
+        })
+    }
+
+    /// The side `s` of track `k` with a card of `lobby`, of the same tavern tier and the same stats, for each of another type; none if all fit.
+    fn settled(s: &side::SideIn, k: usize, lobby: Races) -> Option<side::SideIn> {
+        let strange = |m: &side::MinionIn| {
+            db().find(&m.card).filter(|&c| db().get(c).races != Races::NONE && !db().get(c).races.intersects(lobby))
+        };
+        s.minions.iter().any(|m| strange(m).is_some()).then(|| {
+            let mut s = s.clone();
+            for m in &mut s.minions {
+                let Some(card) = strange(m) else { continue };
+                let normal = db().get(db().normal_of(card));
+                let fits = |c: &&hsbg_engine::cards::CardDef| {
+                    c.pools.minion && c.normal.is_none() && c.tier == normal.tier.max(1) && c.races.intersects(lobby) && (c.assoc.is_none() || c.assoc.intersects(lobby))
+                };
+                let n = db().iter().filter(fits).count();
+                let Some(other) = (n > 0).then(|| db().iter().filter(fits).nth(mix(mix(k as u64, lobby.0 as u64), normal.cid.idx() as u64) as usize % n)).flatten() else { continue };
+                let id = if card == normal.cid { other.cid } else { other.golden.unwrap_or(other.cid) };
+                *m = side::MinionIn { card: db().get(id).id.clone(), tier: 0, data: vec![], parts: vec![], ench: vec![], ench_data: vec![], ench_data2: vec![], ench_n: vec![], echo: vec![], ..m.clone() };
+            }
+            s
+        })
     }
 }
 
@@ -820,11 +1023,14 @@ impl Arena {
             real_seats: [false; SEATS],
             tracks: vec![],
             kin: None,
+            carry: None,
             gifts: 0.0,
             starts: BTreeMap::new(),
             start_share: 0.0,
             positions: vec![],
             tactics: None,
+            search: None,
+            searched: [const { AtomicU64::new(0) }; 3],
         };
         a.slots = (0..n_games).map(|i| a.fresh(i, 0)).collect();
         Ok(a)
@@ -834,7 +1040,7 @@ impl Arena {
     /// in the columns `present` (first, end) of each one's observation}.
     fn ask<'py>(&mut self, py: Python<'py>, present: Vec<(usize, usize)>) -> PyResult<Bound<'py, PyDict>> {
         let tac = &self.tactics.ok_or_else(|| PyValueError::new_err("call set_tactics first: a network plays far worse without what it learnt with"))?;
-        let rules = Rules { tracks: &self.tracks, kin: self.kin.as_ref(), starts: &self.starts, marks: &self.marks, bots: self.bots };
+        let rules = Rules { tracks: &self.tracks, kin: self.kin.as_ref(), carry: self.carry.as_ref(), starts: &self.starts, marks: &self.marks, bots: self.bots };
         let seed = self.seed;
         let slots = &mut self.slots;
         self.roots = py.detach(|| {
@@ -934,7 +1140,8 @@ impl Arena {
         }
         let (rows, logits, values, learn) = (&*rows, &*logits, &*values, learn.as_deref());
         let (seed, lam, keep, once, utility) = (self.seed, [self.lam, self.value_lam], self.learn, self.once, self.utility);
-        let rules = Rules { tracks: &self.tracks, kin: self.kin.as_ref(), starts: &self.starts, marks: &self.marks, bots: self.bots };
+        let rules = Rules { tracks: &self.tracks, kin: self.kin.as_ref(), carry: self.carry.as_ref(), starts: &self.starts, marks: &self.marks, bots: self.bots };
+        let (search, searched) = (self.search.as_ref().zip(self.tactics), &self.searched);
         let slots = &mut self.slots;
         let finished: Vec<(Vec<Done>, Option<[u8; SEATS]>, bool)> = py.detach(|| {
             self.pool.install(|| {
@@ -960,6 +1167,23 @@ impl Arena {
                             if keep && r.mask.iter().filter(|&&m| m).count() > 1 && learn.is_none_or(|x| x[first + i] != 0) {
                                 s.recs.push(Rec { seat: r.seat as u8, turn: s.game.turn as u16, seen: Packed::new(&r.floats, &r.cards, &halves(&r.bias), &r.mask),
                                                   action: action as u8, logp: log_prob(&l, &r.mask, action), value: values[row] });
+                            }
+                            if let Some((by, tactics)) = search && r.seat == 0 && legal.clone().count() > 1 {
+                                let (turn, acted) = (s.game.turn as u64, s.acts[0].1 as u64);
+                                let mut budget = advise::Budget {
+                                    ms: u64::MAX, seed: mix(s.strange.1, turn << 16 ^ acted), // that draw is the game's own
+                                    tactics, width: 16, fights: 8, worth: by.worth, alone: true,
+                                    afar: by.afar.as_ref().map(|a| a as &dyn advise::Answers),
+                                };
+                                let choice = |b: &advise::Budget| advise::first_choice(&by.net, &s.game, b).filter(|&a| r.mask[a]).unwrap_or(action);
+                                let found = choice(&budget);
+                                if by.check {
+                                    budget.afar = None;
+                                    searched[2].fetch_add((choice(&budget) != found) as u64, Ordering::Relaxed);
+                                }
+                                searched[0].fetch_add(1, Ordering::Relaxed);
+                                searched[1].fetch_add((found != action) as u64, Ordering::Relaxed);
+                                action = found;
                             }
                             plays.push((r.seat, action));
                         }
@@ -1049,8 +1273,9 @@ impl Arena {
     /// `real_turn`): JSON lines {"who", "turn", "side"}, a player's boards those with one "who";
     /// players with fewer than `min_boards` are left out. `kin`: a board without a health of its own is not taken as it is, but
     /// one about as strong whose minions' tribes, one or many, are all in the lobby: real opponents hold, and take out of the pool, nothing else. Starts the arena's games over.
-    #[pyo3(signature = (lines, seats, min_boards, kin=false))]
-    fn set_real_seats(&mut self, lines: &str, seats: Vec<usize>, min_boards: usize, kin: bool) -> PyResult<usize> {
+    /// `carry`: every seat keeps to one player and the cards it has (`Carry`); then `kin` changes nothing.
+    #[pyo3(signature = (lines, seats, min_boards, kin=false, carry=false))]
+    fn set_real_seats(&mut self, lines: &str, seats: Vec<usize>, min_boards: usize, kin: bool, carry: bool) -> PyResult<usize> {
         let mut by: BTreeMap<String, Track> = BTreeMap::new();
         for l in lines.lines().filter(|l| !l.trim().is_empty()) {
             let v: serde_json::Value = serde_json::from_str(l).map_err(|e| PyValueError::new_err(e.to_string()))?;
@@ -1060,11 +1285,13 @@ impl Arena {
             let side = serde_json::from_value(v["side"].clone()).map_err(|e| PyValueError::new_err(e.to_string()))?;
             by.entry(who.to_string()).or_default().push((turn as u32, side));
         }
-        self.tracks = by.into_values().filter(|t| t.len() >= min_boards).collect();
+        let names: Vec<String>;
+        (names, self.tracks) = by.into_iter().filter(|(_, t)| t.len() >= min_boards).unzip();
         for t in &mut self.tracks {
             t.sort_by_key(|x| x.0);
         }
-        self.kin = kin.then(|| Kin::new(&self.tracks, self.cfg.lobby_races));
+        self.carry = carry.then(|| Carry::new(&self.tracks, &names));
+        self.kin = (kin && !carry).then(|| Kin::new(&self.tracks, self.cfg.lobby_races));
         for p in seats {
             if p >= SEATS {
                 return Err(PyValueError::new_err(format!("no seat {p}")));
@@ -1098,6 +1325,35 @@ impl Arena {
     #[pyo3(signature = (level=0.0, refresh=0.0, gold=0.0, hand=0.0, target=0.0, save=0.0, guess=0.0, again=0, r#raise=0.25))]
     fn set_tactics(&mut self, level: f32, refresh: f32, gold: f32, hand: f32, target: f32, save: f32, guess: f32, again: u32, r#raise: f32) {
         self.tactics = Some(tactics::Tactics { level, refresh, gold, hand, target, save, guess, again, raise: r#raise });
+    }
+
+    /// In an exam, seat 0 plays what the overlay's search (sim/src/advise.rs) makes of the network `path` (tcai.export), with all its
+    /// rounds, whatever time they take; each placement counts for `worth[place - 1]` in it. The other seats and `set_tactics` stay as they
+    /// are. Cards without a number (`set_strange`) it does not know. With `desk` the network is run by whoever serves that, and has to be the
+    /// same one; `check`: on the processor too (`searched`).
+    #[pyo3(signature = (path, worth, desk=None, check=false))]
+    fn set_search(&mut self, path: &str, worth: [f32; SEATS], desk: Option<PyRef<'_, Desk>>, check: bool) -> PyResult<()> {
+        if self.learn || self.strange > 0.0 {
+            return Err(PyValueError::new_err("only exams are searched, and with every card's number shown"));
+        }
+        static NETS: Mutex<BTreeMap<String, Arc<net::Net>>> = Mutex::new(BTreeMap::new());
+        let mut nets = NETS.lock().unwrap();
+        let found = match nets.get(path) {
+            Some(x) => x.clone(),
+            None => {
+                let x = Arc::new(net::Net::load(std::path::Path::new(path)).map_err(PyValueError::new_err)?);
+                nets.insert(path.to_string(), x.clone());
+                x
+            }
+        };
+        self.search = Some(Search { net: found, worth, afar: desk.map(|d| Afar(d.way.clone())), check });
+        Ok(())
+    }
+
+    /// Decisions searched so far, those where the search took another action than the policy's first choice, and, with `check`, those where the
+    /// processor's search takes another than the one played.
+    fn searched(&self) -> [u64; 3] {
+        std::array::from_fn(|k| self.searched[k].load(Ordering::Relaxed))
     }
 
     /// Let this share of the network's seats, each game anew, go on from a real player's side (`lines`:
@@ -1140,7 +1396,7 @@ impl Arena {
     }
 
     /// The games finished since the last call: (its lobby, the placements, for each `set_marks` turn it reached every
-    /// seat's (tavern tier, board, its minions' stats added up) as the turn began, its tribes).
+    /// seat's (tavern tier, board, its minions' stats added up, health and armor) as the turn began, its tribes).
     fn take_games(&mut self) -> Vec<Ended> {
         std::mem::take(&mut self.games)
     }
@@ -1164,7 +1420,7 @@ impl Arena {
                 s.trial = Some(Trial { first, turn: 0, seen: [f32::NAN; 4], at: (0, f32::NAN), ways, short });
                 (s.game.rng, s.rng, s.episode) = (Rng::new(mix(seed, 0x9A3E)), Rng::new(mix(seed, 0xA5A5)), seed & 0xFFFF_FFFF);
                 if anew {
-                    s.track = from.pick_tracks(mix(seed, 0x0A4E), &s.start);
+                    s.track = from.pick_tracks(mix(seed, 0x0A4E), &s.start, s.game.lobby_races);
                     for p in 0..SEATS {
                         let now = s.game.turn;
                         if let Some(k) = s.follows(p)
@@ -1172,7 +1428,8 @@ impl Arena {
                             && s.game.players[p].ended_turn
                             && let Some((b, theirs)) = board_of(&from.tracks, from.kin.as_ref(), k, now, s.game.lobby_races)
                         {
-                            put_real(&mut s.game, p, b, theirs);
+                            let own = from.carry.as_ref().and_then(|_| Carry::settled(b, k, s.game.lobby_races));
+                            put_real(&mut s.game, p, own.as_ref().unwrap_or(b), theirs);
                         }
                     }
                 }
@@ -1309,6 +1566,7 @@ fn cards() -> Vec<(String, String, String)> {
 fn tcarena(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Arena>()?;
     m.add_class::<Kept>()?;
+    m.add_class::<Desk>()?;
     m.add_function(wrap_pyfunction!(layout, m)?)?;
     m.add_function(wrap_pyfunction!(cards, m)?)?;
     Ok(())

@@ -13,7 +13,7 @@ use hsbg_engine::types::{Kw, Races};
 use hsbg_engine::{Game, RulesConfig};
 use serde::Deserialize;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct MinionIn {
     pub card: String,
     pub atk: i32,
@@ -53,7 +53,7 @@ pub struct MinionIn {
     pub used: u8,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct SideIn {
     #[serde(default)]
     pub hero: String,

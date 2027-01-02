@@ -16,6 +16,7 @@ What has been tried, under what conditions, with what result, and when it is wor
 | [Learn the cards first, then play](experiments/cards-first.md) | It can be taught what each card does, but does not play better: shelved |
 | [Learning method, rewards, inputs, imitation, search](experiments/learning.md) | PPO, small steps, λ 0.9, half the reward for 1st place. Imitating real players is no use; search in training is removed |
 | [The network's size and structure](experiments/size.md) | Big pays off only with long enough training; doubling training time is worth more than any small change |
+| [A new architecture?](experiments/architecture.md) | No: keep the trunk and the weights, repair two opponent inputs that training shows as 0, test a small package of additions cheaply. Nothing of it has been run yet |
 | [The program's bonuses to the network, and engine bugs](experiments/tactics.md) | Facts that can be computed exactly belong to the program, trade-offs to the network; the network exploits holes in the engine |
 | [Easy mistakes in measuring](experiments/measuring.md) | To compare networks take at least 8192 games and train again with another seed; read before designing a test |
 | [Pretraining plus post-training](experiments/pretraining.md) | A few thousand games are not enough to learn from real players first; prepare the data now, the threshold is written there |

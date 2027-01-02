@@ -24,7 +24,7 @@ use hsbg_engine::state::{Continuation, Item, Pending};
 use serde_json::{Value, json};
 
 use crate::view::{choices, observe};
-use crate::net::{Input, Net};
+use crate::net::{Input, Net, Output};
 use crate::recruit::Built;
 use crate::tactics::{OneByOne, TRAINED, Tactics, lean, order_board};
 
@@ -36,7 +36,13 @@ const C_Q: f32 = 8.0;
 const SURE: f32 = 2.0 * C_Q;
 const AHEAD: f32 = 2.0;
 
-pub struct Budget {
+/// Whoever runs the network in the search's place (ai/arena: the graphics card, for many searches at once).
+pub trait Answers: Sync {
+    /// What the network says of `xs`, or none when nobody answers any more.
+    fn answer(&self, xs: &[Input]) -> Option<Vec<Output>>;
+}
+
+pub struct Budget<'a> {
     pub ms: u64,
     pub seed: u64,
     /// What tactics.rs adds to the logits.
@@ -45,6 +51,31 @@ pub struct Budget {
     pub width: usize,
     /// Simulated fights per board order tried before the turn ends.
     pub fights: u32,
+    /// What each placement counts for in Q, 1st..8th, in [-1, 1].
+    pub worth: [f32; 8],
+    /// Whether the network runs on the caller's thread alone (ai/arena, whose games have a thread each).
+    pub alone: bool,
+    /// Who answers instead of the processor, if anybody.
+    pub afar: Option<&'a dyn Answers>,
+}
+
+impl Budget<'_> {
+    fn eval(&self, net: &Net, xs: &[Input], policy: bool) -> Vec<Output> {
+        if let Some(out) = self.afar.and_then(|a| a.answer(xs)) {
+            return out;
+        }
+        if self.alone { net.here(xs, policy) } else { net.forward(xs, policy) }
+    }
+
+    fn q(&self, o: &Output) -> f32 {
+        o.places.iter().zip(&self.worth).map(|(p, w)| p * w).sum()
+    }
+}
+
+/// What a placement counts for (k: 0 for 1st) when first place alone earns the share `win` of it and the rest goes
+/// evenly from 1 for 1st down to -1 for 8th. tcai.ppo --win: the networks learn with 0.5.
+pub fn worth(win: f32) -> [f32; 8] {
+    std::array::from_fn(|k| (1.0 - win) * (1.0 - 2.0 * k as f32 / 7.0) + win * if k == 0 { 1.0 } else { -1.0 })
 }
 
 /// (candidates kept, copies of each, actions looked ahead after it) per round.
@@ -100,7 +131,7 @@ fn refreshes_next(net: &Net, g: &Game, budget: &Budget) -> bool {
         return false;
     }
     let (mask, o) = (legal(&c), observe(&c, 0));
-    let mut logits = net.forward(&[Input { floats: &o.floats, cards: &o.cards, legal: Some(&mask) }], true).remove(0).logits;
+    let mut logits = budget.eval(net, &[Input { floats: &o.floats, cards: &o.cards, legal: Some(&mask) }], true).remove(0).logits;
     let pace = Tactics { level: budget.tactics.level, refresh: budget.tactics.refresh, ..Default::default() };
     lean(&pace, &c, 0, budget.seed, &mut logits, &mask, OneByOne);
     best_legal(&logits, &mask) == Some(A_REFRESH)
@@ -139,7 +170,7 @@ fn alike<T: PartialEq>(xs: &[T]) -> (Vec<usize>, Vec<usize>) {
 
 /// Plays each job's look-ahead with the network's best action, in lockstep
 /// so that each step is one batched evaluation; returns the evaluations made.
-fn run(net: &Net, jobs: &mut [Job]) -> usize {
+fn run(net: &Net, jobs: &mut [Job], budget: &Budget) -> usize {
     let mut evals = 0;
     loop {
         let (mut step, mut end) = (vec![], vec![]);
@@ -153,9 +184,9 @@ fn run(net: &Net, jobs: &mut [Job]) -> usize {
             let obs: Vec<_> = end.iter().map(|&i| observe(&jobs[i].g, 0)).map(|o| (o.floats, o.cards)).collect();
             let (first, of) = alike(&obs);
             let xs: Vec<Input> = first.iter().map(|&k| Input { floats: &obs[k].0, cards: &obs[k].1, legal: None }).collect();
-            let out = net.forward(&xs, false);
+            let out = budget.eval(net, &xs, false);
             for (&i, &u) in end.iter().zip(&of) {
-                jobs[i].value = Some(out[u].value);
+                jobs[i].value = Some(budget.q(&out[u]));
             }
             evals += xs.len();
         }
@@ -167,14 +198,14 @@ fn run(net: &Net, jobs: &mut [Job]) -> usize {
                 .collect();
             let (first, of) = alike(&obs);
             let xs: Vec<Input> = first.iter().map(|&k| &obs[k]).map(|o| Input { floats: &o.0, cards: &o.1, legal: Some(&o.2) }).collect();
-            let outs = net.forward(&xs, true);
+            let outs = budget.eval(net, &xs, true);
             for ((&i, &u), (_, _, mask)) in step.iter().zip(&of).zip(&obs) {
                 let (j, out) = (&mut jobs[i], &outs[u]);
                 let mut logits = out.logits.clone();
                 lean(&TRAINED, &j.g, 0, mix(j.cand as u64, j.steps as u64), &mut logits, mask, OneByOne);
                 match best_legal(&logits, mask) {
                     Some(a) if a != A_END && j.g.apply_index(0, a).is_ok() => j.steps -= 1,
-                    _ => j.value = Some(out.value), // it would end the turn here, or can do nothing more
+                    _ => j.value = Some(budget.q(out)), // it would end the turn here, or can do nothing more
                 }
             }
             evals += xs.len();
@@ -329,7 +360,8 @@ fn search(net: &Net, g: &Game, budget: &Budget, ms: u64) -> Option<Found> {
     let mut mask = legal(g);
     spare_life(g, &mut mask);
     let o = observe(g, 0);
-    let mut root = net.forward(&[Input { floats: &o.floats, cards: &o.cards, legal: Some(&mask) }], true).remove(0);
+    let mut root = budget.eval(net, &[Input { floats: &o.floats, cards: &o.cards, legal: Some(&mask) }], true).remove(0);
+    let here = budget.q(&root);
     lean(&budget.tactics, g, 0, budget.seed, &mut root.logits, &mask, OneByOne);
     let mut evals = 1;
     let mut order: Vec<usize> = (0..mask.len()).filter(|&a| mask[a]).collect();
@@ -348,7 +380,7 @@ fn search(net: &Net, g: &Game, budget: &Budget, ms: u64) -> Option<Found> {
     let mut cands: Vec<Cand> = order
         .iter()
         .take(budget.width)
-        .map(|&a| Cand { action: a, logit: root.logits[a], q: root.value, n: 0, depth: 0 })
+        .map(|&a| Cand { action: a, logit: root.logits[a], q: here, n: 0, depth: 0 })
         .collect();
     let score = |c: &Cand| c.logit + C_Q * c.q;
     let mut alive: Vec<usize> = (0..cands.len()).collect();
@@ -386,7 +418,7 @@ fn search(net: &Net, g: &Game, budget: &Budget, ms: u64) -> Option<Found> {
                 break;
             }
             let t = Instant::now();
-            let n = run(net, &mut jobs);
+            let n = run(net, &mut jobs, budget);
             evals += n;
             per_eval = t.elapsed().as_secs_f64() / n.max(1) as f64;
             for &ci in &alive {
@@ -398,7 +430,7 @@ fn search(net: &Net, g: &Game, budget: &Budget, ms: u64) -> Option<Found> {
             }
             for &ci in &ends {
                 let c = &mut cands[ci];
-                (c.q, c.n, c.depth) = (root.value, 1, depth);
+                (c.q, c.n, c.depth) = (here, 1, depth);
             }
             rounds = r + 1;
         }
@@ -411,6 +443,12 @@ fn search(net: &Net, g: &Game, budget: &Budget, ms: u64) -> Option<Found> {
         .max_by(|&&x, &&y| score(&cands[x]).total_cmp(&score(&cands[y])))
         .unwrap_or(&0);
     Some(Found { root, cands, best, evals, rounds, z })
+}
+
+/// What the search would have seat 0 do in `g`: an action, or none when nothing is legal (ai/arena's exams).
+#[allow(dead_code)]
+pub fn first_choice(net: &Net, g: &Game, budget: &Budget) -> Option<usize> {
+    search(net, g, budget, budget.ms).map(|f| f.cands[f.best].action)
 }
 
 pub fn advise(net: &Net, b: &Built, budget: &Budget) -> Value {
@@ -478,6 +516,16 @@ mod tests {
         let mut l = vec![0.0; hsbg_engine::actions::N_ACTIONS];
         lean(&t, g, 0, 1, &mut l, &choices(g, 0), OneByOne);
         l[a]
+    }
+
+    #[test]
+    fn what_a_place_counts_for() {
+        let (even, first) = (worth(0.0), worth(0.5));
+        assert_eq!((even[0], even[7]), (1.0, -1.0));
+        assert!((even[3] - 1.0 / 7.0).abs() < 1e-6);
+        assert_eq!((first[0], first[7]), (1.0, -1.0));
+        assert!((first[1] - (even[1] - 1.0) / 2.0).abs() < 1e-6);
+        assert!(first.windows(2).all(|w| w[0] > w[1]));
     }
 
     #[test]
