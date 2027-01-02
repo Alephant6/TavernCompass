@@ -90,7 +90,7 @@ Before a network gets a memory of earlier turns: does the past foretell anything
 | Damage of the turn | 5.36 | 5.40 | 5.13 | 4.9% ± 0.6% smaller |
 | Final place | 1.400 | 1.402 | 1.376 | 1.9% ± 0.6% smaller |
 
-The past helps a little and far from the 10% asked for: no record of turns is built. The new facts (main tribe of the last board; the numbers, hand, quests and secrets that came with it) do not help at all: they are not added. A first run had facts 5% better, wrongly: it counted how long ago the board was seen, triples and the health last lost as new, which the network has had since 2026-12-26 (`sim/src/grown.rs`).
+The past helps a little and far from the 10% asked for: no record of turns is built. The new facts (main tribe of the last board; the numbers, hand, quests and secrets that came with it) do not help at all: they are not added. A first run had facts 5% better, wrongly: it counted how long ago the board was seen, triples and the health last lost as new, which the network has had since 2026-12-26 (`sim/src/grown.rs`). Later the same day: the network has those inputs, but training shows triples and health lost as 0 at most tables ([architecture](architecture.md)), so a part of those 5% may be there to win.
 
 ### Going on against opponents who keep their cards (`carry-on`, started 2027-01-02)
 
