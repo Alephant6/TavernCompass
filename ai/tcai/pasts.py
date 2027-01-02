@@ -4,8 +4,10 @@
 
 At the beginning of every turn from 5 on, three things are foretold from what the player can see: how strong the next opponent's board
 is (its stats, in doublings), the damage taken, and the player's place in the end. Each from three sets of facts:
-  now     what the network sees today (engine/src/obs.rs): of the opponent health, tavern tier and the last board seen; the other seats; itself;
-  facts   and what is to be had without any memory: how many turns ago that board was seen, triples, rounds lost, its main tribe;
+  now     what the network sees today (engine/src/obs.rs, sim/src/view.rs, sim/src/grown.rs): of the opponent health, tavern tier, triples, the
+          health last lost, the last board seen and how many turns ago; the other seats; itself;
+  facts   and what the log has besides, without any memory: that board's main tribe, and what came with it into the fight: the numbers the game
+          keeps for that player, hand, quests, secrets, other effects;
   past    and what only a memory has: tiers, health and triples of the turns before, the board seen before the last, its own last fights.
 Small boosted trees, each game foretold by trees that never saw it, `folds` ways; `less` is by how much the mean error shrinks beside the set
 before, with its standard error over the games.
@@ -60,9 +62,15 @@ def rows(t: dict) -> tuple[list[dict], list[tuple]]:
         hp, strong = sorted(map(life, rest)) + [NONE] * 7, sorted((stats(x["board"]) for x in rest if x["board_turn"]), reverse=True) + [NONE] * 7
         now = [turn, me["tier"], life(me), stats(me.get("minions", [])), len(me.get("minions", [])), s.get("gold", 0), o["tier"], life(o),
                NONE if seen is None else stats(seen), NONE if seen is None else len(seen), len(rest), np.mean([x["tier"] for x in rest]),
-               *hp[:7], *strong[:3]]
-        facts = [turn - o["board_turn"] if seen is not None else NONE, o["triples"], o["lost"], *(main_tribe(seen) if seen is not None else (NONE, NONE)),
-                 np.mean([x["triples"] for x in rest]), sum(x["triples"] > o["triples"] for x in rest)]
+               *hp[:7], *strong[:3], turn - o["board_turn"] if seen is not None else NONE, o["triples"], o["lost"], np.mean([x["triples"] for x in rest])]
+        last = fights.get(o["board_turn"]) if seen is not None else None
+        side = last["sides"][1] if last and last["seat"] == o["seat"] else None
+        if side:
+            kept = [abs(v) for v in side["player"].values() if isinstance(v, (int, float))]
+            facts = [*main_tribe(seen), len(kept), math.log2(1 + sum(kept)), math.log2(1 + max(kept, default=0)),
+                     *(len(side[k]) for k in ("hand", "quests", "secrets", "extras", "powers"))]
+        else:
+            facts = [NONE] * 10
         past = []
         for k in range(1, BACK + 1):
             was, mine = others.get(turn - k, {}).get(o["seat"]), first.get(turn - k)

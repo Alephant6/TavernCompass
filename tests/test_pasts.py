@@ -16,11 +16,12 @@ class Pasts(unittest.TestCase):
         (_, t), = trace.from_log(ROOT / "tests/fixtures/bg_last_leaves.Power.log.gz")
         rows, aims = pasts.rows(t)
         self.assertGreater(len(rows), 5)
-        self.assertEqual({tuple(len(r[k]) for k in pasts.SETS) for r in rows}, {(22, 7, 28)})
+        self.assertEqual({tuple(len(r[k]) for k in pasts.SETS) for r in rows}, {(26, 10, 28)})
         self.assertEqual(rows[0]["now"][0], 5)
         fight = next(c for c in t["combats"] if c["t"] == 5)
         self.assertEqual(aims[0], (pasts.stats(fight["sides"][1]["minions"]), fight["taken"], t["place"]))
-        self.assertTrue(all(r["facts"][0] == -1 or r["facts"][0] >= 1 for r in rows))
+        self.assertTrue(all(r["now"][22] == -1 or r["now"][22] >= 1 for r in rows))
+        self.assertTrue(any(r["facts"][0] > 0 for r in rows))
 
     def test_what_helps_is_told_from_noise(self):
         rng, games = np.random.default_rng(2), []
