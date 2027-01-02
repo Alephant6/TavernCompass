@@ -74,6 +74,14 @@ Places ± 0.02–0.03. The order is the same and the gap as large (0.28–0.33 �
 
 **Known weaknesses**: a few hundred recorders are few (they could be learnt by heart: a held-out set shows it), resized stats are not stats a card can really have, and the cards that stand in for others do not work together.
 
+### What opponents hold in hand and Tavern (2027-01-02, by calculation, not built)
+
+The arena takes only the boards of the seats that follow real players out of the pool (`hold`, three copies for a golden one), not their hands and Taverns. Not worth building: a lobby's pool has about 1500 copies (mean over all sets of five types). Hands hold less than one minion each at the end of a turn (0.6–1.0 in the repository's sample games, a small sample), so 7 copies or 0.5%; Taverns hold about 40, or 2.7%, but are themselves drawn from the pool in proportion, which leaves the odds as they are on average. To be looked at again only if real Refreshes are found to differ from the arena's.
+
+### Is the past worth remembering? (`pasts`, 2027-01-02, offline, not run yet)
+
+Before a network gets a memory of earlier turns: does the past foretell anything in real games that the present does not? `python -m tcai.pasts` foretells the strength of the next opponent's board, the damage of the turn and the final place from what the network sees now, then with facts that need no memory (how long ago a board was seen, triples, rounds lost, its main tribe), then with the turns before. **Bar** (written beforehand, next to the facts that need no memory): the past makes the mean error of the opponent's strength, or of the place, 10% smaller or more, by at least two standard errors: a record of turns is built. Less: it is not, and only the facts are added, if they in turn bring 3% or more in one of the two. What it does not prove: that a network would use what trees can, or that what is foretold changes the play.
+
 ### The opponents have no type (2026-12-26)
 
 `lobbies.met` draws another real board of similar strength each turn, so the made-up opponents are coherent only in strength. Using the real sample (2334 boards, 819 people), compare the same person across two turns:
