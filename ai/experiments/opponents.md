@@ -84,13 +84,19 @@ Before a network gets a memory of earlier turns: does the past foretell anything
 
 **Result** (521 whole games, 4092 turns from turn 5 on; the mean error, and by how much the last column is smaller than the one before):
 
-| | Now and facts | And the past | Smaller by |
-| --- | --- | --- | --- |
-| Strength of the next opponent, doublings | 0.755 | 0.741 | 1.9% ± 0.6% |
-| Damage of the turn | 5.38 | 5.12 | 4.8% ± 0.6% |
-| Final place | 1.401 | 1.376 | 1.8% ± 0.6% |
+| | What the network sees | And new facts | And the past | The past beside the facts |
+| --- | --- | --- | --- | --- |
+| Strength of the next opponent, doublings | 0.754 | 0.759 | 0.742 | 2.4% ± 0.6% smaller |
+| Damage of the turn | 5.36 | 5.40 | 5.13 | 4.9% ± 0.6% smaller |
+| Final place | 1.400 | 1.402 | 1.376 | 1.9% ± 0.6% smaller |
 
-The past helps a little and far from the 10% asked for: no record of turns is built. The first run also had the facts 5.0% ± 0.7% better for the strength, but that comparison was wrong: how long ago the board was seen, triples and the health last lost were counted as new, and the network has had them since 2026-12-26 (`sim/src/grown.rs`). Run again with those among what it sees now, and the numbers, hand, quests and secrets that came with the last board as the new facts.
+The past helps a little and far from the 10% asked for: no record of turns is built. The new facts (main tribe of the last board; the numbers, hand, quests and secrets that came with it) do not help at all: they are not added. A first run had facts 5% better, wrongly: it counted how long ago the board was seen, triples and the health last lost as new, which the network has had since 2026-12-26 (`sim/src/grown.rs`).
+
+### Going on against opponents who keep their cards (`carry-on`, waits for a go)
+
+**What it cures**: `zero-b` round 1920 places 3.06 against them in `fair`, 2.40 against those it was trained with. **How**: two runs from the released weights, 160 rounds each, same seed, the one with `--kin --carry`, the other with `--kin` alone; `--target-kl` 0.003 and `--entropy` 0.002 from the start, as `zero-b` has them at that round. Both start with a new optimizer, a new damage head and no past networks but rounds 960 and 1920, which the release lacks or has alone: so they are compared with each other first, with the start second. About 11 hours on an RTX 3060, an estimate by 113 s a round on made-up boards.
+
+**Bar** (written beforehand; 4 seeds of 2048 games a part): mean of `fair` and `hard` with `--carry` better than the other run by 0.06 or more and better than the start; with the old opponents no more than 0.03 worse than the other run. Passed: again with another seed before anything is adopted. Not passed: opponents who keep their cards stay an exam only. Stopped early only when the numbers blow up, or when both are 0.10 worse than the start at round 80.
 
 ### The opponents have no type (2026-12-26)
 
